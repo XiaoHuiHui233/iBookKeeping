@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { currencyLabel } from "./currencyCatalog";
 import {available} from './categoryCatalog'
 import LedgerCategory from "./LedgerCategory.vue";
 import { phoneSavingTitles, usePhoneSavingsWidth } from "./savingTitles";
@@ -388,9 +389,7 @@ async function submit() {
                 ['account', 'saving', 'budget'].includes(action)
               "
               >币种<select v-model="f.currency">
-                <option v-for="c in currencies">
-                  {{ c }}
-                </option>
+                <option v-for="c in currencies" :key="c" :value="c">{{ currencyLabel(c) }}</option>
               </select></label
             >
             <label

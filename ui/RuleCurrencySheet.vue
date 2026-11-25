@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import CurrencyFlag from "./CurrencyFlag.vue";
 import { currencyRows,useQuotes } from "./currencyCatalog";
 import { currencies, fxPrefs, today } from "./store";
 import { useRulePicker } from "./useRulePicker";
@@ -25,6 +26,8 @@ const rows=currencyRows(()=>[...new Set([...currencies.value,...(props.value?[pr
       <button
         v-for="r in rows"
         :key="r.code"
+        :title="r.provenance"
+        :aria-description="r.provenance"
         :aria-pressed="r.code === value"
         :disabled="locked && r.code !== value"
         @click="
@@ -32,7 +35,7 @@ const rows=currencyRows(()=>[...new Set([...currencies.value,...(props.value?[pr
           dismiss();
         "
       >
-        <i aria-hidden="true" :class="{ taiwan: r.code === 'TWD' }">{{ r.code === "TWD" ? "中国台湾" : r.flag }}</i><span
+        <CurrencyFlag :code="r.code" /><span
           >{{ r.name }}<span v-if="r.custom" class="custom-rate">自定义</span><small>{{ r.code }} ({{ r.symbol }}){{ locked && r.code !== value ? " · 账户币种不符" : "" }}</small></span
         ><span class="quote"
           >{{ r.rate }}</span

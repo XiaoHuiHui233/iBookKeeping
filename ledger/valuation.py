@@ -30,6 +30,11 @@ def set_rate(s, p):
     s["settings"].setdefault("rates", {}).setdefault(source + "/" + target, {})[day] = (
         str(rate)
     )
+    if "CNY" in (source, target):
+        code = target if source == "CNY" else source
+        observation = s["settings"].get("referenceRates", {}).get(code, {}).get(day)
+        if observation:
+            observation["overridePair"] = source + "/" + target
     return {}
 
 

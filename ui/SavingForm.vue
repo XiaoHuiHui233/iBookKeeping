@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { currencyLabel } from "./currencyCatalog";
 import { computed } from "vue";
 import Icon from "./Icon.vue";
 import { s, type Row, currencies } from "./store";
@@ -105,9 +106,7 @@ const accounts = computed(() =>
     <div class="plan-group">
       <label
         >货币单位<select v-model="f.currency">
-          <option v-for="c in currencies">
-            {{ c }}
-          </option>
+          <option v-for="c in currencies" :key="c" :value="c">{{ currencyLabel(c) }}</option>
         </select></label
       >
       <template v-if="f.kind !== 'flexible'">

@@ -4,7 +4,7 @@ import { api, currencies, currency, fxPrefs, s } from "./store";
 export interface Quote {
   rate: string;
   date: string | null;
-  source: "ECB" | "custom" | "self" | "derived";
+  source: "ECB" | "custom" | "self" | "derived" | "reference";
 }
 export function useQuotes(
   owner: () => number,
@@ -47,16 +47,43 @@ const special: Record<string, string> = {
   XPF: "PF",
   XCD: "AG",
   XCG: "CW",
+  ANG: "CW",
+  CHF: "CH",
 };
-export function describe(code: string) {
-  const flag = Array.from(special[code] || code.slice(0, 2), (c) =>
+const labels: Record<string, string> = {
+  CNY: "人民币",
+  HKD: "港币",
+  KRW: "韩元",
+  JPY: "日元",
+  TWD: "新台币",
+  MOP: "澳门币",
+};
+const symbols: Record<string, string> = {
+  USD: "$",
+  CNY: "¥",
+  JPY: "JP¥",
+  MOP: "M$",
+  HKD: "HK$",
+  KRW: "₩",
+  TWD: "NT$",
+};
+export function currencyFlag(code: string) {
+  return Array.from(special[code] || code.slice(0, 2), (c) =>
     String.fromCodePoint(c.charCodeAt(0) + 127397),
   ).join("");
+}
+export function describe(code: string) {
   const symbol =
     new Intl.NumberFormat("zh-CN", { style: "currency", currency: code })
       .formatToParts(0)
       .find((p) => p.type === "currency")?.value || code;
-  return { code, flag, name: names.of(code), symbol };
+  const label = s.currencyPrefs?.labels?.[code];
+  return { code, flag: currencyFlag(code), name: label?.name || labels[code] || names.of(code) || code,
+    symbol: label?.symbol || symbols[code] || symbol };
+}
+export function currencyLabel(code: string) {
+  const { name, symbol } = describe(code);
+  return `${name} · ${code} (${symbol})`;
 }
 // Round decimal text without converting posted or reference rates to binary floats.
 function displayRate(rate: string, digits: number) {
@@ -76,6 +103,10 @@ export function currencyRows(
       const quote = quotes.value[code];
       return {
         ...describe(code),
+        provenance: quote ? [
+          { ECB: "欧洲央行", custom: "自定义", self: "本位币", derived: "交叉汇率", reference: "导入参考" }[quote.source],
+          quote.date,
+        ].filter(Boolean).join(" · ") : "",
         custom: quote?.source === "custom",
         date: quote?.date,
         rate: quote

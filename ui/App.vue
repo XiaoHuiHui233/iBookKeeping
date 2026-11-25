@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { currencyLabel } from "./currencyCatalog";
 import {accountGroup, bookAccounts, preferences, groups as assetGroups, billVisible} from "./assetPreferences";
 import AssetSettings from "./AssetSettings.vue";
 import { appBase } from "./appBase";
@@ -1315,7 +1316,7 @@ window.addEventListener("keydown", (e) => {
       </section>
       <section v-else-if="route === 'valuation'">
         <AssetSettings :masked="hidden" :key="profileId+'/'+book" :owner="profileId"/>
-        <label>展示币种<select v-model="currency"><option v-for="c in currencies">{{ c }}</option></select></label>
+        <label>展示币种<select v-model="currency"><option v-for="c in currencies" :key="c" :value="c">{{ currencyLabel(c) }}</option></select></label>
         <button @click="push('currencySettings')">货币和汇率</button>
       </section>
       <section v-else-if="route === 'bookSettings'">

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { currencyFlag } from "./currencyCatalog";
 defineProps<{ code: string }>();
 const star =
   "0,-3 .7,-1 2.9,-.9 1.2,.4 1.8,2.5 0,1.3 -1.8,2.5 -1.2,.4 -2.9,-.9 -.7,-1";
@@ -105,9 +106,8 @@ const star =
       <rect width="9" height="30" fill="#df3540" />
     </template>
     <template v-else>
-      <rect width="30" height="30" fill="#44586d" />
-      <text x="15" y="19" text-anchor="middle" fill="white" font-size="10">
-        {{ code }}
+      <text x="15" y="26" text-anchor="middle" font-size="33">
+        {{ currencyFlag(code) }}
       </text>
     </template>
   </svg>
