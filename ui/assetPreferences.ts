@@ -8,7 +8,7 @@ export function accountGroup(kind: string) {
   return accountGroups.find(group => group.items.some(item => item.kind === kind))?.title ?? kind;
 }
 export const switches: Record<string, string> = {
-  enabled: "总开关",
+  enabled: "开启资产",
   remind: "选择账户提醒",
   byCategory: "根据分类推荐账户",
   byLast: "根据上次选择推荐",
@@ -92,9 +92,12 @@ export function recommended(book: number, mode: string, category: string) {
 }
 
 const templates = accountGroups.flatMap((group) => group.items);
+export function accountTemplate(a: Row) {
+  return templates.find(t => t.kind === a.kind && t.name === (a.subtype || a.name));
+}
 export function accountIcon(a: Row) {
   return (
-    templates.find((t) => t.kind === a.kind && t.name === (a.subtype || a.name))
+    accountTemplate(a)
       ?.glyph ?? iconForAccount(a.name + a.kind)
   );
 }

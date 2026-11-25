@@ -98,9 +98,15 @@ function chooseSetting(destination: string) {
 const templateHelp=ref<HTMLDialogElement>();
 const ruleHelp=ref<HTMLDialogElement>();
 const manageCategories=ref(false);
-const route = ref(
-    location.hash === "#calendar" ? "books" : location.hash.slice(1) || "books",
-  ),
+function routeFromHash() {
+  const path = location.hash.slice(1);
+  if (path.startsWith("valuation/") && !/^valuation\/(accountOrder|groups|expense|income)$/.test(path)) {
+    history.replaceState(history.state, "", "#valuation");
+    return "valuation";
+  }
+  return path === "calendar" ? "books" : path || "books";
+}
+const route = ref(routeFromHash()),
   editor = ref(""),
   seed = ref<Row>({}),
   detail = ref<Row>(),
@@ -212,7 +218,7 @@ function openCalendar() {
 }
 window.addEventListener("hashchange", () => {
   calendar.value = location.hash === "#calendar";
-  route.value = calendar.value ? "books" : location.hash.slice(1) || "books";
+  route.value = routeFromHash();
   menu.value = false;
   editor.value = "";
   detail.value = undefined;
@@ -754,6 +760,11 @@ function historyBackStatistics() {
   else nav(route.value === "statistics" ? "settings" : "statistics");
 }
 function back() {
+  if (route.value.startsWith("valuation/") && !history.state?.from) {
+    history.replaceState(null, "", "#valuation");
+    route.value = "valuation";
+    return;
+  }
   if (editor.value) editor.value = "";
   else if (detail.value) detail.value = undefined;
   else if (menu.value) menu.value = false;
@@ -820,6 +831,7 @@ window.addEventListener("keydown", (e) => {
     </form>
   </main>
   <StatisticsSettings v-else-if="['statistics','chartOrder','chartVisibility'].includes(route)" :key="profileId" :owner="profileId" :route="route" @navigate="push" @back="historyBackStatistics" />
+  <AssetSettings v-else-if="route === 'valuation' || route.startsWith('valuation/')" :panel="route.split('/')[1] || ''" :masked="hidden" :key="profileId+'/'+book" :owner="profileId" @open="push('valuation/'+$event)" @back="back"/>
   <CurrencySettings v-else-if="route === 'currencySettings'" :key="profileId" :owner="profileId" @back="back" />
   <InstallmentManagement v-else-if="route === 'installments'" :key="profileId" @back="back" @transaction="detail = $event"/>
   <TagManagement v-else-if="route === 'taxonomy'" :key="profileId + '/' + book" :owner="profileId" :book="book" @back="back" />
@@ -1121,6 +1133,9 @@ window.addEventListener("keydown", (e) => {
           </div>
         </article>
         <button @click="push('valuation')">资产设置</button>
+        <label>展示币种<select v-model="currency"><option v-for="c in currencies" :key="c" :value="c">{{ currencyLabel(c) }}</option></select></label>
+        <button @click="push('currencySettings')">货币和汇率</button>
+
         <div v-if="prefs.enabled && prefs.loans" class="loans">
           <button v-for="k in ['借入', '借出']" :aria-label="k+'管理'" :aria-expanded="loanKind===k" @click="loanKind=loanKind===k?'':k">
             <span v-if="tablet" class="loan-icon"><Icon :name="k==='借入'?'down':'up'"/></span><small>总{{ k }}</small>
@@ -1314,11 +1329,7 @@ window.addEventListener("keydown", (e) => {
       <section v-else-if="route === 'theme'">
         <label>外观模式<select v-model="appearance"><option value="system">跟随系统</option><option value="light">浅色</option><option value="dark">深色</option></select></label>
       </section>
-      <section v-else-if="route === 'valuation'">
-        <AssetSettings :masked="hidden" :key="profileId+'/'+book" :owner="profileId"/>
-        <label>展示币种<select v-model="currency"><option v-for="c in currencies" :key="c" :value="c">{{ currencyLabel(c) }}</option></select></label>
-        <button @click="push('currencySettings')">货币和汇率</button>
-      </section>
+
       <section v-else-if="route === 'bookSettings'">
         <button @click="open('book')">新建账本</button>
         <label v-if="s.books.length > 1">切换账本<select v-model="book"><option v-for="b in s.books" :key="b.id" :value="b.id">{{ b.name }}</option></select></label>
