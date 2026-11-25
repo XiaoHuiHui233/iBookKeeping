@@ -1,0 +1,309 @@
+.entry-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 110;
+  background: #000b;
+  display: flex;
+  justify-content: center;
+  align-items: flex-end;
+}
+.entry-sheet {
+  --accent: #f06454;
+  --coral: #f06454;
+  --mint: #40bf70;
+  background: light-dark(var(--bg), #111);
+  color: light-dark(var(--text), #fafafa);
+  display: flex;
+  flex-direction: column;
+  width: min(100%, 560px);
+  height: calc(100% - max(16px, env(safe-area-inset-top)));
+  max-height: 920px;
+  border-radius: 24px 24px 0 0;
+  overflow: hidden;
+  padding: 0 10px max(9px, env(safe-area-inset-bottom));
+  outline: none;
+  isolation: isolate;
+}
+.entry-sheet[data-mode="income"] {
+  --accent: #40bf70;
+}
+.entry-sheet[data-mode="transfer"] {
+  --accent: #ffbe20;
+}
+.entry-sheet > * {
+  flex-shrink: 0;
+}
+.entry-sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+.entry-head {
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  gap: 2px;
+  align-items: center;
+  padding: 15px 1px;
+}
+.entry-head .entry-close {
+  justify-self: start;
+  padding: 0;
+  width: 36px;
+  min-height: 36px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+}
+.entry-modes {
+  display: flex;
+  background: light-dark(var(--card), #252525);
+  border-radius: 30px;
+  padding: 3px;
+}
+.entry-modes button {
+  border-radius: 24px;
+  padding: 4px clamp(8px, 3vw, 17px);
+  min-height: 32px;
+  background: transparent;
+  color: light-dark(var(--muted), #aaa);
+}
+.entry-modes [aria-pressed="true"] {
+  color: light-dark(var(--text), #fff);
+  background: light-dark(var(--line), #464646);
+  font-weight: 650;
+}
+.entry-again {
+  color: #63adff;
+  font-size: 14px;
+  background: none;
+  padding: 4px;
+  justify-self: end;
+  white-space: nowrap;
+}
+.entry-scroll {
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  flex: 1 1 0;
+  margin: 0;
+  padding: 12px 0;
+  width: 100%;
+  max-width: none;
+}
+.entry-scroll .category-grid {
+  row-gap: clamp(10px, 2vh, 20px);
+}
+.entry-scroll .category-grid .circle {
+  width: 46px;
+  height: 46px;
+  border: 0;
+  background: light-dark(var(--cell), #292929);
+  color: light-dark(var(--text), white);
+}
+.entry-scroll .category-grid .active .circle {
+  background: var(--accent);
+}
+.entry-transfer {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 40px minmax(0, 1fr);
+  align-items: center;
+  gap: 4px;
+}
+.entry-transfer label {
+  border-radius: 18px;
+  background: light-dark(var(--card), #242424);
+  padding: 13px;
+  color: light-dark(var(--muted), #aaa);
+  font-size: 13px;
+}
+.entry-transfer select {
+  display: block;
+  width: 100%;
+  padding: 3px 0;
+  color: light-dark(var(--text), white);
+  background: transparent;
+  font-size: 16px;
+}
+.entry-transfer button {
+  border-radius: 50%;
+  padding: 0;
+  background: light-dark(var(--card), #242424);
+}
+.entry-options,
+.entry-received {
+  display: grid;
+  gap: 12px;
+  background: light-dark(var(--card), #222);
+  border-radius: 16px;
+  padding: 14px;
+  margin-top: 8px;
+}
+.entry-options label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.entry-options input:not([type="checkbox"]),
+.entry-options select {
+  min-width: 0;
+  width: 65%;
+  background: light-dark(var(--cell), #333);
+}
+.entry-error {
+  margin: 0;
+  color: #ff9587;
+  font-size: 14px;
+}
+.entry-chips {
+  display: flex;
+  overflow-x: auto;
+  gap: 7px;
+  padding: 8px 0;
+  scrollbar-width: none;
+}
+.entry-chips button,
+.entry-card button {
+  display: flex;
+  gap: 5px;
+  align-items: center;
+  white-space: nowrap;
+  background: light-dark(var(--cell), #272727);
+  color: light-dark(var(--text), #ddd);
+  border-radius: 20px;
+  font-size: 13px;
+  min-height: 32px;
+  padding: 5px 10px;
+}
+.entry-card {
+  height: 96px;
+  border-radius: 17px;
+  background: light-dark(var(--card), #222);
+  padding: 7px 12px;
+  display: grid;
+  grid-template-rows: 1.2fr 1fr;
+  margin-bottom: 7px;
+}
+.entry-card > div {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 7px;
+}
+.entry-card input {
+  min-width: 0;
+  flex: 1;
+  background: transparent;
+  padding: 0;
+}
+.entry-card input[aria-label="金额"] {
+  color: var(--accent);
+  font-size: 32px;
+  font-weight: 600;
+}
+.entry-card input[aria-label="金额"]::placeholder {
+  color: var(--accent);
+  opacity: 1;
+}
+.entry-card button {
+  background: transparent;
+  color: light-dark(var(--muted), #aaa);
+  padding: 3px;
+}
+.entry-pad {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-auto-rows: clamp(39px, 6.4dvh, 60px);
+  gap: 5px;
+}
+.entry-pad button {
+  min-height: 0;
+  background: light-dark(var(--cell), #292929);
+  border-radius: 9px;
+  padding: 0;
+  font-size: 24px;
+}
+.entry-ops {
+  display: flex;
+  gap: 3px;
+}
+.entry-ops button {
+  flex: 1;
+  font-size: 21px;
+}
+.entry-pad .entry-done {
+  grid-column: 4;
+  grid-row: 3 / span 2;
+  color: #111;
+  background: var(--accent);
+  font-size: 19px;
+  font-weight: 650;
+}
+.entry-sheet {
+  margin: 0;
+}
+.entry-scroll .categories {
+  background: transparent;
+  margin: 0;
+  padding: 4px 0;
+}
+.entry-scroll .category-grid .badge {
+  width: auto;
+  height: auto;
+  min-height: 0;
+}
+.entry-card {
+  grid-template-columns: minmax(0, 1fr);
+}
+.entry-card > div {
+  min-width: 0;
+}
+.entry-card input {
+  width: 0;
+}
+.entry-sheet {
+  height: calc(100% - max(min(7dvh, 60px), env(safe-area-inset-top)));
+  padding-bottom: max(min(5.2dvh, 44px), env(safe-area-inset-bottom));
+  border-radius: 36px 36px 0 0;
+}
+.entry-head { height: 70px; padding: 6px 5px 0; }
+.entry-head .entry-close { width: 44px; height: 44px; background: light-dark(var(--bg), #191919); border: 1px solid #333; }
+.entry-close svg { width: 26px; height: 26px; }
+.entry-modes { border: 1px solid #333; background: light-dark(var(--bg), #181818); }
+.entry-modes button { min-height: 28px; font-size: 13px; }
+.entry-scroll { padding: 0; }
+.entry-scroll .categories { padding: 0; }
+.entry-scroll .category-grid { row-gap: clamp(10px, 2dvh, 17px); }
+.entry-scroll .category-grid .circle { width: 43px; height: 43px; background: light-dark(var(--card), #202020); }
+.entry-transfer { grid-template-columns: minmax(0, 1fr); padding: 15px 10px; gap: 0; }
+.entry-transfer label { padding: 0; border-radius: 22px; background: light-dark(var(--card), #1d1d1d); }
+.entry-transfer select { appearance: none; height: 65px; padding: 0 18px; font-weight: 600; font-size: 15px; }
+.entry-transfer button { justify-self: center; width: 40px; height: 40px; color: #999; background: transparent; font-size: 21px; }
+.entry-card { background: light-dark(var(--card), #1d1d1d); padding: 0 15px; grid-template-rows: 52px 44px; margin-bottom: 10px; }
+.entry-card .entry-money { gap: 1px; border-bottom: 1px solid #292929; color: var(--accent); font-size: 34px; font-weight: 700; }
+.entry-card input[aria-label="金额"] { font-size: inherit; font-weight: inherit; }
+.entry-card button { background: light-dark(var(--cell), #262628); min-height: 24px; padding: 3px 6px; }
+.entry-card button[aria-label="交易设置"] svg { transform: rotate(-90deg); }
+.entry-pad { grid-auto-rows: clamp(38px, 5.8dvh, 50px); gap: 6px; }
+.entry-pad button, .entry-ops { background: light-dark(var(--card), #1d1d1d); color: light-dark(var(--text), white); border-radius: 17px; }
+.entry-ops { gap: 0; padding-inline: 14%; }
+.entry-ops button { background: transparent; }
+.entry-pad .entry-done { color: light-dark(var(--text), white); font-size: 17px; }
+.entry-chips button { background: light-dark(var(--card), #1d1d1d); min-height: 30px; }
+.entry-chips svg { color: light-dark(var(--text), white); border-radius: 4px; padding: 2px; background: #138dfa; }
+.entry-chips [aria-label="账户"] svg { background: #e5a71c; }
+.entry-chips [aria-label="优惠"] svg { background: #34bb62; }
+.entry-chips [aria-label="图片"] svg { background: #ff922c; }
+.entry-chips [aria-label="手续费"] svg { background: #f3636b; }
+.entry-chips [aria-label="标签"] svg { background: #129db1; }
+.entry-chips [aria-label="设置"] svg, .entry-chips [aria-label="报销"] svg { background: transparent; }
+@media (max-height: 480px) {
+  .entry-sheet { overflow-y: auto; }
+  .entry-scroll { flex: 1 0 120px; }
+}
+.entry-transfer label, .entry-transfer select { margin: 0; }
+.entry-backdrop { background: light-dark(var(--bg), #090909); }
+
+.entry-transfer label button { width:100%; height:65px; text-align:start; padding:0 18px; color: light-dark(var(--text), white); font-size:15px; }

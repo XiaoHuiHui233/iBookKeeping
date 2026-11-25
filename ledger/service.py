@@ -1,0 +1,539 @@
+from datetime import date, time, datetime
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+from decimal import Decimal, InvalidOperation
+from contextvars import ContextVar
+from copy import deepcopy
+from uuid import uuid4
+
+from django.db import transaction
+from django.utils import timezone
+from .models import Ledger, Command
+from .transfers import without_category
+
+
+# Raw legacy ledger state is compared during restore; only materialize refund
+# defaults on output, and journal explicit changes through the settings action.
+REFUND_DEFAULTS = {"refundEnabled": True, "showRefundReceipts": True}
+TEMPLATE_DEFAULTS = {"templatesEnabled": True, "templateReturnHome": True}
+OWNER_SETTING_FLAGS = ("claims", "allClaims", "showReceipts", *REFUND_DEFAULTS, *TEMPLATE_DEFAULTS)
+SETTING_FLAGS = ("recurring", *OWNER_SETTING_FLAGS)
+
+
+def initial():
+    return dict(
+        seq=0,
+        books=[],
+        accounts=[],
+        events=[],
+        rules=[],
+        installments=[],
+        claims=[],
+        savings=[],
+        mortgages=[],
+        settings=dict(
+            recurring=True,
+            claims=True,
+            showReceipts=True,
+            allClaims=True,
+            budgets={},
+            categories=["餐饮", "交通", "工资", "其他"],
+            tags=[],
+        ),
+    )
+
+
+def require(condition, message):
+    if not condition:
+        raise ValueError(message)
+
+
+def supported_currency(code):
+    from .currency_catalog import CODES, QUOTE_ONLY
+    require(code in CODES and code not in QUOTE_ONLY, "不支持的币种")
+    return code
+
+
+# Replay retains the precision accepted by the original command.
+replaying = ContextVar("replaying", default=False)
+
+
+def currency_quantum(code):
+    from .currency_catalog import WHOLE
+    return 100 if code in WHOLE else 1
+
+
+def check_precision(n, code):
+    if not replaying.get():
+        require(n % currency_quantum(code) == 0, f"{code} 金额须为整数")
+    return n
+
+
+def money(value, signed=False, *, currency=None):
+    from re import fullmatch
+
+    require(
+        fullmatch(r"[+-]?(?:[0-9]{1,12}(?:\.[0-9]{0,2})?|\.[0-9]{1,2})", str(value)),
+        "金额格式无效，最多两位小数",
+    )
+    try:
+        n = Decimal(str(value)) * 100
+        require(
+            n.is_finite()
+            and abs(n) < 10**14
+            and n == n.to_integral_value()
+            and (signed or n > 0),
+            "金额须为有效金额，最多两位小数",
+        )
+        return check_precision(int(n), currency)
+    except InvalidOperation as exc:
+        raise ValueError("金额无效") from exc
+
+
+def lookup(items, ident):
+    for item in items:
+        if item["id"] == ident:
+            return item
+    raise ValueError("记录不存在")
+
+
+def add(s, group, **fields):
+    s["seq"] += 1
+    obj = dict(id=s["seq"], **fields)
+    s[group].append(obj)
+    return obj
+
+
+def event(s, p, kind, postings, expense=0, income=0, **extra):
+    book = lookup(s["books"], p["book"])
+    day = date.fromisoformat(p["date"]).isoformat()
+    localtime = time.fromisoformat(p.get("time", "00:00")).isoformat(timespec="minutes")
+    zone = p.get("timezone", "Asia/Shanghai")
+    try:
+        ZoneInfo(zone)
+    except ZoneInfoNotFoundError as exc:
+        raise ValueError("未知时区") from exc
+    category_free = kind in ("transfer", "repayment") or (kind == "principal" and len(postings) == 2)
+    tags = p.get("tags", [])
+    require(
+        isinstance(tags, list) and all(isinstance(t, str) for t in tags), "标签无效"
+    )
+    require(
+        (category_free or isinstance(p.get("category", ""), str)) and isinstance(p.get("note", ""), str),
+        "分类或备注无效",
+    )
+    location = p.get("location")
+    if location is not None:
+        require(
+            -90 <= location["lat"] <= 90
+            and -180 <= location["lng"] <= 180
+            and location["system"] in ("WGS84", "GCJ02", "BD09", "GCJ-02", "BD-09")
+            and isinstance(location.get("label", ""), str),
+            "位置无效",
+        )
+    flags = {k: p[k] for k in ("excludeBudget", "excludeStats") if k in p}
+    require(all(type(v) is bool for v in flags.values()), "标记无效")
+    changes = p.get("tagChanges", {})
+    require(isinstance(changes, dict) and all(isinstance(t, str) and t.strip() and type(v) is bool
+            for t, v in changes.items()), "标签无效")
+    for tag, selected in changes.items():
+        catalog = s["settings"].setdefault("tags", [])
+        if selected and tag not in catalog:
+            catalog.append(tag)
+        elif not selected and tag in catalog:
+            catalog.remove(tag)
+    for ident, delta in postings:
+        account = lookup(s["accounts"], ident)
+        require(account.get("assetBook") in (None, book["id"]), "账户不属于当前账本")
+        account["balance"] += delta
+    return add(
+        s,
+        "events",
+        book=book["id"],
+        date=day,
+        time=localtime,
+        timezone=zone,
+        kind=kind,
+        postings=postings,
+        expense=expense,
+        income=income,
+        currency=lookup(s["accounts"], postings[0][0])["currency"] if postings else supported_currency(p["currency"]),
+        **({} if category_free else {"category": p.get("category") or "其他"}),
+        note=p.get("note", ""),
+        tags=p.get("tags", []),
+        location=location,
+        **flags,
+        **extra,
+    )
+
+
+def optional_amount(p, field, currency):
+    value = p.get(field, "")
+    if value == "":
+        return 0
+    require(isinstance(value, str), "金额须为十进制字符串")
+    amount = money(value, True, currency=currency)
+    require(amount >= 0, "优惠或手续费不能为负")
+    return amount
+
+
+def ordinary(s, action, p, *, retained_category=False, previous=None):
+    if action in ("expense", "income") and not retained_category:
+        from .categories import validate_new_path
+        validate_new_path(s, p["book"], action, p.get("category") or "其他")
+    unassigned = action in ("expense", "income") and "account" in p and p["account"] is None
+    a = None if unassigned else lookup(s["accounts"], p["account"])
+    currency = a["currency"] if a else supported_currency(p["currency"])
+    legs = previous["postings"] if previous else []
+    # Preserve the direction of an existing reversed posting in the editor.
+    signed = bool(legs) and (previous["income"] < 0 if action == "income" else legs[0][1] > 0)
+    n = money(p["amount"], currency=currency, signed=signed or (previous is not None and (not legs or not legs[0][1])))
+    discount = optional_amount(p, "discount", currency)
+    require(action == "expense" or not discount, "仅支出支持优惠")
+    # Expense fees predate the string-only transfer fee API.
+    fee = money(p.get("fee") or "0", True, currency=currency) if action == "expense" else optional_amount(p, "fee", currency)
+    require(fee >= 0, "手续费不能为负")
+    require(action in ("expense", "transfer") or not fee, "该类型不支持手续费")
+    from .currency_catalog import posting_evidence
+    evidence = posting_evidence(s, action, p, previous, currency, n)
+    if previous:
+        # Imported postings can be asymmetric or signed. Metadata-only changes
+        # must retain the original legs and accounting totals exactly.
+        original_amount = previous.get(
+            "gross", previous["income"] if action == "income" else previous["expense"] if not legs else -legs[0][1]
+        )
+        same_source = ((a["id"] if a else None) == (legs[0][0] if legs else None) and n == original_amount
+                       and discount == previous.get("discount", 0)
+                       and fee == previous.get("fee", 0))
+        same_destination = True
+        if action in ("transfer", "repayment"):
+            same_destination = p["to"] == legs[1][0] and (
+                lookup(s["accounts"], p["to"])["currency"] == a["currency"]
+                or money(p["received"], signed=True, currency=lookup(s["accounts"], p["to"])["currency"]) == legs[1][1]
+            )
+        if same_source and same_destination:
+            details = {k: previous[k] for k in ("gross", "discount", "fee") if k in previous}
+            return event(s, p, action, legs, previous["expense"], previous["income"], **details, **evidence)
+    require(n != 0 and (n > 0 or signed), "金额须为有效金额")
+    if action in ("transfer", "repayment"):
+        b = lookup(s["accounts"], p["to"])
+        require(a != b, "两个账户须不同")
+        dest = n if a["currency"] == b["currency"] else money(
+            p["received"], currency=b["currency"], signed=len(legs) == 2 and legs[1][1] <= 0
+        )
+        if (len(legs) == 2 and a["currency"] == b["currency"]
+                and [a["id"], b["id"]] == [leg[0] for leg in legs]
+                and n == previous.get("gross", -legs[0][1])):
+            dest = legs[1][1]
+        details = {"gross": n, "fee": fee} if fee else {}
+        postings = [[a["id"], -(n + fee)], [b["id"], dest]]
+        return event(s, p, action, postings, expense=fee, **details, **evidence)
+    if action == "expense":
+        from .entries import expense_details
+
+        return expense_details(s, p, a, n, discount, fee, **evidence)
+    require(action == "income", "未知收支类型")
+    return event(s, p, action, [[a["id"], n]] if a else [], income=n, **evidence)
+
+
+def mutate(s, action, p, *, protected=(), stamp=None, manual_claim=False, strict_currency=False):
+    if action == "assetPreferences":
+        from .asset_preferences import update
+        return update(s, p)
+    from .transaction_templates import ACTIONS, change as template_change
+    if action in ACTIONS:
+        return template_change(s, action, p)
+    if action in ("correct", "rule", "editRule", "advance", "expense", "income", "transfer", "repayment"):
+        book = p.get("book")
+        if action == "editRule" and book is None:
+            book = lookup(s["rules"], p["id"])["params"]["book"]
+        if "tagVersion" in p or str(book) in s.get("tagBooks", {}):
+            from .tags import validate_selection
+            validate_selection(s, action, p, book)
+    if action == "tag":
+        from .tags import change
+        return change(s, p)
+    if action == "categoryMerge":
+        from .category_files import merge
+        return merge(s, p, confirm=True)
+    if action == "category":
+        from .categories import change
+        return change(s, p)
+    if not replaying.get():
+        from .currency_catalog import validate_selection as validate_currency
+        validate_currency(s, action, p, strict_currency)
+    if action in ("account", "book"):
+        name = p["name"].strip()
+        require(0 < len(name) <= 120, "请填写名称")
+        if action == "book":
+            return add(s, "books", name=name)
+        c = supported_currency(p.get("currency", "CNY"))
+        a = add(
+            s,
+            "accounts",
+            name=name,
+            currency=c,
+            balance=0,
+            kind=p.get("kind", "钱包"),
+            included=p.get("included", True),
+            visible=p.get("visible", True),
+            note=p.get("note", ""),
+        )
+        if "subtype" in p:
+            require(isinstance(p["subtype"], str) and 0 < len(p["subtype"]) <= 120, "账户类型无效")
+            a["subtype"] = p["subtype"]
+        if p.get("assetBook") is not None:
+            from .asset_preferences import settings_for
+            prefs = settings_for(s, p["book"])
+            require(prefs["enabled"] and prefs["assignBook"] and type(p["assetBook"]) is int, "账户归属账本无效")
+            a["assetBook"] = lookup(s["books"], p["assetBook"])["id"]
+            p = {**p, "book": a["assetBook"]}
+        if a["kind"] == "信贷" and p.get("limit") not in (None, ""):
+            a["limit"] = money(p["limit"], True, currency=c)
+            require(a["limit"] >= 0, "额度不能为负")
+        event(s, p, "opening", [[a["id"], money(p.get("amount", "0"), True, currency=c)]])
+        return a
+    if action in ("expense", "income", "transfer", "repayment", "correct", "advance") and not replaying.get():
+        from .asset_preferences import validate_selection
+        validate_selection(s, action, p)
+    if action in ("income", "expense", "transfer", "repayment"):
+        entry = ordinary(s, action, p)
+        if manual_claim:
+            from .plans import pending_claim
+            pending_claim(s, entry)
+        return entry
+    if action == "linkHistoricalClaims":
+        from .reimbursement_history import link
+        return link(s, p)
+    if action == "settleBatch":
+        from .reimbursements import settle_batch
+        return settle_batch(s, p)
+    if action in ("deleteEntry", "refund") and "book" in p and not replaying.get():
+        ident = p["event"] if action == "refund" else p["id"]
+        require(lookup(s["events"], ident)["book"] == p["book"], "流水不属于当前账本")
+    if action == "deleteEntry":
+        from .entries import delete_entry
+        return delete_entry(s, p, protected)
+    if action in ("correct", "refund"):
+        from .entries import correct, refund
+
+        return (correct if action == "correct" else refund)(s, p)
+    if action == "editAccount":
+        a = lookup(s["accounts"], p["id"])
+        from .asset_preferences import edit_assignment
+        edit_assignment(s, a, p)
+        require(p["name"].strip(), "请填写名称")
+        a.update(
+            name=p["name"],
+            note=p.get("note", ""),
+            visible=p["visible"],
+            included=p["included"],
+        )
+        return a
+    if action == "currencyPrefs":
+        from .currency_catalog import configure
+        return configure(s, p)
+    if action == "marketRates":
+        from .currency_catalog import store_market
+        return store_market(s, p)
+    if action == "exchangeRate":
+        from .valuation import set_rate
+
+        return set_rate(s, p)
+    if action == "adjust":
+        if p.get("assetScope") is True:
+            from .asset_preferences import book_state
+            account = lookup(book_state(s, p["book"])["accounts"], p["account"])
+            delta = money(p["amount"], True, currency=account["currency"]) - account["balance"]
+            return event(s, p, "adjust", [[account["id"], delta]])
+        a = lookup(s["accounts"], p["account"])
+        return event(
+            s, p, "adjust", [[a["id"], money(p["amount"], True, currency=a["currency"]) - a["balance"]]]
+        )
+    from .plans import workflow
+
+    return workflow(s, action, p, stamp)
+
+
+def snapshot(user):
+    row = Ledger.objects.filter(owner=user).first()
+    return row.state if row and row.state else initial()
+
+
+DEFAULT_BOOK = "默认账本"
+
+
+def locked_ledger(user):
+    ledger, _ = Ledger.objects.get_or_create(owner=user)
+    return Ledger.objects.select_for_update().get(pk=ledger.pk)
+
+
+def has_ledger_files(ledger):
+    return ledger.receipt_set.exists() or hasattr(ledger, "historyarchive")
+
+
+@transaction.atomic
+def load_books(user):
+    # Existing owners take a read-only path. Recheck empty state under the
+    # same row lock used by writes and restore.
+    state = snapshot(user)
+    if state != initial():
+        return state
+    ledger = locked_ledger(user)
+    state = ledger.state or initial()
+    if state == initial() and not ledger.command_set.exists() and not has_ledger_files(ledger):
+        key = str(uuid4())
+        result = apply(user, "book", {"name": DEFAULT_BOOK}, key)
+        ledger.command_set.filter(key=key).update(result={**result, "automaticDefault": True})
+        ledger.refresh_from_db()
+        state = ledger.state
+    return state
+
+
+def amendment_handlers():
+    from . import import_note_amendment, manual_root_amendment, root_amendment
+    return {module.ACTION: module.record for module in
+            (import_note_amendment, manual_root_amendment, root_amendment)}
+
+
+@transaction.atomic
+def apply(user, action, p, key, *, executed_at=None, replay=False, manual_claim=False, history_proof=None, strict_currency=False):
+    from .installments import ACTIONS as installment_actions
+    from .historical_installments import RESUME
+    if action == RESUME:
+        from .historical import OWNER
+        require(user.get_username() == OWNER, "历史分期授权不符")
+        require(type(p.get("owner")) is int and p["owner"] == user.pk, "登录账户已切换")
+    if action in installment_actions and not replay:
+        require(type(p.get("owner")) is int and p["owner"] == user.pk, "登录账户已切换")
+    from .historical_installments import ACTION as historical_installments_action
+    require(action != historical_installments_action and key != historical_installments_action,
+            "历史分期仅限内部导入")
+    reserved = amendment_handlers()
+    require(action not in reserved and key not in reserved, "Reserved amendment command")
+    require(isinstance(key, str) and 0 < len(key) <= 128, "缺少请求编号")
+    ledger = locked_ledger(user)
+    s = ledger.state or initial()
+    if action in ("deleteEntry", "deleteRule") and not replay:
+        require(p.get("owner") == user.pk, "登录账户已切换")
+    if action in ("category", "rule", "editRule", "pause", "resume") and "owner" in p and not replay:
+        require(p["owner"] == user.pk, "登录账户已切换")
+    # Python compares 0/1 equal to False/True during idempotency checks.
+    if action in ("rule", "editRule") and not replay and "reimbursable" in p:
+        require(type(p["reimbursable"]) is bool, "是否报销须为开关值")
+    if action in ("tag", "categoryMerge", "manageBudget", "assetPreferences", "currencyPrefs", "marketRates") and not replay:
+        require(type(p.get("owner")) is int and p["owner"] == user.pk, "登录账户已切换")
+    if action in ("claim", "settle", "settings", "expense", "rule", "editRule") and not replay and "owner" in p:
+        require(type(p["owner"]) is int and p["owner"] == user.pk, "登录账户已切换")
+    if action in ("claim", "settle") and not replay:
+        for field in (("event",) if action == "claim" else ("id", "account")):
+            require(type(p.get(field)) is int, "编号无效")
+        require("book" not in p or type(p["book"]) is int, "账本编号无效")
+        require("close" not in p or type(p["close"]) is bool, "开关值无效")
+    if action in ("income", "transfer", "repayment", "correct") and not replay and "reimbursable" in p:
+        require(p["reimbursable"] is False, "仅新支出可标记报销")
+    if action == "expense" and not replay and "reimbursable" in p:
+        require(type(p["reimbursable"]) is bool, "是否报销须为开关值")
+        manual_claim = p["reimbursable"]
+    if manual_claim:
+        require(action == "expense" and p.get("reimbursable") is True, "无效报销支出")
+        require(type(p["book"]) is int and (p["account"] is None or type(p["account"]) is int), "编号无效")
+        if not replay:
+            require(type(p.get("owner")) is int and p["owner"] == user.pk, "登录账户已切换")
+        if p.get("account") is not None and "currency" in p:
+            require(lookup(s["accounts"], p["account"])["currency"] == p["currency"], "币种不符")
+    if action == "settings" and not replay:
+        if "statistics" in p:
+            from .statistics import validate
+            require(type(p.get("owner")) is int and p["owner"] == user.pk, "登录账户已切换")
+            validate(p["statistics"])
+        for flag in SETTING_FLAGS:
+            require(flag not in p or type(p[flag]) is bool, "开关值无效")
+    if action == "settleBatch":
+        from .reimbursements import validate_batch
+        validate_batch(p)
+        require(replay or p["owner"] == user.pk, "登录账户已切换")
+    from .transaction_templates import ACTIONS
+    if not replay and (action in ACTIONS or action == "settings" and TEMPLATE_DEFAULTS.keys() & p.keys()):
+        require(type(p.get("owner")) is int and p["owner"] == user.pk, "登录账户已切换")
+    prior = Command.objects.filter(ledger=ledger, key=key).first()
+    if action == "linkHistoricalClaims":
+        from .historical import digest
+        from .reimbursement_history import approved_replay, proof
+        from django.utils.crypto import constant_time_compare
+        if prior:
+            require(not replay and prior.action == action and digest(prior.payload) == digest(p), "重复历史命令")
+            return prior.result
+        expected = proof(user, s, key, p)
+        if replay and not (isinstance(history_proof, str) and constant_time_compare(expected, history_proof)):
+            require(approved_replay(ledger, s, key, p), "历史报销签名或批准批次不符")
+    if prior and (action in ("assetPreferences", RESUME) or action in installment_actions):
+        import json
+        require(prior.action == action and json.dumps(prior.payload, sort_keys=True) == json.dumps(p, sort_keys=True),
+                "请求编号已用于不同操作")
+    if prior and action in ACTIONS:
+        from .historical import digest
+        require(prior.action == action and digest(prior.payload) == digest(p), "请求编号已用于不同操作")
+        return prior.result
+    if prior and (prior.action, prior.payload) == (action, p):
+        return prior.result
+    # Older edit commands omit the operation.
+    transfer = action in ("transfer", "repayment")
+    if action == "rule":
+        transfer = p.get("operation") in ("transfer", "repayment")
+    elif action == "correct":
+        transfer = lookup(s["events"], p["id"])["kind"] in ("transfer", "repayment")
+    elif action == "editRule":
+        old_op = lookup(s["rules"], p["id"])["params"]["operation"]
+        op = old_op if replay and not executed_at else p.get("operation", old_op)
+        transfer = op in ("transfer", "repayment")
+    data = without_category(p) if transfer else p
+    if action == "category" and not replay:
+        # Relative moves in older journals used a list that included system rows.
+        data = {**p, "catalogVersion": 2}
+    if prior:
+        stored = without_category(prior.payload) if transfer else prior.payload
+        if action == prior.action == "expense" and not prior.result.get("manualClaim") and "reimbursable" not in p:
+            stored = {k: v for k, v in stored.items() if k != "reimbursable"}
+        require((prior.action, stored) == (action, data), "请求编号已用于不同操作")
+        return prior.result
+    from .entries import protected_events
+    protected = protected_events(user) if action == "deleteEntry" else ()
+    stamp = datetime.fromisoformat(executed_at) if executed_at else None
+    timestamp_schedule = action in ("editRule", "resume") or (action == "rule" and p.get("backfill") is False)
+    if (timestamp_schedule or action == RESUME) and not replay:
+        stamp = timezone.now()
+    token = replaying.set(replay)
+    try:
+        if action == RESUME:
+            from .historical_installments import resume, authorization
+            obj = resume(s, data, stamp)
+            proof = authorization(obj, key, data, stamp, replay, history_proof)
+        else:
+            obj = mutate(s, action, deepcopy(data), protected=protected, stamp=stamp, manual_claim=manual_claim, strict_currency=strict_currency)
+    finally:
+        replaying.reset(token)
+    result = {"id": obj.get("id", 0)}
+    if action == "linkHistoricalClaims":
+        result["historyProof"] = expected
+    if action == RESUME:
+        result.update(historyProof=proof, executedAt=stamp.isoformat())
+    if manual_claim:
+        result["manualClaim"] = True
+    if action == "tag":
+        from .tags import catalog
+        result["version"] = catalog(s, data["book"])["version"]
+    if action == "categoryMerge" and not obj["added"]:
+        return result
+    if stamp and timestamp_schedule:
+        result["executedAt"] = stamp.isoformat()
+    if action == "tick":
+        stamp = datetime.fromisoformat(executed_at) if executed_at else timezone.now()
+        require(timezone.is_aware(stamp), "实际执行时刻须包含时区")
+        result["executedAt"] = stamp.isoformat()
+        s["events"][-1]["executedAt"] = result["executedAt"]
+    ledger.state = s
+    ledger.save(update_fields=["state"])
+    Command.objects.create(
+        ledger=ledger, key=key, action=action, payload=p if replay else data, result=result
+    )
+    return result

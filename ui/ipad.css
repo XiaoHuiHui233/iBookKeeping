@@ -1,0 +1,434 @@
+:root[data-theme="light"] {
+  color-scheme: light;
+  --bg: #f3f3f5;
+  --card: #fff;
+  --cell: #f0f1f4;
+  --text: #19191d;
+  --muted: #686a72;
+  --line: #dedfe4;
+  --blue: #126bc4;
+  --coral: #c24b43;
+  --mint: #21865e;
+}
+[data-theme="light"] .tabs.bottom-tabs {
+  background: #fffffff2;
+  border-color: var(--line);
+}
+[data-theme="light"] .bottom-tabs button {
+  color: var(--text);
+}
+[data-theme="light"] .bottom-tabs button.active {
+  color: var(--blue);
+}
+[data-theme="light"] .tab-track i {
+  background: #e6effa;
+}
+[data-theme="light"] .popover {
+  background: var(--card);
+  border-color: var(--line);
+}
+[data-theme="light"] .hero > div {
+  color: var(--muted);
+}
+@media (min-width: 960px) and (orientation: landscape) {
+  :root {
+    --rail: 6.7vw;
+    --gutter: clamp(12px, 1.35vw, 24px);
+  }
+  .ipad-rail {
+    position: fixed;
+    inset: 0 auto 0 0;
+    width: var(--rail);
+    background: var(--card);
+    border-right: 1px solid var(--line);
+    display: flex;
+    align-items: center;
+    flex-direction: column;
+    gap: 10px;
+    padding: 16px 6px;
+    z-index: 5;
+  }
+  .ipad-rail button {
+    background: transparent;
+    display: grid;
+    justify-items: center;
+    gap: 4px;
+    width: 100%;
+    padding: 10px 0;
+    color: var(--muted);
+    font-size: 13px;
+  }
+  .ipad-rail button[aria-current] {
+    color: var(--blue);
+    background: color-mix(in srgb, var(--blue) 10%, transparent);
+  }
+  .ipad-rail .avatar {
+    width: 42px;
+    height: 42px;
+    background: var(--cell);
+    border-radius: 50%;
+    margin-bottom: 22px;
+    overflow: hidden;
+  }
+  .ipad-rail .avatar img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+  }
+  main.page {
+    margin-left: var(--rail);
+    max-width: none;
+    height: 100dvh;
+    overflow: auto;
+    padding: 74px var(--gutter) 16px;
+  }
+  .page > .topline {
+    position: fixed;
+    inset: 0 0 auto var(--rail);
+    height: 58px;
+    padding: 0 var(--gutter);
+    background: var(--card);
+    border-bottom: 1px solid var(--line);
+    z-index: 4;
+  }
+  .topline .tools .avatar {
+    display: none;
+  }
+  .topline button {
+    background: transparent;
+    color: var(--blue);
+  }
+  .page .popover {
+    position: fixed;
+    top: 52px;
+  }
+  .ipad-split,
+  .report-columns {
+    display: grid;
+    grid-template-columns: minmax(0, 0.85fr) minmax(0, 1.15fr);
+    gap: var(--gutter);
+    height: calc(100dvh - 90px);
+  }
+  .ipad-pane,
+  .report-column {
+    min-width: 0;
+    overflow: auto;
+    overscroll-behavior: contain;
+    scrollbar-width: thin;
+  }
+  .ipad-pane > :first-child,
+  .report-column > section:first-child {
+    margin-top: 0;
+  }
+  .choose-empty {
+    height: 100%;
+    display: grid;
+    align-content: center;
+    justify-items: center;
+    gap: 12px;
+    color: var(--muted);
+    margin: 0;
+    background: var(--card);
+    border-radius: 18px;
+  }
+  .choose-empty svg {
+    width: 42px;
+    height: 42px;
+    color: var(--blue);
+  }
+  .account-name,
+  .project-choice {
+    background: transparent;
+    color: var(--blue);
+    padding-left: 0;
+  }
+  .project-choice {
+    display: block;
+    width: 100%;
+    text-align: left;
+    border-top: 1px solid var(--line);
+  }
+  .ledger-panes {
+    grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
+    height: calc(100dvh - 150px);
+  }
+  .metric-cards {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 8px;
+  }
+  .metric-cards article {
+    background: var(--card);
+    border-radius: 16px;
+    padding: clamp(10px, 1.15vw, 20px);
+    overflow-wrap: anywhere;
+  }
+  .metric-cards strong {
+    display: block;
+    margin-top: 8px;
+    font-size: clamp(18px, 1.65vw, 29px);
+  }
+  .metric-cards article:first-child strong {
+    color: var(--coral);
+  }
+  .day-pane {
+    padding-bottom: 80px;
+  }
+  .week-strip,
+  .week-nav {
+    display: flex;
+    justify-content: space-between;
+  }
+  .week-strip button {
+    flex: 1;
+    padding: 6px 0;
+    background: transparent;
+  }
+  .week-strip [aria-pressed="true"] {
+    background: var(--blue);
+    color: white;
+  }
+  .week-strip [aria-pressed="true"] small {
+    color: inherit;
+  }
+  .week-nav button {
+    background: transparent;
+    color: var(--blue);
+    font-size: 12px;
+  }
+  .ipad-fab {
+    position: fixed;
+    right: 32px;
+    bottom: 30px;
+    width: 54px;
+    height: 54px;
+    background: #ffca40;
+    color: #292514;
+    border-radius: 50%;
+    display: grid;
+    place-items: center;
+    box-shadow: 0 4px 15px #0002;
+  }
+  .report-columns {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    height: calc(100dvh - 194px);
+  }
+  .home-report .report-columns {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    height: auto;
+    margin-top: 14px;
+  }
+  .home-report .report-column {
+    overflow: visible;
+  }
+  .report-column .totals strong {
+    font-size: clamp(17px, 1.7vw, 27px);
+  }
+  .report-column .segments button {
+    min-width: 0;
+  }
+}
+@media (min-width: 960px) and (orientation: landscape) {
+  .metric-cards article small:first-child {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    font-weight: 600;
+    color: var(--text);
+  }
+  .metric-cards article svg {
+    color: var(--blue);
+  }
+  .metric-cards article:first-child svg {
+    color: var(--coral);
+  }
+  .metric-cards article:nth-child(2) svg {
+    color: #ba811a;
+  }
+  .metric-cards article:last-child svg {
+    color: var(--mint);
+  }
+  .metric-cards article small:last-child {
+    margin-top: 8px;
+  }
+  .week-strip [aria-pressed="true"],
+  .week-nav button,
+  .ipad-rail button {
+    transition: background-color 0.12s;
+  }
+  .day-pane .period {
+    justify-content: space-between;
+    margin: 0 0 16px;
+  }
+  .settings .ipad-pane label:has(select) {
+    display: flex;
+    gap: 12px;
+    align-items: center;
+  }
+}
+.account-name[aria-pressed="true"], .project-choice[aria-pressed="true"] {
+  font-weight: 650;
+  background: color-mix(in srgb, var(--blue) 9%, transparent);
+}
+.account-flow .row b { text-align: end }
+
+@media (min-width: 960px) and (orientation: landscape) {
+  :root { --rail:clamp(72px,6.76vw,105px); --gutter:clamp(14px,1.55vw,24px) }
+  :root[data-theme="light"] { --bg:#f4f4f4; --cell:#f8f8f8; --blue:#008aff; --text:#191919 }
+  .ipad-rail {padding-top:18vh;gap:clamp(13px,3.8vh,41px)}
+  .ipad-rail .avatar {position:absolute;top:7vh;margin:0}
+  .ipad-rail button:not(.avatar) {width:66px;height:72px;border-radius:17px;font-size:16px}
+  .ipad-rail button svg {width:28px;height:28px}
+  .ipad-rail button[aria-current] {background:var(--cell)}
+  main.page {padding-top:106px}
+  .page > .topline {height:92px;padding-top:42px}
+  .page .popover {top:90px}
+  .page .topline h2 {font-size:24px}
+  .topline .tools button:not(.round) {font-size:18px;padding:6px 12px}
+  .ipad-split {grid-template-columns:minmax(0,45fr) minmax(0,55fr);gap:0;height:calc(100dvh - 92px);margin:-14px calc(-1 * var(--gutter)) 0}
+  .ipad-split > .ipad-pane {padding:14px var(--gutter);border-right:1px solid var(--line)}
+  .ipad-split > .ipad-pane:last-child {border:0}
+  .assets .ipad-split {grid-template-columns:repeat(2,minmax(0,1fr))}
+  .choose-empty {background:transparent;font-size:24px;font-weight:600;color:var(--muted);opacity:.52}
+  .ledger-panes {grid-template-columns:minmax(0,2fr) minmax(0,1fr);margin:0;height:calc(100dvh - 106px);gap:14px}
+  .ledger-panes > .ipad-pane {padding:0;border:0}
+  .metric-cards {gap:12px}
+  .metric-cards article {min-height:184px;border-radius:24px}
+  .metric-cards article small:first-child,.metric-cards article svg {color:var(--caption)}
+  .metric-cards article {--caption:#db6055}
+  .metric-cards article:nth-child(2){--caption:#45aa64}
+  .metric-cards article:nth-child(3){--caption:#008aff}
+  .metric-cards article:nth-child(4){--caption:#d99c16}
+  .metric-cards article:first-child strong {color:var(--text)}
+  .day-pane .period {margin:0}
+  .day-pane .period button,.reports .period button {background:#387af6;color:white;border-radius:50%;width:32px;height:32px;min-height:32px;padding:0}
+  .day-pane .week-strip {display:grid;grid-template-columns:repeat(7,minmax(0,1fr));height:450px;align-items:stretch}
+  .week-strip button {color:var(--text);background:var(--cell)}
+  .ipad-fab {background:#ffbc00;color:white;width:80px;height:80px;bottom:5.5vh;right:26px}
+  .ipad-fab svg {width:36px;height:36px}
+  .reports {position:relative}
+  .page .reports .controls {background:var(--card);border-radius:22px;margin:0 0 14px;height:66px;padding:0 20px}
+  .page .reports > .period {position:absolute;top:0;height:66px;left:32%;right:32%;margin:0;justify-content:space-around}
+  .report-columns {gap:14px;height:calc(100dvh - 187px)}
+  .reports .report-column section {margin:0 0 14px;border-radius:24px;padding:16px 20px}
+  .page .report-column h2 {font-size:20px}
+  .report-column h2::before {content:"";display:inline-block;width:16px;height:16px;border:3px solid #ffd34d;border-radius:6px;margin-right:9px;vertical-align:-2px}
+  .page .reports .donut {--diameter:240px;padding:34px;margin:32px auto}
+  .page .reports .chart {display:flex;flex-direction:column}
+  .page .reports .chart svg {height:245px}
+  .page .chart .segments {align-self:center;order:1;border-radius:22px;margin-top:8px}
+  .page .reports .segments button[aria-pressed=true] {color:var(--text);background:var(--card)}
+  .report-summary .details {margin-top:14px}
+  .report-summary .details > div {min-height:75px}
+  .report-column section:has(.donut) {min-height:706px}
+  .report-column:nth-child(3) section:first-child {min-height:220px}
+  .report-column:nth-child(3) section:nth-child(2) {min-height:300px}
+  .methods {gap:14px 22px}
+  .methods button {min-height:72px;font-size:20px;color:var(--muted)}
+  .methods .badge {border-radius:50%;background:#515a61;color:white}
+  .methods button:nth-child(2) .badge {background:#008aff}
+  .methods button:nth-child(3) .badge {background:#6367bd}
+  .methods button:nth-child(4) .badge {background:#64b966}
+  .recurring-switch {display:flex;flex-direction:row-reverse;justify-content:space-between;background:var(--card);border-radius:22px;padding:20px;font-size:20px}
+}
+@media (min-width:960px) and (orientation:landscape) {
+  .metric-secondary {display:flex;justify-content:space-between;gap:6px;border-top:1px solid var(--line);margin-top:10px;padding-top:8px;font-size:14px}
+  .metric-secondary span {color:var(--muted)}
+  .metric-secondary b {display:block;color:var(--text)}
+  .ring-wrap {position:relative;display:grid;place-items:center;margin:22px auto 6px;height:246px}
+  .page .ring-wrap .donut {margin:0}
+  .ring-lines {position:absolute;inset:0;width:100%;height:100%;pointer-events:none;font-size:12px;fill:var(--text)}
+  .category-legend,.category-tabs {display:flex;justify-content:center;gap:10px;margin:12px auto;flex-wrap:wrap}
+  .category-legend span::before {content:"";display:inline-block;background:var(--rank);width:9px;height:9px;border-radius:50%;margin-right:4px}
+  .page .category-tabs {width:max-content}
+  .ipad-rail {padding-top:21.3vh}
+  .ipad-rail button svg {stroke-width:2.4}
+  .page .topline > .round,.savings .topline .tools > .round:not(.avatar) {background:var(--blue);color:white;width:29px;height:29px;min-height:29px}
+  .savings .topline .tools {margin-left:0}
+  .savings .ipad-pane:first-child {position:relative}
+  .savings-empty {position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);margin:0;color:var(--muted);opacity:.52;font-size:24px;font-weight:600}
+  .grid.week-strip {grid-template-rows:28px;grid-auto-rows:1fr}
+  .week-strip > span,.week-strip button {font-size:16px}
+  .week-strip button small {font-size:12px}
+  .ipad-pane.settings section button,.ipad-pane.settings section label {min-height:64px;font-size:18px}
+}
+@media (min-width:960px) and (orientation:landscape) {
+  .assets .hero {min-height:165px}
+  .assets .hero small {color:var(--muted)}
+  .asset-more {float:right;border-radius:12px;background:var(--cell)}
+  .assets .loans {margin:16px 0}
+  .assets .ipad-pane section:has(.account-name) {background:transparent;padding:0}
+  .assets section:has(.account-name) .row {background:var(--card);min-height:84px;padding:12px 16px}
+  .assets section:has(.account-name) .row:nth-child(2) {border-radius:24px 24px 0 0}
+  .assets section:has(.account-name) .row:last-child {border-radius:0 0 24px 24px}
+  .assets section:has(.account-name) h2 {display:flex;align-items:center;gap:6px}
+  .assets section:has(.account-name) h2 small {margin-left:auto}
+  .ipad-pane.settings .management-rows button {display:flex;gap:12px;align-items:center;width:100%}
+  .management-rows button svg {background:#36bb66;color:white;padding:5px;border-radius:7px;width:30px;height:30px}
+  .management-rows button:nth-child(2) svg {background:#f85859}
+  .management-rows button:nth-child(3) svg {background:#008aff}
+  .management-rows button:nth-child(4) svg {background:#7664d5}
+  .management-rows button:nth-child(5) svg {background:#ff783b}
+}
+@media (min-width:960px) and (orientation:landscape) {
+  .day-receipt {width:min(500px,90vw);max-height:80vh;overflow:auto;color:var(--text);background:var(--card);border:0;border-radius:22px;padding:24px}
+  .day-receipt::backdrop {background:#0005}
+  .report-column .heading {column-gap:4px}
+  .report-column .heading > button,.report-column .heading select {font-size:clamp(11px,.95vw,15px);min-height:28px;padding:3px 6px}
+  .report-column .heading h2 {margin-right:auto}
+  .report-column .heading:has(.donut) {flex-wrap:wrap}
+  .page .reports .controls .filter {font-size:0;gap:0}
+  .page .topline .tools > button:not(.round) {border:1px solid var(--line);border-radius:12px}
+}
+@media (min-width:960px) and (orientation:landscape) {
+  .ipad-rail .rail-actions {margin-top:auto}
+  .ipad-rail .rail-actions button {height:44px;font-size:28px;padding:4px}
+  .month-picker {position:relative;font-size:19px;color:var(--text)}
+  .month-picker input {position:absolute;inset:0;width:100%;height:100%;cursor:pointer;opacity:0}
+  .month-picker:focus-within {outline:2px solid var(--blue)}
+  .month-picker input::-webkit-calendar-picker-indicator {position:absolute;inset:0;width:100%;height:100%;cursor:pointer}
+}
+@media (min-width:960px) and (orientation:landscape) {
+  .ipad-rail button:nth-child(n+3):nth-child(-n+6) svg {fill:currentColor;fill-rule:evenodd;stroke-width:.6}
+  .page .report-column h2::before {content:none}
+  .report-column h2 svg {width:21px;height:21px;border-radius:6px;color:white;background:#ffce32;padding:3px;margin-right:8px}
+  .metric-cards article {position:relative}
+  .metric-cards article small:first-child {font-size:17px}
+  .metric-cards article small:first-child svg,.metric-cards .metric-link {background:var(--caption);color:white;border-radius:50%;padding:3px;width:21px;height:21px}
+  .metric-cards .metric-link {position:absolute;right:14px;top:18px;min-height:0;display:grid;place-items:center}
+  .metric-link svg {color:white!important}
+  .asset-eye {padding:0 6px;min-height:0;color:var(--muted);background:transparent}
+  .loans .loan-icon {float:left;border-radius:8px;background:#535353;color:white;padding:5px;margin:5px 12px 0 0}
+  .loans > div:nth-child(2) .loan-icon {background:#51bb95}
+}
+@media (min-width:960px) and (orientation:landscape) {
+  .day-pane .week-strip {height:460px}
+  .day-pane > section:first-child {height:60px;padding:14px 24px;margin-bottom:20px}
+  .day-pane .month-card {margin-top:0}
+}
+@media (min-width:960px) and (orientation:landscape) {
+  .day-pane .week-strip button small {color:inherit}
+  .day-pane .empty {font-size:24px;font-weight:600;opacity:.52;margin-top:12vh}
+  .page .reports .chart {margin:8px 0}
+  .page .reports .chart svg {margin-top:6px}
+  .page .report-summary {min-height:386px}
+  .report-column .rank {min-height:64px}
+}
+@media (min-width:960px) and (orientation:landscape) {
+  .page .reports .metric-grid > *, .page .report-summary .details > div {
+    position:relative;background:var(--cell);border-radius:12px;text-align:start;
+    padding:10px 14px;color:var(--text);min-width:0;
+  }
+  .page .reports .metric-grid svg {position:absolute;right:8px;top:12px;color:var(--muted)}
+  .page .reports .metric-grid span,.page .report-summary .details span {font-size:clamp(15px,1.2vw,19px)}
+  .page .reports .metric-grid b,.page .report-summary .details b {font-size:clamp(18px,1.54vw,24px);font-weight:600}
+  .assets .account-name {font-size:20px;font-weight:650;color:var(--text)}
+  .assets .grow small,.account-flow summary small,.account-flow b small {display:block;color:var(--muted);font-size:15px;font-weight:400}
+  .account-flow h3 {background:var(--cell);font-size:16px;padding:6px 12px;margin:8px 0 0}
+  .account-flow summary,.account-flow .row {font-size:20px}
+  .account-flow summary {cursor:pointer;font-weight:600}
+}
+@media (min-width:960px) and (orientation:landscape) {
+  .page .ring-wrap {container-type:inline-size}
+  .page .ring-wrap .donut {--diameter:min(240px,70.588cqw);padding:min(34px,10cqw)}
+}

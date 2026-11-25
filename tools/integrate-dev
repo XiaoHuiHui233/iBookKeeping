@@ -1,0 +1,105 @@
+#!/usr/bin/env python3
+"""Integrate an audited local commit into an unoccupied dev ref."""
+import argparse
+import fcntl
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+import tempfile
+
+
+def git(*args, cwd=None):
+    return subprocess.check_output(["git", *args], cwd=cwd).decode().strip()
+
+
+def require(condition, message):
+    if not condition:
+        raise ValueError(message)
+
+
+def ancestor(old, new):
+    result = subprocess.run(["git", "merge-base", "--is-ancestor", old, new])
+    require(result.returncode in (0, 1), "cannot inspect ancestry")
+    return result.returncode == 0
+
+
+def check_ref(expected):
+    require(git("rev-parse", "refs/heads/dev") == expected, "stale dev")
+    records = git("worktree", "list", "--porcelain", "-z").split("\0")
+    require("branch refs/heads/dev" not in records, "dev is checked out")
+
+
+def integrate(args):
+    safe_git_env = {"GIT_AUTHOR_NAME", "GIT_COMMITTER_NAME", "GIT_AUTHOR_EMAIL",
+                    "GIT_COMMITTER_EMAIL", "GIT_PAGER", "GIT_CONFIG_NOSYSTEM"}
+    require(not any(key.startswith("GIT_") and key not in safe_git_env for key in os.environ),
+            "use an ordinary Git environment")
+    verifier = Path(__file__).resolve().with_name("verify-dist")
+    common = Path(git("rev-parse", "--path-format=absolute", "--git-common-dir"))
+    with (common / "integrate-dev.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        for sha in (args.base, args.expected, args.candidate):
+            require(re.fullmatch("[0-9a-f]{40}", sha) and
+                    git("cat-file", "-t", sha) == "commit", "expected full commit SHA")
+        check_ref(args.expected)
+        require(ancestor(args.base, args.expected), "base outside current dev history")
+        require(ancestor(args.base, args.candidate), "candidate outside feature history")
+        require(not ancestor(args.candidate, args.expected), "candidate already included")
+        commits = git("rev-list", "--reverse", "--topo-order", args.candidate,
+                      "^" + args.expected).splitlines()
+        with tempfile.TemporaryDirectory(prefix="integrate-dev-") as tmp:
+            tree = Path(tmp) / "tree"
+            git("worktree", "add", "--detach", str(tree), args.expected)
+            try:
+                def verify(sha):
+                    entries = subprocess.check_output(
+                        ["git", "ls-tree", "-rz", sha], cwd=tree).split(b"\0")[:-1]
+                    names = []
+                    for entry in entries:
+                        metadata, name = entry.split(b"\t", 1)
+                        require(metadata.split()[0] in (b"100644", b"100755"),
+                                f"unexpected tree entry {name!r}")
+                        names.append(name)
+                    ignored = subprocess.run(
+                        ["git", "check-ignore", "--no-index", "-z", "--stdin"],
+                        input=b"".join(name + b"\0" for name in names),
+                        cwd=tree, stdout=subprocess.PIPE)
+                    require(ignored.returncode == 1 and not ignored.stdout,
+                            f"ignore audit failed: {ignored.stdout[:300]!r}")
+                    subprocess.run([verifier], cwd=tree, check=True)
+                    subprocess.run(args.command, cwd=tree, check=True)
+                    require(git("rev-parse", "HEAD", cwd=tree) == sha and
+                            not git("status", "--porcelain", "--untracked-files=all",
+                                    "--ignored", cwd=tree),
+                            "tests changed checkout")
+
+                for sha in commits:
+                    require(ancestor(args.base, sha), "commit outside feature history")
+                    git("checkout", "--detach", sha, cwd=tree)
+                    verify(sha)
+                git("checkout", "--detach", args.expected, cwd=tree)
+                git("merge", "--no-ff", "--no-edit", args.candidate, cwd=tree)
+                merged = git("rev-parse", "HEAD", cwd=tree)
+                verify(merged)
+                check_ref(args.expected)
+                git("update-ref", "-m", "integrate audited candidate",
+                    "refs/heads/dev", merged, args.expected)
+                print(merged)
+            finally:
+                git("worktree", "remove", "--force", str(tree))
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    for name in ("expected", "base", "candidate"):
+        parser.add_argument(name)
+    parser.add_argument("command", nargs=argparse.REMAINDER)
+    args = parser.parse_args()
+    if not args.command:
+        parser.error("a test command is required")
+    try:
+        integrate(args)
+    except (ValueError, OSError, subprocess.CalledProcessError) as exc:
+        sys.exit(str(exc))

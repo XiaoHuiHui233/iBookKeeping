@@ -1,0 +1,136 @@
+from .service import lookup, require
+
+DEFAULTS = dict(enabled=True, remind=True, byCategory=True, byLast=False, throughToday=True,
+                chooseHidden=False, hiddenBills=False, repayment=True, loans=True, assignBook=False)
+
+
+def settings_for(s, book):
+    return {**DEFAULTS, **s["settings"].get("assetBooks", {}).get(str(book), {})}
+
+
+def update(s, p):
+    require(type(p.get("book")) is int, "账本无效")
+    book = lookup(s["books"], p["book"])["id"]
+    changes = p.get("changes")
+    require(isinstance(changes, dict) and changes, "设置无效")
+    ids = {a["id"] for a in s["accounts"] if a.get("assetBook") in (None, book) and not a.get("placeholder")}
+    select_hidden = changes.get("chooseHidden", settings_for(s, book)["chooseHidden"]) is True
+    selectable = ids if select_hidden else ids.intersection(a["id"] for a in s["accounts"] if a.get("visible", True))
+    for key, value in changes.items():
+        if key in ("expense", "income"):
+            require(value is None or type(value) is int and value in selectable, "账户无效")
+        elif key == "groups":
+            require(isinstance(value, list) and all(isinstance(x, str) for x in value)
+                    and sorted(value) in (sorted(["资金账户","信用账户","充值账户","理财账户"]),
+                                          sorted(["资金账户","信用账户","充值账户","理财账户","应收账户","应付账户"])), "分组无效")
+        elif key == "accountOrder":
+            require(isinstance(value, list) and all(type(x) is int and x in ids for x in value)
+                    and len(set(value)) == len(value), "排序无效")
+        else:
+            require(key in DEFAULTS and type(value) is bool, "设置无效")
+    s["settings"].setdefault("assetBooks", {}).setdefault(str(book), {}).update(changes)
+    return {}
+
+
+def visible_events(s):
+    hidden = {a["id"] for a in s["accounts"] if not a.get("visible", True)}
+    show = set()
+    for book in s["books"]:
+        prefs = settings_for(s, book["id"])
+        if not prefs["enabled"] or prefs["hiddenBills"]:
+            show.add(book["id"])
+    return (e for e in s["events"] if e["book"] in show or
+            all(ident not in hidden for ident, _ in e["postings"]))
+
+
+def summary(s, book, currency):
+    from django.utils import timezone
+    from .valuation import value_accounts
+    lookup(s["books"], book)
+    day = timezone.localdate().isoformat()
+    prefs = settings_for(s, book)
+    balances = {a["id"]: 0 for a in s["accounts"] if a.get("assetBook") in (None, book)}
+    for event in s["events"]:
+        if event["book"] != book or prefs["enabled"] and prefs["throughToday"] and event["date"] > day:
+            continue
+        for ident, delta in event["postings"]:
+            if ident in balances:
+                balances[ident] += delta
+    return {**value_accounts(s, currency, day, balances=balances), "balances": balances}
+
+
+def book_state(s, book):
+    lookup(s["books"], book)
+    accounts = {a["id"]: {**a, "balance":0} for a in s["accounts"] if a.get("assetBook") in (None, book)}
+    events = [e for e in s["events"] if e["book"] == book]
+    for e in events:
+        for ident, delta in e["postings"]:
+            if ident in accounts:
+                accounts[ident]["balance"] += delta
+    return {**s,"accounts":list(accounts.values()),"events":events,
+            "installments":[i for i in s["installments"] if i.get("params", {}).get("book") == book]}
+
+
+def validate_selection(s, action, p):
+    prefs = settings_for(s, p["book"])
+    retained = set()
+    if action == "correct":
+        old = lookup(s["events"], p["id"])
+        require(old["book"] == p["book"], "不能移动原流水")
+        retained = {ident for ident, _ in old["postings"]}
+        action = old["kind"]
+    keys = ("account", "to") if action in ("transfer", "repayment") else ("account",)
+    for key in keys:
+        if p.get(key) is None:
+            continue
+        account = lookup(s["accounts"], p[key])
+        require(account.get("assetBook") in (None, p["book"]), "账户不属于当前账本")
+        require(account.get("visible", True) or account["id"] in retained or
+                prefs["enabled"] and prefs["chooseHidden"], "该账户已隐藏")
+
+
+def edit_assignment(s, account, p):
+    current = account.get("assetBook")
+    require(current in (None, p.get("book")), "账户不属于当前账本")
+    if "assetBook" not in p or p["assetBook"] == current:
+        return
+    book = lookup(s["books"], p["book"])["id"]
+    prefs = settings_for(s, book)
+    require(prefs["enabled"] and prefs["assignBook"], "请先开启账户归属")
+    target = p["assetBook"]
+    if target is not None:
+        require(type(target) is int and target == book, "归属账本无效")
+        ident = account["id"]
+        require(not any(e["book"] != target and any(i == ident for i, _ in e["postings"])
+                        for e in s["events"]), "账户已有关联其他账本的流水")
+        plans = [r["params"] for r in s["rules"] if not r.get("removed")]
+        plans.extend(i.get("params", {}) for i in s["installments"])
+        plans.extend(i.get("parameters", {}) for i in s["savings"])
+        plans.extend(s.get("mortgages", []))
+        require(not any(plan.get("book") != target and ident in
+                        (plan.get("account"), plan.get("to"), plan.get("liability"))
+                        for plan in plans), "账户已有关联其他账本的计划")
+    account["assetBook"] = target
+
+
+def scoped_bootstrap(s, book):
+    projected = book_state(s, book)
+    if "historicalInstallments" in projected and projected["historicalInstallments"]["book"] != book:
+        del projected["historicalInstallments"]
+    events = {e["id"] for e in projected["events"]}
+    settings = {**s["settings"]}
+    for field in ("assetBooks", "budgetConfig", "categoryCatalog", "categoryOrder", "bookCurrencies"):
+        if field in settings:
+            settings[field] = {k:v for k,v in settings[field].items() if k == str(book)}
+    settings["budgets"] = {k:v for k,v in settings["budgets"].items() if k.startswith(f"{book}/")}
+    if "tagBooks" in s:
+        projected["tagBooks"] = {k:v for k,v in s["tagBooks"].items() if k == str(book)}
+    projected.update(
+        settings=settings,
+        transactionTemplates=[t for t in s.get("transactionTemplates", []) if t["book"] == book],
+        rules=[r for r in s["rules"] if r.get("params", {}).get("book") == book],
+        claims=[c for c in s["claims"] if c["event"] in events],
+        savings=[p for p in s["savings"] if p.get("parameters", {}).get("book") == book],
+        mortgages=[m for m in s.get("mortgages", []) if m["book"] == book],
+    )
+    return projected

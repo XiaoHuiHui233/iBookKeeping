@@ -1,0 +1,181 @@
+import json
+from django.conf import settings
+from django.contrib.auth import authenticate, login, logout
+from django.http import FileResponse, JsonResponse, HttpResponseNotFound
+from django.views.decorators.csrf import ensure_csrf_cookie
+from django.views.decorators.cache import never_cache
+from .attachments import backup, restore
+from .service import TEMPLATE_DEFAULTS, OWNER_SETTING_FLAGS, REFUND_DEFAULTS, apply, snapshot, load_books, mutate, require
+from .reports import report
+from .profile import account_info
+
+
+def index(request):
+    path = settings.WHITENOISE_ROOT / "index.html"
+    return (
+        FileResponse(path.open("rb"), content_type="text/html")
+        if path.exists()
+        else HttpResponseNotFound("请先运行 npm run build")
+    )
+
+
+@never_cache
+@ensure_csrf_cookie
+def api(request, path):
+    try:
+        if request.method == "GET" and path == "session":
+            return JsonResponse(dict(**account_info(request.user), csrfCookieName=settings.CSRF_COOKIE_NAME))
+        if request.method == "POST":
+            p = json.loads(request.body or b"{}")
+            require(isinstance(p, dict), "请求格式无效")
+            if path == "login":
+                user = authenticate(
+                    request, username=p["username"], password=p["password"]
+                )
+                require(user is not None, "用户名或密码错误")
+                load_books(user)
+                login(request, user)
+                return JsonResponse(account_info(user))
+        if not request.user.is_authenticated:
+            return JsonResponse(dict(error="请先登录"), status=401)
+        user = request.user
+        if path in ("state", "state-version") and "owner" in request.GET:
+            require(request.GET["owner"] == str(user.pk), "登录账户已切换")
+        if request.method == "GET" and path == "state-version":
+            from .models import Command
+            version = Command.objects.filter(ledger__owner=user).order_by("-pk").values_list("pk", flat=True).first()
+            return JsonResponse(dict(version=str(version or 0)))
+        if request.method == "GET" and path == "state":
+            from .tags import catalog as tag_catalog
+            from .categories import catalogs
+            from .month import posting_rows
+            from .transfers import display_rule, TRANSFER_TITLES
+            from .currency_catalog import preferences, QUOTE_ONLY, WHOLE
+            state = load_books(user)
+            full = state
+            category_catalogs = catalogs(full)
+            catalog_books = state["books"]
+            if "book" in request.GET and state["books"]:
+                from .asset_preferences import scoped_bootstrap
+                selected = int(request.GET["book"]) or state["books"][0]["id"]
+                if request.GET.get("fallback") == "first" and all(b["id"] != selected for b in state["books"]):
+                    selected = state["books"][0]["id"]
+                state = scoped_bootstrap(state, selected)
+                catalog_books = [{"id": selected}]
+                category_catalogs = {str(selected): category_catalogs[str(selected)]}
+            return JsonResponse({
+                **state,
+                "transactionTemplates": state.get("transactionTemplates", []),
+                "settings": {"claims": True, "allClaims": True, "showReceipts": True, **REFUND_DEFAULTS, **TEMPLATE_DEFAULTS, **state["settings"]},
+                "transferTitles": TRANSFER_TITLES,
+                "currencyPrefs": preferences(state),
+                "currencyUnits": {"quoteOnly": QUOTE_ONLY, "whole": WHOLE},
+                "rules": [display_rule(state, r) for r in state["rules"] if not r.get("removed")],
+                "catalogs": category_catalogs,
+                "tagCatalogs": {str(b["id"]): tag_catalog(state, b["id"]) for b in catalog_books},
+                "events": posting_rows(full, state["events"], user),
+            })
+        if request.method == "GET" and path == "backup":
+            return JsonResponse(backup(user))
+        if request.method != "POST":
+            return JsonResponse(dict(error="不支持的请求"), status=405)
+        if path in ("fx-quotes", "fx-refresh"):
+            from .currency_catalog import fetch_market, quotes
+            require(type(p.get("owner")) is int and p["owner"] == user.pk, "登录账户已切换")
+            if path == "fx-quotes":
+                return JsonResponse(quotes(snapshot(user), p["target"], p["date"]))
+            market = fetch_market()
+            apply(user, "marketRates", {**market, "owner": user.pk}, p["key"])
+            return JsonResponse({"date": market["date"]})
+        if path == "budgetView":
+            from .budgets import overview
+            require(type(p.get("owner")) is int and p["owner"] == user.pk, "登录账户已切换")
+            return JsonResponse(overview(snapshot(user), p))
+        if path == "logout":
+            logout(request)
+            return JsonResponse({})
+        if path in ("assetSummary", "credit") and "owner" in p:
+            require(type(p["owner"]) is int and p["owner"] == user.pk, "登录账户已切换")
+        if path == "assetSummary":
+            from .asset_preferences import summary
+            return JsonResponse(summary(snapshot(user), p["book"], p["currency"]))
+        if path == "valuation":
+            from .valuation import value_accounts
+
+            return JsonResponse(
+                value_accounts(snapshot(user), p["currency"], p["date"])
+            )
+        if path == "credit":
+            from .credit import summary
+
+            state = snapshot(user)
+            if "book" in p:
+                from .asset_preferences import book_state
+                state = book_state(state, p["book"])
+            return JsonResponse(
+                {
+                    str(a["id"]): summary(state, a["id"], p["month"])
+                    for a in state["accounts"]
+                    if a["kind"] == "信贷"
+                }
+            )
+        if path == "report":
+            return JsonResponse(report(snapshot(user), p))
+        if path in ("category-file-export", "category-file-preview"):
+            from .category_files import export, merge
+            require(type(p.get("owner")) is int and p["owner"] == user.pk, "登录账户已切换")
+            handler = export if path.endswith("export") else merge
+            return JsonResponse(handler(snapshot(user), p))
+        if path == "category-preview":
+            from .categories import child_preview
+            require(type(p.get("owner")) is int and p["owner"] == user.pk, "登录账户已切换")
+            state = snapshot(user)
+            result = child_preview(state, p)
+            if "ids" in result:
+                from .month import posting_rows
+                ids = set(result.pop("ids"))
+                result["bills"] = posting_rows(state, [e for e in state["events"] if e["id"] in ids], user)
+            return JsonResponse(result)
+        if path == "preview":
+            require(
+                p["action"]
+                in ("createInstallment", "editInstallment", "installment", "saving", "reviseInstallment", "undoInstallment"),
+                "无效预览",
+            )
+            if p["action"] in ("createInstallment", "editInstallment"):
+                require(isinstance(p.get("data"), dict), "分期预览格式无效")
+                require(type(p["data"].get("owner")) is int and p["data"]["owner"] == user.pk, "登录账户已切换")
+            return JsonResponse(mutate(snapshot(user), p["action"], p["data"]))
+        if path == "write":
+            require(
+                isinstance(p["data"], dict) and isinstance(p["action"], str),
+                "写入格式无效",
+            )
+            require(not str(p["key"]).startswith("schedule/"), "无效的请求编号")
+            require(p["action"] not in ("tick", "marketRates", "resumeHistoricalInstallment"), "仅服务器执行排期")
+            if p["action"] == "settings":
+                require("categories" not in p["data"], "请在当前账本的分类管理中修改分类")
+            scoped = p["action"] in ("category", "claim", "settleBatch") or (
+                p["action"] == "settings" and any(k in p["data"] for k in OWNER_SETTING_FLAGS)
+            )
+            if scoped or "owner" in p["data"]:
+                require(type(p["data"].get("owner")) is int and p["data"]["owner"] == user.pk, "登录账户已切换")
+            return JsonResponse(apply(user, p["action"], p["data"], p["key"], strict_currency=True))
+        if path in ("bill-preview", "bill-confirm", "bill-export"):
+            from .bill_files import preview, confirm, filtered_export
+            require(type(p.get("owner")) is int and p["owner"] == user.pk, "登录账户已切换，请刷新页面")
+            operation = {"bill-preview": preview, "bill-confirm": confirm, "bill-export": filtered_export}[path]
+            return JsonResponse(operation(user, p))
+        if path == "restore":
+            return JsonResponse(restore(user, p))
+        if path == "import":
+            from .exchange import import_entries
+
+            return JsonResponse(import_entries(user, p))
+        if path == "export":
+            from .exchange import export_entries
+
+            return JsonResponse(export_entries(user))
+        return JsonResponse(dict(error="路径不存在"), status=404)
+    except (ValueError, KeyError, TypeError, OverflowError, IndexError) as exc:
+        return JsonResponse(dict(error=str(exc) or "输入无效"), status=400)

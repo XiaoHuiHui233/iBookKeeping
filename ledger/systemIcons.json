@@ -1,0 +1,226 @@
+[
+  {
+    "name": "报销",
+    "items": [
+      {
+        "name": "报销入账",
+        "color": "#f6bf48",
+        "emoji": "🧾",
+        "motif": "receipt",
+        "mark": "✓",
+        "pastel": "#fff5ca"
+      },
+      {
+        "name": "报销支出",
+        "color": "#de6d5b",
+        "emoji": "💸",
+        "motif": "receipt",
+        "mark": "↑",
+        "pastel": "#ffd8d6"
+      },
+      {
+        "name": "报销收入",
+        "color": "#69c177",
+        "emoji": "💵",
+        "motif": "receipt",
+        "mark": "↓",
+        "pastel": "#d1f4df"
+      }
+    ]
+  },
+  {
+    "name": "退款",
+    "items": [
+      {
+        "name": "退款入账",
+        "color": "#f4c046",
+        "emoji": "↩️",
+        "motif": "refund",
+        "mark": "↶",
+        "pastel": "#fff5ca"
+      },
+      {
+        "name": "退款收入",
+        "color": "#69c079",
+        "emoji": "🪙",
+        "motif": "refund",
+        "mark": "↓",
+        "pastel": "#d1f4df"
+      }
+    ]
+  },
+  {
+    "name": "转账",
+    "items": [
+      {
+        "name": "转账",
+        "color": "#f9bf42",
+        "emoji": "🔁",
+        "motif": "transfer",
+        "mark": "⇄",
+        "pastel": "#fff5ca"
+      },
+      {
+        "name": "手续费",
+        "color": "#dc6f5a",
+        "emoji": "🎫",
+        "motif": "ticket",
+        "mark": "−",
+        "pastel": "#ffd8d6"
+      },
+      {
+        "name": "优惠",
+        "color": "#6cc073",
+        "emoji": "🏷️",
+        "motif": "ticket",
+        "mark": "%",
+        "pastel": "#d1f4df"
+      }
+    ]
+  },
+  {
+    "name": "分期",
+    "items": [
+      {
+        "name": "分期本金",
+        "color": "#f7c042",
+        "emoji": "🏦",
+        "motif": "coins",
+        "mark": "本",
+        "pastel": "#fff5ca"
+      },
+      {
+        "name": "分期利息",
+        "color": "#dc6f58",
+        "emoji": "🧮",
+        "motif": "calendar",
+        "mark": "%",
+        "pastel": "#ffd8d6"
+      },
+      {
+        "name": "分期创建",
+        "color": "#f9be48",
+        "emoji": "🗓️",
+        "motif": "calendar",
+        "mark": "+",
+        "pastel": "#fff5ca"
+      }
+    ]
+  },
+  {
+    "name": "应付",
+    "items": [
+      {
+        "name": "借入",
+        "color": "#f6bf48",
+        "emoji": "📥",
+        "motif": "wallet",
+        "mark": "↓",
+        "pastel": "#fff5ca"
+      },
+      {
+        "name": "增加债务",
+        "color": "#f6bf48",
+        "emoji": "📈",
+        "motif": "book",
+        "mark": "+",
+        "pastel": "#fff5ca"
+      },
+      {
+        "name": "削减债务",
+        "color": "#f6bf48",
+        "emoji": "📉",
+        "motif": "book",
+        "mark": "−",
+        "pastel": "#fff5ca"
+      },
+      {
+        "name": "利息支出",
+        "color": "#de6d5b",
+        "emoji": "💳",
+        "motif": "coins",
+        "mark": "↑",
+        "pastel": "#ffd8d6"
+      }
+    ]
+  },
+  {
+    "name": "应收",
+    "items": [
+      {
+        "name": "借出",
+        "color": "#f6bf48",
+        "emoji": "📤",
+        "motif": "wallet",
+        "mark": "↑",
+        "pastel": "#fff5ca"
+      },
+      {
+        "name": "增加债权",
+        "color": "#f6bf48",
+        "emoji": "🤝",
+        "motif": "book",
+        "mark": "+",
+        "pastel": "#fff5ca"
+      },
+      {
+        "name": "坏账损失",
+        "color": "#de6d5b",
+        "emoji": "🕳️",
+        "motif": "book",
+        "mark": "×",
+        "pastel": "#ffd8d6"
+      },
+      {
+        "name": "利息收入",
+        "color": "#69c177",
+        "emoji": "💰",
+        "motif": "coins",
+        "mark": "↓",
+        "pastel": "#d1f4df"
+      }
+    ]
+  },
+  {
+    "name": "账户调整",
+    "items": [
+      {
+        "name": "账户创建",
+        "color": "#f6bf48",
+        "emoji": "👛",
+        "motif": "wallet",
+        "mark": "+",
+        "pastel": "#fff5ca"
+      },
+      {
+        "name": "余额调整",
+        "color": "#f6bf48",
+        "emoji": "⚖️",
+        "motif": "balance",
+        "mark": "=",
+        "pastel": "#fff5ca"
+      }
+    ]
+  },
+  {
+    "name": "其他",
+    "items": [
+      {
+        "name": "其他支出",
+        "color": "#d96f5f",
+        "emoji": "🛒",
+        "motif": "bag",
+        "mark": "−",
+        "pastel": "#ffd8d6"
+      },
+      {
+        "name": "其他收入",
+        "color": "#67c179",
+        "emoji": "🎁",
+        "motif": "gift",
+        "mark": "+",
+        "pastel": "#d1f4df"
+      }
+    ]
+  }
+]

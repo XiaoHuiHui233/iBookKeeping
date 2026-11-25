@@ -1,0 +1,62 @@
+.tabs.bottom-tabs {
+  background: #252529;
+  border-color: rgb(255 255 255 / 18%);
+  box-shadow: 0 4px 18px rgb(0 0 0 / 22%);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
+@supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .tabs.bottom-tabs {
+    background: rgb(30 30 34 / 78%);
+    -webkit-backdrop-filter: blur(18px) saturate(135%);
+    backdrop-filter: blur(18px) saturate(135%);
+  }
+}
+
+.bottom-tabs .tab-track {
+  position: absolute;
+  inset: 5px;
+  pointer-events: none;
+}
+
+.tab-track i {
+  display: block;
+  width: 25%;
+  height: 100%;
+  border-radius: 32px;
+  background: #383839;
+  transform: translateX(calc(var(--tab-index) * 100%));
+}
+
+.tabs.bottom-tabs button {
+  position: relative;
+  min-width: 0;
+  min-height: 44px;
+  color: #e5e5e9;
+}
+
+.tabs.bottom-tabs button.active {
+  background: transparent;
+  color: #83caff;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .tab-track i {
+    transition: transform 160ms ease-out;
+  }
+
+  /* Distinct names restart the entrance on the existing, focusable page. */
+  .bottom-tabs + .page {
+    animation-duration: 130ms;
+    animation-timing-function: ease-out;
+  }
+  .bottom-tabs + .books { animation-name: enter-books; }
+  .bottom-tabs + .assets { animation-name: enter-assets; }
+  .bottom-tabs + .savings { animation-name: enter-savings; }
+  .bottom-tabs + .reports { animation-name: enter-reports; }
+  @keyframes enter-books { from { opacity: .86; } }
+  @keyframes enter-assets { from { opacity: .86; } }
+  @keyframes enter-savings { from { opacity: .86; } }
+  @keyframes enter-reports { from { opacity: .86; } }
+}

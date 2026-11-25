@@ -1,0 +1,1415 @@
+<script setup lang="ts">
+import {accountGroup, bookAccounts, preferences, groups as assetGroups, billVisible} from "./assetPreferences";
+import AssetSettings from "./AssetSettings.vue";
+import { appBase } from "./appBase";
+import { appearance as systemAppearance, defaultAppearance } from "./systemAppearance";
+import CurrencySettings from "./CurrencySettings.vue";
+import StatisticsSettings from "./StatisticsSettings.vue";
+import TransactionTemplates from "./TransactionTemplates.vue";
+import ClaimSettings from "./ClaimSettings.vue";
+import RefundSettings from './RefundSettings.vue';
+import { settingsGroups } from './settingsMenu';
+import Reimbursements from "./Reimbursements.vue";
+import { pendingTotal } from "./reimbursement";
+import BudgetPage from "./BudgetPage.vue";
+import RuleBills from "./RuleBills.vue";
+import InstallmentManagement from "./InstallmentManagement.vue";
+import RuleList from "./RuleList.vue";
+import TagManagement from "./TagManagement.vue";
+import RuleEditor from "./RuleEditor.vue";
+import "./rules.css";
+import BillFiles from "./BillFiles.vue";
+import { iconForAccount, iconForPlan } from "./iconTokens";
+import { phoneSavingTitles, usePhoneSavingsWidth } from "./savingTitles";
+import { appearance, tablet } from "./appearance";
+import { randomUUID } from "./uuid";
+import CategoryManager from "./CategoryManager.vue";
+import { paramsCategoryLabel, eventCategoryLabel } from "./categoryCatalog";
+import CategorySymbol from "./CategorySymbol.vue";
+import {catalog,categoryOperation} from "./categoryCatalog";
+import SystemSymbol from "./SystemSymbol.vue";
+import { eventSystemIcon } from "./eventSystemIcon";
+import LedgerCategory from "./LedgerCategory.vue";
+import LedgerMenu from "./LedgerMenu.vue";
+import { bounds, includesType, moveDate, type Range, type DataType } from "./ledgerRange";
+import LedgerRow from "./LedgerRow.vue";
+import { computed, provide, nextTick, onMounted, ref, watch } from "vue";
+import {
+  s,
+  profileId,
+  usesBookState,
+  book,
+  day,
+  month,
+  today,
+  currency,
+  user,
+  error,
+  api,
+  write,
+  reload,
+  download,
+  fmt,
+  names,
+  acct,
+  type Row,
+  historicalCurrencies as currencies,
+} from "./store";
+import Icon from "./Icon.vue";
+import "./bottom-tabs.css";
+import "./management-phone.css";
+import Editor from "./Editor.vue";
+import SettingsIdentity from "./SettingsIdentity.vue";
+import PersonalProfile from "./PersonalProfile.vue";
+import Attachments from "./Attachments.vue";
+import Reports from "./Reports.vue";
+import Mortgages from "./Mortgages.vue";
+import SupplementalHistory from "./SupplementalHistory.vue";
+const tabs = {
+    books: "账本",
+    assets: "资产",
+    savings: "存钱",
+    reports: "统计",
+  },
+  titles: Record<string, string> = {
+    ...tabs,
+    mortgages: "房贷管理",
+    history: "迁移历史",
+    settings: "设置",
+    profile: "个人信息",
+    password: "登录密码",
+    taxonomy: "标签管理",
+    billImport: "账单导入", billExport: "账单导出", backup: "备份与恢复",
+    valuation: "资产设置", theme: "外观", bookSettings: "账本管理",
+    rules: "周期入账",
+    installments: "分期管理",
+    claims: "报销管理",
+    claimSettings: "报销设置", currencySettings:"货币和汇率",
+    accountTemplates: "模板设置", templateList: "选择模板",
+    refundSettings: "退款设置",
+  };
+
+const hostTools = [["账本管理", "bookSettings", "book"], ["房贷管理", "mortgages", "bank"], ["迁移历史", "history", "clock"]];
+function chooseSetting(destination: string) {
+  if (destination === "categories") manageCategories.value = true;
+  else push(destination);
+}
+const templateHelp=ref<HTMLDialogElement>();
+const ruleHelp=ref<HTMLDialogElement>();
+const manageCategories=ref(false);
+const route = ref(
+    location.hash === "#calendar" ? "books" : location.hash.slice(1) || "books",
+  ),
+  editor = ref(""),
+  seed = ref<Row>({}),
+  detail = ref<Row>(),
+  summary = ref("收支"),
+  calendar = ref(location.hash === "#calendar"),
+  menu = ref<"ledger" | "context" | false>(false),
+  hidden = ref(false),
+  showHidden = ref(false),
+  ready = ref(false),
+  username = ref(""),
+  password = ref(""),
+  archived = ref(false),
+  feedback = ref("");
+provide("categoryBillDetails", (event:Row) => detail.value = event);
+provide("categoryBillAction", rowAction);
+const detailSystemIcon = computed(() => detail.value && eventSystemIcon(detail.value));
+const loanKind=ref("");
+const accountId = ref<number>(), projectId = ref<number>();
+const selectedAccount = computed(() => accounts.value.find(a => a.id === accountId.value && (showHidden.value || a.visible)));
+const visiblePlans = computed(() => s.savings.filter(p => archived.value || !p.archived));
+const accountFlows = computed(() => {
+  const account = selectedAccount.value;
+  if (!account) return {};
+  let balance = account.balance;
+  const groups: Record<string, {event: Row, delta: number, balance: number}[]> = {};
+  const events = s.events.filter(e => e.book===book.value && e.postings.some(([id]: number[]) => id === account.id))
+    .sort((a,b) => b.date.localeCompare(a.date) || (b.time || "00:00").localeCompare(a.time || "00:00") || b.id-a.id);
+  for (const event of events) {
+    const delta = event.postings.reduce((sum: number, [id, amount]: number[]) => sum + (id === account.id ? amount : 0), 0);
+    if (visibleReceipt(event)) (groups[event.date.slice(0,7)] ||= []).push({event,delta,balance});
+    balance -= delta;
+  }
+  return groups;
+});
+watch([user, currency], () => {
+  accountId.value = undefined;
+  projectId.value = undefined;
+});
+const monthList = ref(false);
+
+const home = computed(() => tablet.value && route.value === "books" && !calendar.value && !monthList.value);
+const settingsSplit = computed(() => tablet.value && ["rules","settings"].includes(route.value));
+const hasAvatar = ref(false), avatarRevision = ref(0);
+const displayName = ref("");
+watch(profileId, id => { displayName.value = localStorage.getItem("display-name:" + id) || ""; });
+function rename(name: string) {
+  localStorage.setItem("display-name:" + profileId.value, name);
+  displayName.value = name;
+}
+const avatarUrl = computed(() => hasAvatar.value
+  ? appBase + "api/v1/profile/avatar?owner=" + profileId.value + "&v=" + avatarRevision.value
+  : "");
+function setAvatar(present: boolean) {
+  hasAvatar.value = present;
+  avatarRevision.value++;
+}
+function setAccount(data: Row) {
+  systemAppearance.value = data.systemAppearance ?? defaultAppearance();
+  profileId.value = data.profileId;
+  setAvatar(data.hasAvatar);
+  user.value = data.user;
+}
+async function refreshVisible() {
+  if (!user.value || document.visibilityState !== "visible") return;
+  const owner = profileId.value;
+  const priorAppearance = systemAppearance.value;
+  try {
+    const session = await api("session");
+    if (!user.value || owner !== profileId.value) return;
+    if (session.profileId !== owner) {
+      if (editor.value === "correct") return;
+      location.reload();
+      return;
+    }
+    if (session.systemAppearance && priorAppearance === systemAppearance.value)
+      systemAppearance.value = session.systemAppearance;
+    if (session.hasAvatar !== hasAvatar.value) setAvatar(session.hasAvatar);
+    await reload(true);
+  } catch (e) {
+    error.value = String(e);
+  }
+}
+window.addEventListener("pageshow", (event) => {
+  if (event.persisted) void refreshVisible();
+});
+document.addEventListener("visibilitychange", refreshVisible);
+window.setInterval(refreshVisible, 30000);
+function nav(k: string) {
+  if (k === "settings" && route.value === k) return;
+  if (k in tabs) {
+    keyword.value = "";
+    monthList.value = false;
+    accountId.value = undefined;
+    projectId.value = undefined;
+  }
+  history.pushState({ from: route.value }, "", "#" + k);
+  calendar.value = false;
+  window.scrollTo(0, 0);
+  route.value = k;
+  menu.value = false;
+  detail.value = undefined;
+  editor.value = "";
+}
+function openCalendar() {
+  history.pushState({ from: "books" }, "", "#calendar");
+  keyword.value = "";
+  calendar.value = true;
+  window.scrollTo(0, 0);
+}
+window.addEventListener("hashchange", () => {
+  calendar.value = location.hash === "#calendar";
+  route.value = calendar.value ? "books" : location.hash.slice(1) || "books";
+  menu.value = false;
+  editor.value = "";
+  detail.value = undefined;
+});
+function open(k: string, data: Row = {}) {
+  editor.value = k;
+  seed.value = data;
+  error.value = "";
+  menu.value = false;
+}
+const ruleBillsPage = computed(() => /^rule-bills\/\d+$/.test(route.value));
+const billsRule = computed(() => s.rules.find(r => r.id === Number(route.value.split("/")[1])));
+const openRow = ref<number>();
+function closeOutside(e: Event) {
+  if ((e.target as Element).closest(".swipe-row")?.getAttribute("data-event-id") !== String(openRow.value))
+    openRow.value = undefined;
+}
+document.addEventListener("pointerdown", closeOutside, true);
+document.addEventListener("focusin", closeOutside, true);
+const deleteDialog = ref<HTMLDialogElement>();
+const deletion = ref<{ book:number; id: number; version: number; owner: number; key: string; date: string }>();
+const deleting = ref(false), deleteError = ref("");
+async function confirmDeletion() {
+  if (!deletion.value || deleting.value) return;
+  const { key, ...data } = deletion.value;
+  deleting.value = true;
+  deleteError.value = "";
+  try {
+    await write("deleteEntry", data, key);
+    deleteDialog.value?.close();
+  } catch (e) {
+    deleteError.value = String(e);
+  } finally {
+    deleting.value = false;
+  }
+}
+function rowAction(action: "refund" | "correct" | "deleteEntry", row: Row) {
+  if (openRow.value === row.id)
+    document.querySelector<HTMLButtonElement>(`.swipe-row[data-event-id="${row.id}"] .row`)?.focus();
+  openRow.value = undefined;
+  const owner = profileId.value;
+  if (action === "deleteEntry") {
+    if (row.canDelete) {
+      deletion.value = { book:row.book, id: row.id, version: row.version || 1, owner, key: randomUUID(), date: today() };
+      deleteError.value = "";
+      detail.value = undefined;
+      nextTick(() => deleteDialog.value?.showModal());
+    }
+    return;
+  }
+  if (action === "correct" && row.canEdit) {
+    const amount = row.gross ?? (row.kind === "income" ? row.income : -(row.postings[0]?.[1] ?? row.income - row.expense));
+    open(action, {
+      original: row, id: row.id, book: row.book, owner, operation: row.kind, version: row.version || 1,
+      date: row.date, time: row.time ?? "00:00", timezone: row.timezone ?? "Asia/Shanghai", currency: row.currency,
+      category: row.categoryPath ?? row.category, tags: [...row.tags],
+      excludeBudget: !!row.excludeBudget, excludeStats: !!row.excludeStats, note: row.note, location: row.location,
+      account: row.postings[0]?.[0] ?? null, to: row.postings[1]?.[0],
+      amount: String(amount / 100),
+      received: String((row.postings[1]?.[1] || 0) / 100),
+      discount: String((row.discount || 0) / 100), fee: String((row.fee || 0) / 100) });
+  } else if (action === "refund" && row.canRefund) {
+    const refunded = s.events.reduce((sum, e) => sum + (e.original === row.id ? e.refunded || 0 : 0), 0);
+    const eligible = bookAccounts(row.book,true).filter(a => a.currency === row.currency);
+    open(action, { owner, original: row, event: row.id, book: row.book, currency: row.currency,
+      amount: ((row.expense - refunded) / 100).toFixed(2),
+      account: (eligible.find(a => a.id === row.postings[0]?.[0]) ?? eligible[0])?.id,
+      date: today() < row.date ? row.date : today() });
+  }
+  detail.value = undefined;
+}
+async function run(fn: () => Promise<any>) {
+  error.value = "";
+  feedback.value = "";
+  try {
+    await fn();
+  } catch (e) {
+    error.value = String(e);
+  }
+}
+onMounted(() =>
+  run(async () => {
+    setAccount(await api("session"));
+    if (user.value) await reload();
+    ready.value = true;
+  }),
+);
+async function login() {
+  await run(async () => {
+    const session = await api("login", { username: username.value, password: password.value });
+    ready.value = false;
+    try {
+      setAccount(session);
+      password.value = "";
+      await reload();
+    } catch (e) {
+      user.value = "";
+      throw e;
+    } finally {
+      ready.value = true;
+    }
+  });
+}
+const list = ref<Row[]>([]),
+  summaryData = ref<Row>({}),
+  after = ref<number | null>(null),
+  loadingMonth = ref(false);
+const keyword = ref("");
+const receiptDialog = ref<HTMLDialogElement>();
+const searchField = ref<HTMLInputElement>();
+const query = computed(() => keyword.value.trim().toLowerCase());
+const searchLimit = ref(50);
+let normalScroll = 0;
+watch(editor, (current, previous) => {
+  if (!current && previous === "correct") void refreshVisible();
+});
+watch([user, profileId, book], () => { keyword.value = ""; });
+watch([()=>usesBookState(route.value),book], ([scoped,id],[previous,oldId]) => {
+  if (user.value && ready.value && id && (scoped!==previous || scoped && id!==oldId)) {
+    accountId.value=undefined;
+    loanKind.value="";
+    void reload(true,profileId.value).catch(e=>{error.value=String(e)});
+  }
+});
+watch([query, route, book, month, currency, day, calendar, profileId], () => { openRow.value = undefined; });
+watch(query, (value, previous) => {
+  searchLimit.value = 50;
+  if (value && !previous) normalScroll = window.scrollY;
+  if (!value && route.value === "books" && !calendar.value && user.value)
+    nextTick(() => window.scrollTo(0, normalScroll));
+});
+function clearSearch() {
+  keyword.value = "";
+  searchField.value?.focus({ preventScroll: true });
+}
+function visibleReceipt(event:Row) {
+  if (!billVisible(event)) return false;
+  if (event.kind === "receipt" || event.isReimbursementReceipt === true) return s.settings.showReceipts !== false;
+  return event.kind !== "refund" || s.settings.showRefundReceipts !== false;
+}
+const searchableEvents = computed(() => {
+  const accounts = new Map(s.accounts.map(a => [a.id, a.name]));
+  return s.events.filter(e => e.book === book.value && visibleReceipt(e)).map(event => {
+    const transfer = ["transfer", "repayment"].includes(event.kind);
+    const fields = [event.note, event.operationLabel || names[event.kind],
+      !transfer && !event.operationLabel && eventCategoryLabel(event),
+      ...event.tags, ...event.postings.map(([id]: [number, number]) => accounts.get(id))];
+    return { event, fields: fields.filter(Boolean).map(value => value.toLowerCase()) };
+  }).sort((a, b) => b.event.date.localeCompare(a.event.date)
+    || (b.event.time || "00:00").localeCompare(a.event.time || "00:00")
+    || b.event.id - a.event.id);
+});
+const matches = computed(() => searchableEvents.value.filter(row =>
+  row.fields.some(field => field.includes(query.value))));
+const dayCaption = new Intl.DateTimeFormat("zh-CN", {
+  month: "numeric", day: "numeric", weekday: "long",
+});
+const heroMoney = computed(() => new Intl.NumberFormat("zh-CN", {
+  style: "currency", currency: currency.value, currencyDisplay: "narrowSymbol",
+}));
+const collapsedDays = ref(new Set<string>());
+watch([user, profileId, book, month, currency], () => {
+  ++monthRequest;
+  collapsedDays.value.clear();
+  list.value = [];
+  summaryData.value = {};
+  after.value = null;
+  loadingMonth.value = false;
+}, { flush: "sync" });
+function toggleDay(date: string) {
+  if (collapsedDays.value.has(date)) collapsedDays.value.delete(date);
+  else collapsedDays.value.add(date);
+}
+const range = ref<Range>("按月查看"), dataType = ref<DataType>("显示全部");
+const ledgerPage = computed(() => route.value === "books" && !calendar.value);
+const filteredLedger = computed(() => ledgerPage.value && (!tablet.value || range.value !== "按月查看" || dataType.value !== "显示全部"));
+function showFilteredLedger() {
+  if (tablet.value) monthList.value = true;
+}
+const anchorDate = computed(() => !month.value || day.value.startsWith(month.value + "-") ? day.value : month.value + "-01");
+const interval = computed(() => bounds(anchorDate.value, range.value));
+const scopedEvents = computed(() => s.events.filter(e => e.book === book.value && e.currency === currency.value && billVisible(e)));
+const periodEvents = computed(() => {
+  const [start, end] = interval.value;
+  return scopedEvents.value.filter(event =>
+    event.date >= start && event.date <= end && includesType(event, dataType.value));
+});
+const rangeRows = computed(() => periodEvents.value
+  .filter(visibleReceipt)
+  .sort((a,b) => b.date.localeCompare(a.date)
+    || (b.time || "00:00").localeCompare(a.time || "00:00") || b.id - a.id));
+const rangeLimit = ref(50);
+watch([range, dataType, day, month, book, currency], () => { rangeLimit.value = 50; openRow.value = undefined; collapsedDays.value.clear(); });
+const visibleRows = computed(() => filteredLedger.value ? rangeRows.value.slice(0, rangeLimit.value) : list.value);
+const dates = computed(() => [...new Set(visibleRows.value.map(e => e.date))]);
+const rangeDays = computed(() => {
+  const days: Record<string, {expense:number, income:number}> = {};
+  for (const e of periodEvents.value) {
+    const d = days[e.date] ||= {expense:0, income:0};
+    if (!e.excludeStats) { d.expense += e.expense; d.income += e.income; }
+  }
+  return days;
+});
+const displayedDays = computed(() => filteredLedger.value ? rangeDays.value : summaryData.value.days);
+const expense = computed(() => filteredLedger.value ? Object.values(rangeDays.value).reduce((sum,d)=>sum+d.expense,0) : summaryData.value.expense || 0),
+  income = computed(() => filteredLedger.value ? Object.values(rangeDays.value).reduce((sum,d)=>sum+d.income,0) : summaryData.value.income || 0),
+  budget = computed(() => summaryData.value.budget),
+  pending = computed(() => {
+    const events = new Map(s.events.filter(e => e.book === book.value && e.currency === currency.value).map(e => [e.id, e]));
+    const rows = s.claims.flatMap(c => {
+      const e = events.get(c.event);
+      return e ? [{ book: e.book, currency: e.currency, date: e.date, remaining: c.remaining,
+        status: c.status ?? (c.remaining > 0 ? "pending" : "settled") }] : [];
+    });
+    return pendingTotal(rows, book.value, currency.value, interval.value, s.settings.allClaims);
+  }),
+  received = computed(() => summaryData.value.received || 0);
+let monthRequest = 0;
+async function fetchMonth(more = false) {
+  const request = ++monthRequest;
+  if (!book.value || route.value !== "books") return;
+  const query = new URLSearchParams({
+    month: month.value,
+    currency: currency.value,
+  });
+  if (calendar.value || home.value) query.set("day", day.value);
+  if (more && after.value) query.set("after", String(after.value));
+  if (!more) { list.value = []; summaryData.value = {}; after.value = null; }
+  loadingMonth.value = true;
+  try {
+    const data = await api("books/" + book.value + "/month?" + query);
+    if (request !== monthRequest) return;
+    list.value = more ? [...list.value, ...data.rows] : data.rows;
+    summaryData.value = data;
+    after.value = data.after;
+  } catch (e) {
+    if (request === monthRequest) error.value = String(e);
+  } finally {
+    if (request === monthRequest) loadingMonth.value = false;
+  }
+}
+watch([() => s.events, route, book, month, currency, calendar, home, day], () =>
+  fetchMonth(),
+);
+const credit = ref<Row>({}),
+  valuation = ref<Row>();
+let valuationRequest = 0;
+watch([() => s.events, month, route, currency, user, book], async () => {
+  const request = ++valuationRequest;
+  valuation.value = undefined;
+  credit.value = {};
+  if (!user.value || !["assets","books"].includes(route.value) || !book.value) return;
+  await run(async () => {
+    const [result, limits] = await Promise.all([
+      api("assetSummary", { currency: currency.value, book:book.value,owner:profileId.value }),
+      api("credit", { month: month.value, book:book.value,owner:profileId.value }),
+    ]);
+    if (request !== valuationRequest) return;
+    valuation.value = result;
+    credit.value = limits;
+  });
+});
+const prefs = computed(()=>preferences(book.value));
+const accounts = computed(() => bookAccounts(book.value)),
+  included = computed(() => accounts.value.filter((a) => a.included && a.currency===currency.value).map((a):Row=>({...a,balance:valuation.value?.balances[a.id] ?? 0}))),
+  assets = computed(() =>
+    included.value.reduce((a, x) => a + Math.max(0, x.balance), 0),
+  ),
+  debt = computed(() =>
+    included.value.reduce((a, x) => a - Math.min(0, x.balance), 0),
+  );
+const budgetEnabled = computed(() => s.settings.budgetConfig?.[book.value]?.enabled ?? (summaryData.value.budget != null || Object.keys(s.settings.budgets || {}).some(key => key.startsWith(book.value + "/"))));
+const homeMetrics = computed(() => [
+  { label:"总支出", icon:"receipt", value:summaryData.value.expense, rows:[["收入",income.value],["结余",income.value-expense.value]] },
+  { label:"剩余预算", icon:"target", value:budget.value == null ? null : budget.value-summaryData.value.budgetExpense, rows:[["总预算",budget.value],["剩余日均",budget.value!=null && daysLeft.value ? (budget.value-summaryData.value.budgetExpense)/daysLeft.value : null]] },
+  { label:"待报销", icon:"wallet", value:summaryData.value.pending, rows:[["本月已核销",summaryData.value.allocated],["实际到账",received.value]] },
+  { label:"净资产", icon:"layers", value:assets.value-debt.value, rows:[["总资产",assets.value],["总负债",debt.value]] },
+].filter(item => (item.label !== "剩余预算" || budgetEnabled.value) && (item.label !== "待报销" || s.settings.claims)));
+const lastDay = computed(() =>
+  new Date(
+    Number(month.value.slice(0, 4)),
+    Number(month.value.slice(5)),
+    0,
+  ).getDate(),
+);
+const daysLeft = computed(() =>
+  month.value < today().slice(0, 7)
+    ? 0
+    : lastDay.value -
+      (month.value === today().slice(0, 7) ? Number(today().slice(-2)) - 1 : 0),
+);
+function planned(p: Row) {
+  const spec = p.parameters,
+    initial = Math.round(Number(spec.initial || 0) * 100);
+  if (today() < p.start) return initial;
+  if (today() >= p.end) return p.target;
+  const elapsed = (Date.parse(today()) - Date.parse(p.start)) / 86400000;
+  if (p.kind === "flexible")
+    return Math.round(
+      initial +
+        ((p.target - initial) * elapsed) /
+          ((Date.parse(p.end) - Date.parse(p.start)) / 86400000),
+    );
+  const unit = Math.round(Number(spec.amount) * 100),
+    period =
+      p.kind === "52-week"
+        ? "week"
+        : p.kind === "365-day"
+          ? "day"
+          : spec.period;
+  let periods = Math.floor(elapsed / (period === "week" ? 7 : 1)) + 1;
+  if (period === "month") {
+    const start = new Date(p.start),
+      now = new Date(today());
+    periods =
+      (now.getUTCFullYear() - start.getUTCFullYear()) * 12 +
+      now.getUTCMonth() -
+      start.getUTCMonth() +
+      1;
+    const last = new Date(
+      Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 0),
+    ).getUTCDate();
+    if (now.getUTCDate() < Math.min(start.getUTCDate(), last)) periods--;
+  }
+  return Math.min(
+    p.target,
+    initial +
+      unit * periods + (p.kind === "fixed" ? 0 : Math.round(Number(spec.increment ?? spec.amount) * 100) * periods * (periods - 1) / 2),
+  );
+}
+const orderedGroups=computed(()=>{
+  const shown=new Set(accounts.value.filter(a=>a.visible || showHidden.value).map(a=>accountGroup(a.kind)));
+  return [...new Set<string>([...(prefs.value.enabled?prefs.value.groups:assetGroups),...shown])].filter(k=>shown.has(k));
+});
+const phoneSavingsWidth = usePhoneSavingsWidth();
+const savingMethods: Record<string,string> = {fixed:"定额存钱法", flexible:"灵活存钱法", "52-week":"52周存钱法", "365-day":"365存钱法"};
+function selectDay(n: number) {
+  day.value = month.value + "-" + String(n).padStart(2, "0");
+}
+const calendarDays = computed(() => Array.from({ length: lastDay.value }, (_, index) => {
+  const n = index + 1;
+  const date = month.value + "-" + String(n).padStart(2, "0");
+  const totals = summaryData.value.days?.[date];
+  const hasExpense = Boolean(totals?.expense || totals?.hasExpense);
+  const hasIncome = Boolean(totals?.income || totals?.hasIncome);
+  return {
+    n, date,
+    expense: hasExpense ? totals.expense : null,
+    income: hasIncome ? totals.income : null,
+    lunar: summaryData.value.days && !hasExpense && !hasIncome ? lunarDay(n) : "",
+  };
+}));
+function display(n: number, code = currency.value) {
+  return hidden.value ? "••••" : fmt(n, code);
+}
+async function act(action: string, data: Row) {
+  await run(async () => {
+    await write(action, { date: today(), ...data });
+    feedback.value = "已保存";
+  });
+}
+function restoreBackup(ev: Event) {
+  const input = ev.target as HTMLInputElement;
+  const file = input.files?.[0];
+  if (file)
+    run(async () => {
+      const r = await api("restore", JSON.parse(await file.text()));
+      await reload();
+      feedback.value = "已处理 " + r.count + " 条记录";
+    });
+  input.value = "";
+}
+function saveBackup() {
+  run(async () =>
+    download(
+      await api("backup"),
+      "backup-" + today() + ".json",
+    ),
+  );
+}
+const rootTab = computed(
+  () => route.value in tabs && !(route.value === "books" && calendar.value),
+);
+const symbols = {
+  books: "book",
+  assets: "layers",
+  savings: "drop",
+  reports: "bars",
+};
+const metrics = computed(() => ["收支", ...(budgetEnabled.value ? ["预算"] : []), ...(s.settings.claims ? ["报销"] : [])]);
+watch(() => s.settings.claims, enabled => { if (!enabled && summary.value === "报销") summary.value = "收支" });
+watch(budgetEnabled, enabled => { if (!enabled && summary.value === "预算") summary.value = "收支" });
+const amountMode = ref(0);
+const amounts = computed(() => [
+  { key: "expense", label: "本" + periodName.value + "总支出", short: "总支出", value: expense.value },
+  { key: "income", label: "本" + periodName.value + "总收入", short: "总收入", value: income.value },
+  { key: "balance", label: "本" + periodName.value + "结余", short: "结余", value: income.value - expense.value },
+]);
+const offset = ref(0);
+const previous = ref(summary.value);
+let gesture: { id: number; x: number; y: number; horizontal: boolean } | undefined;
+function position(metric: string) {
+  return metrics.value.indexOf(metric) - metrics.value.indexOf(summary.value);
+}
+function slide(delta: number) {
+  const next = metrics.value[metrics.value.indexOf(summary.value) + delta];
+  if (!next) return;
+  previous.value = summary.value;
+  summary.value = next;
+  offset.value = 0;
+}
+function startDrag(e: PointerEvent) {
+  if (!e.isPrimary || e.button !== 0 || (e.target as Element).closest("select,button")) return;
+  gesture = { id: e.pointerId, x: e.clientX, y: e.clientY, horizontal: false };
+  (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+}
+function moveDrag(e: PointerEvent) {
+  if (gesture?.id !== e.pointerId) return;
+  const dx = e.clientX - gesture.x, dy = e.clientY - gesture.y;
+  if (!gesture.horizontal) {
+    if (Math.max(Math.abs(dx), Math.abs(dy)) < 4) return;
+    if (Math.abs(dy) > Math.abs(dx)) { gesture = undefined; return; }
+    gesture.horizontal = true;
+  }
+  const width = (e.currentTarget as HTMLElement).clientWidth;
+  const index = metrics.value.indexOf(summary.value);
+  offset.value = Math.max(index === metrics.value.length - 1 ? 0 : -width,
+    Math.min(index === 0 ? 0 : width, dx));
+}
+function endDrag(e: PointerEvent) {
+  if (gesture?.id !== e.pointerId) return;
+  if (e.type === "pointerup") moveDrag(e);
+  const dx = offset.value;
+  gesture = undefined;
+  if (dx) {
+    previous.value = metrics.value.find(k => position(k) === (dx < 0 ? 1 : -1))!;
+    if (e.type === "pointerup" && Math.abs(dx) >= 18) slide(dx < 0 ? 1 : -1);
+    else offset.value = 0;
+  }
+}
+function addTransaction() {
+  const date = (calendar.value || home.value || (filteredLedger.value && range.value !== "按月查看")) && day.value.startsWith(month.value + "-")
+    ? day.value : month.value === today().slice(0, 7) ? today() : month.value + "-01";
+  open("entry", { date });
+}
+const lunar = new Intl.DateTimeFormat("zh-CN-u-ca-chinese-nu-latn", {
+  day: "numeric", timeZone: "Asia/Shanghai",
+});
+function lunarDay(n: number) {
+  if (lunar.resolvedOptions().calendar !== "chinese") return "";
+  const date = month.value + "-" + String(n).padStart(2, "0") + "T12:00:00+08:00";
+  const d = Number(lunar.formatToParts(new Date(date)).find(p => p.type === "day")?.value);
+  if (!(d >= 1 && d <= 30)) return "";
+  if (d % 10 === 0) return ["初十", "二十", "三十"][d / 10 - 1];
+  return ["初", "十", "廿"][Math.floor(d / 10)] + "一二三四五六七八九"[d % 10 - 1];
+}
+function monthDayLabel(date: string) {
+  return Number(date.slice(5, 7)) + "月" + Number(date.slice(8, 10)) + "日";
+}
+function shiftRange(delta: number) {
+  if (range.value === "按年查看") return shiftMonth(delta * 12);
+  const next = moveDate(interval.value[0], delta * 7);
+  month.value = next.slice(0,7);
+  day.value = next;
+}
+const periodName = computed(() => filteredLedger.value ? range.value[1] : "月");
+function shiftMonth(delta: number) {
+  const [year, m] = month.value.split("-").map(Number);
+  const next = new Date(year, m - 1 + delta, 1);
+  month.value =
+    next.getFullYear() + "-" + String(next.getMonth() + 1).padStart(2, "0");
+  selectDay(1);
+}
+const parentRoute = ref("books");
+function push(k: string) {
+  parentRoute.value = route.value;
+  nav(k);
+}
+const focusProfilePassword = ref(route.value === "password" || Boolean(history.state?.focusPassword));
+
+const pageTitle = ref<HTMLElement>();
+watch([route, calendar], async (_, [previous]) => {
+  manageCategories.value=false;
+  focusProfilePassword.value = route.value === "password" || Boolean(history.state?.focusPassword);
+  await nextTick();
+  if (route.value === "settings" && previous === "profile") {
+    document.querySelector<HTMLButtonElement>(".settings-identity button")?.focus();
+    return;
+  }
+  pageTitle.value?.focus({ preventScroll: true });
+});
+const menuTrigger = ref<HTMLButtonElement>();
+const popover = ref<HTMLElement>();
+const menuPosition = ref({ left: "0px", top: "0px" });
+async function toggleMenu(kind: Exclude<typeof menu.value, false>, event: MouseEvent) {
+  const trigger = event.currentTarget as HTMLButtonElement;
+  if (menu.value === kind && menuTrigger.value === trigger) return dismissMenu();
+  menuTrigger.value = trigger;
+  menu.value = kind;
+  await nextTick();
+  const panel = popover.value;
+  if (!panel || kind === "ledger") return;
+  const rect = trigger.getBoundingClientRect();
+  const rail = trigger.closest(".ipad-rail");
+  menuPosition.value = {
+    left: Math.max(8, Math.min(innerWidth - panel.offsetWidth - 8, rail ? rect.right + 8 : rect.right - panel.offsetWidth)) + "px",
+    top: Math.max(8, Math.min(innerHeight - panel.offsetHeight - 8, rail ? rect.top : rect.bottom + 5)) + "px",
+  };
+  panel.querySelector<HTMLElement>("button,input,select")?.focus();
+}
+async function dismissMenu() {
+  menu.value = false;
+  await nextTick();
+  menuTrigger.value?.focus({ preventScroll: true });
+}
+function outsideMenu(event: Event) {
+  return menu.value && !(event.target as Element).closest("[data-menu-trigger], .popover, .ledger-panel, .ticket-wrap");
+}
+document.addEventListener("pointerdown", event => {
+  if (outsideMenu(event)) {
+    event.preventDefault();
+    event.stopPropagation();
+  }
+}, true);
+document.addEventListener("click", event => {
+  if (!outsideMenu(event)) return;
+  event.preventDefault();
+  event.stopPropagation();
+  dismissMenu();
+}, true);
+window.addEventListener("resize", () => { if (menu.value) dismissMenu(); });
+const detailDialog = ref<HTMLDialogElement>();
+watch(detail, async (value) => {
+  await nextTick();
+  if (value && !detailDialog.value?.open) detailDialog.value?.showModal();
+});
+function historyBackStatistics() {
+  if (history.state?.from) history.back();
+  else nav(route.value === "statistics" ? "settings" : "statistics");
+}
+function back() {
+  if (editor.value) editor.value = "";
+  else if (detail.value) detail.value = undefined;
+  else if (menu.value) menu.value = false;
+  else if (calendar.value) {
+    if (history.state?.from) history.back();
+    else nav("books");
+  } else if (["profile", "password", "billImport", "billExport"].includes(route.value) && history.state?.from !== "settings") nav("settings");
+  else if (ruleBillsPage.value && !history.state?.from) nav("rules");
+  else if (!rootTab.value) {
+    if (history.state?.from) history.back();
+    else nav(parentRoute.value === route.value ? "books" : parentRoute.value);
+  }
+}
+window.addEventListener("keydown", (e) => {
+  if (menu.value && e.key === "Escape") {
+    dismissMenu();
+    e.preventDefault();
+    return;
+  }
+  if (menu.value && e.key === "Tab") {
+    const panel = popover.value || document.querySelector(".ledger-overlay");
+    const items = Array.from(panel?.querySelectorAll<HTMLElement>("button,input,select") || []).filter(el => !el.closest("[inert]"));
+    const first = items[0], last = items.at(-1);
+    if (e.shiftKey && document.activeElement === first || !e.shiftKey && document.activeElement === last) {
+      e.preventDefault();
+      (e.shiftKey ? last : first)?.focus();
+    }
+  }
+  if (e.key === "Escape" && openRow.value !== undefined) {
+    document.querySelector<HTMLButtonElement>(`.swipe-row[data-event-id="${openRow.value}"] .row`)?.focus();
+    openRow.value = undefined;
+    e.preventDefault();
+    return;
+  }
+  if (
+    e.key === "Escape" &&
+    !e.defaultPrevented &&
+    !document.querySelector('[aria-modal="true"]:not(dialog),dialog[open]')
+  )
+    back();
+});
+</script>
+<template>
+  <div v-if="error" role="alert" class="alert" @click="error = ''">
+    {{ error }} ×
+  </div>
+  <main v-if="!ready">正在读取账册…</main>
+  <main v-else-if="!user" class="login">
+    <form @submit.prevent="login">
+      <h1>iBookKeeping</h1>
+      <p>登录个人账本</p>
+      <label
+        >用户名<input
+          v-model="username"
+          autocomplete="username"
+          required /></label
+      ><label
+        >密码<input
+          type="password"
+          v-model="password"
+          autocomplete="current-password"
+          required /></label
+      ><button class="primary">登录</button>
+    </form>
+  </main>
+  <StatisticsSettings v-else-if="['statistics','chartOrder','chartVisibility'].includes(route)" :key="profileId" :owner="profileId" :route="route" @navigate="push" @back="historyBackStatistics" />
+  <CurrencySettings v-else-if="route === 'currencySettings'" :key="profileId" :owner="profileId" @back="back" />
+  <InstallmentManagement v-else-if="route === 'installments'" :key="profileId" @back="back" @transaction="detail = $event"/>
+  <TagManagement v-else-if="route === 'taxonomy'" :key="profileId + '/' + book" :owner="profileId" :book="book" @back="back" />
+  <PersonalProfile v-else-if="route === 'profile' || route === 'password'" :key="route + profileId" :focus-password="focusProfilePassword" :display-name="displayName" @rename="rename" :owner="profileId" :avatar-url="avatarUrl" @avatar="setAvatar" @back="back" @logout="user = ''; detail = undefined; editor = ''; nav('books')" />
+  <template v-else
+    ><nav v-if="tablet" class="ipad-rail" aria-label="侧栏导航" :inert="!!editor || !!detail">
+      <button class="avatar" aria-label="打开设置" data-menu-trigger @click="push('settings')"><img v-if="avatarUrl" :src="avatarUrl" alt=""/><Icon v-else name="user"/></button>
+      <button v-for="(label,k) in {...tabs,settings:'设置'}" :aria-current="(route in tabs ? route : 'settings') === k ? 'page' : undefined" @click="nav(k)">
+        <Icon :name="({books:'ledgerBook',assets:'assetStack',savings:'savingsDrop',reports:'bars',settings:'settings'})[k]"/>{{ label }}
+      </button>
+      <div class="rail-actions"><button aria-label="刷新数据" @click="refreshVisible">↻</button><button v-if="ledgerPage" aria-label="更多" data-menu-trigger aria-haspopup="dialog" :aria-expanded="menu === 'ledger'" @click="toggleMenu('ledger', $event)"><Icon name="more"/></button></div>
+    </nav><nav v-else-if="rootTab && !editor && !detail" class="tabs bottom-tabs"
+      :style="{ '--tab-index': Object.keys(tabs).indexOf(route) }"
+      aria-label="主导航">
+      <span class="tab-track" aria-hidden="true"><i /></span>
+      <button
+        v-for="(name, k) in tabs"
+        :key="k"
+        :class="{ active: route === k }"
+        :aria-current="route === k ? 'page' : undefined"
+        @click="nav(k)"
+      >
+        <Icon :name="symbols[k]" />{{ name }}
+      </button>
+    </nav>
+    <main :class="['page', route]" :inert="!!editor || !!detail">
+      <header v-if="!route.startsWith('budget') && !['billImport','billExport','claims','claimSettings'].includes(route)" class="topline">
+        <button v-if="!rootTab" class="round" aria-label="返回" @click="back">
+          <Icon name="back" />
+        </button>
+        <button
+          v-else-if="route === 'assets'"
+          class="round"
+          aria-label="添加账户"
+          @click="open('account')"
+        >
+          <Icon name="plus" />
+        </button>
+        <div v-if="tablet || !rootTab" class="page-title">
+          <h2 tabindex="-1" ref="pageTitle">
+            {{ ruleBillsPage ? (billsRule?.params.name || paramsCategoryLabel(billsRule?.params) || names[billsRule?.params.operation] || "周期账单") : calendar ? "收支日历" : titles[route] }}
+          </h2>
+          <button v-if="route==='accountTemplates'" aria-label="模板帮助" @click="templateHelp?.showModal()">?</button>
+          <button v-if="settingsSplit || route==='rules'" class="rule-help" aria-label="周期帮助" @click="ruleHelp?.showModal()">?</button>
+        </div>
+        <button v-if="calendar" class="round" aria-label="记一笔" @click="addTransaction"><Icon name="plus" /></button>
+        <div class="tools">
+          <button v-if="route==='books' && s.settings.templatesEnabled" @click="push('templateList')">快捷模板</button>
+          <button v-if="route==='templateList'" class="round" aria-label="添加模板" @click="open('saveTemplate')"><Icon name="plus"/></button>
+          <span v-if="ruleBillsPage" id="rule-bills-tools"></span>
+          <button v-if="tablet && route === 'books' && monthList && !calendar" @click="keyword=''; monthList=false">账本首页</button><template v-if="home"><button @click="receiptDialog?.showModal()">记账小票</button><button @click="monthList=true; nextTick(() => searchField?.focus())">搜索账单</button><button @click="nav('reports')">按月统计</button></template>
+          <template v-if="settingsSplit || route==='rules'"><button class="round" aria-label="新增周期" @click="open('rule')"><Icon name="plus"/></button></template>
+          <button v-if="tablet && route==='assets' && selectedAccount" @click="open('entry',{account:selectedAccount.id})">记一笔</button>
+          <button v-if="!tablet && ledgerPage" class="round" aria-label="更多" data-menu-trigger aria-haspopup="dialog" :aria-expanded="menu === 'ledger'" @click="toggleMenu('ledger', $event)"><Icon name="more"/></button>
+          <button v-if="route==='savings' && (tablet || phoneSavingsWidth)" class="round" aria-label="更多" data-menu-trigger aria-haspopup="dialog" :aria-expanded="menu === 'context'" @click="toggleMenu('context', $event)"><Icon name="more"/></button>
+          <button
+            v-if="!ruleBillsPage && !['settings','rules','currencySettings','refundSettings','accountTemplates','templateList'].includes(route)" class="round avatar"
+            aria-label="打开设置" data-menu-trigger @click="push('settings')"
+          >
+            <img v-if="avatarUrl" :src="avatarUrl" alt="" /><Icon v-else name="user" />
+          </button>
+        </div>
+      </header>
+      <BudgetPage v-if="route.startsWith('budget') && book && profileId" :key="[profileId,book,currency].join('/')" :owner="profileId" :route="route" @navigate="push" @back="back"/>
+      <dialog v-if="home" ref="receiptDialog" class="day-receipt" aria-label="记账小票">
+        <header><h2>记账小票</h2><button @click="receiptDialog?.close()">关闭</button></header>
+        <p>{{ s.books.find(b=>b.id===book)?.name }} · {{ day }} · {{ currency }}</p>
+        <div v-for="event in list" :key="event.id" class="row"><CategorySymbol v-if="categoryOperation(event.kind)" :row="catalog(event.book,categoryOperation(event.kind))[event.categoryPath ?? event.category]" :path="event.categoryPath ?? event.category ?? ''" /><span>{{ event.operationLabel || names[event.kind] }}<small>{{ eventCategoryLabel(event) }}</small></span><span v-for="[id,delta] in event.postings">{{ acct(id) }}<small>{{ fmt(delta) }} {{ s.accounts.find(a=>a.id===id)?.currency }}</small></span></div>
+        <button v-if="after" @click="fetchMonth(true)">加载更多流水</button>
+        <p v-if="!list.length">暂无数据</p>
+        <p>支出 {{ fmt(summaryData.days?.[day]?.expense) }} · 收入 {{ fmt(summaryData.days?.[day]?.income) }}</p>
+        <button @click="receiptDialog?.close(); monthList=true">查看账单</button>
+      </dialog>
+      <LedgerMenu v-if="menu === 'ledger' && menuTrigger" :anchor="menuTrigger" v-model:range="range" v-model:data-type="dataType"
+        :date="anchorDate" :events="scopedEvents" @choose="showFilteredLedger" @close="dismissMenu" />
+      <template v-else-if="menu">
+        <div ref="popover" class="popover" role="dialog" aria-label="更多" :style="menuPosition">
+            <template v-if="route === 'assets'">
+              <button @click="hidden=!hidden">{{ hidden ? "显示" : "遮蔽" }}金额</button>
+              <button @click="showHidden=!showHidden">{{ showHidden ? "收起" : "查看" }}隐藏账户</button>
+            </template>
+            <label v-else>包含归档<input type="checkbox" v-model="archived"/></label>
+
+        </div>
+      </template>
+      <h1 v-if="rootTab && !tablet" tabindex="-1" ref="pageTitle">{{ titles[route] }}</h1>
+      <p role="status" v-if="feedback && route !== 'billImport' && route !== 'billExport'">{{ feedback }}</p>
+      <template
+        v-if="
+          !s.books.length &&
+          !['profile', 'settings', 'password', 'billImport', 'billExport', 'backup', 'theme', 'currencySettings', 'valuation', 'bookSettings', 'taxonomy'].includes(route)
+        "
+        ><section>
+          <h2>创建第一本账册</h2>
+          <button class="primary" @click="open('book')">新建账本</button
+          ><button @click="push('backup')">从备份恢复</button>
+        </section></template
+      >
+      <template v-else-if="route === 'books'">
+        <div v-if="!calendar && !home" class="ledger-search" role="search">
+          <input ref="searchField" type="search" aria-label="搜索交易" placeholder="搜索交易"
+            autocomplete="off" spellcheck="false" v-model="keyword" @keydown.esc="clearSearch" />
+          <button v-if="keyword" type="button" @click="clearSearch">清除搜索</button>
+        </div>
+        <template v-if="query && !calendar">
+          <section class="transaction-list" v-if="matches.length" aria-label="搜索结果">
+            <LedgerRow v-for="{ event } in matches.slice(0, searchLimit)" :key="event.id"
+              :event="event" show-date-and-currency :active="openRow === event.id" @reveal="openRow = $event ? event.id : undefined"
+                @details="detail = event" @action="rowAction($event, event)" />
+          </section>
+          <p v-else role="status">没有匹配的交易</p>
+          <button v-if="matches.length > searchLimit" @click="searchLimit += 50">加载更多流水</button>
+        </template>
+        <div v-else-if="home" class="ipad-split ledger-panes">
+          <div class="ipad-pane">
+            <div v-if="summaryData.days" class="metric-cards">
+              <article v-for="item in homeMetrics" :key="item.label">
+                <small><Icon :name="item.icon" :size="16"/> {{ item.label }}</small>
+                <button v-if="item.label!=='总支出'" class="metric-link" :aria-label="item.label" @click="item.label==='剩余预算' ? push('budgetManage') : nav(item.label==='待报销'?'claims':'assets')"><Icon name="right" :size="14"/></button>
+                <strong>{{ item.value == null ? '未设置' : fmt(item.value, currency) }}</strong>
+                <small>{{ currency }}</small><div class="metric-secondary"><span v-for="[label,value] in item.rows">{{ label }}<b>{{ value==null ? "—" : fmt(Number(value), currency) }}</b></span></div>
+              </article>
+            </div>
+            <Reports home/>
+          </div>
+          <div class="ipad-pane day-pane">
+            <section><div class="period"><button aria-label="上个月" @click="shiftMonth(-1)">‹</button><label class="month-picker">{{ Number(month.slice(0,4)) }}年{{ Number(month.slice(5)) }}月<input type="month" aria-label="月份" v-model="month" @change="selectDay(1)"/></label><button aria-label="下个月" @click="shiftMonth(1)">›</button></div>
+            </section><section class="month-card"><div class="grid week-strip">
+              <span v-for="w in ['周一', '周二', '周三', '周四', '周五', '周六', '周日']">{{
+                w
+              }}</span><span
+                v-for="i in (new Date(month + '-01T00:00:00Z').getUTCDay() + 6) % 7"
+              ></span
+              ><button
+                v-for="cell in calendarDays" :key="cell.date"
+                @click="selectDay(cell.n)"
+                :aria-pressed="day === cell.date"
+                :class="{ active: day === cell.date }"
+              >
+                {{ cell.n }}
+                <small v-if="cell.expense !== null"><span class="sr-only">支出</span>{{ cell.expense < 0 ? "+" : "" }}{{ fmt(-cell.expense) }}</small>
+                <small v-if="cell.income !== null"><span class="sr-only">收入</span><span class="calendar-income">{{ cell.income > 0 ? "+" : "" }}{{ fmt(cell.income) }}</span></small>
+                <small v-if="cell.lunar" class="lunar">{{ cell.lunar }}</small>
+              </button>
+            </div>
+          </section>
+            <h2 v-if="list.length">{{ day }} 流水</h2>
+            <small v-if="list.length && summaryData.days">支出 {{ fmt(summaryData.days?.[day]?.expense) }} · 收入 <span class="calendar-income">{{ fmt(summaryData.days?.[day]?.income) }}</span> · {{ currency }}</small>
+            <section v-if="list.length" class="transaction-list"><LedgerRow v-for="e in list" :key="e.id" :event="e" :active="openRow===e.id" @reveal="openRow=$event ? e.id : undefined" @details="detail=e" @action="rowAction($event,e)"/></section>
+            <p v-else class="empty">{{ loadingMonth ? '读取流水中…' : '暂无数据' }}</p>
+            <button v-if="after" @click="fetchMonth(true)">加载更多流水</button>
+            <button class="ipad-fab" aria-label="记一笔" @click="addTransaction"><Icon name="plus"/></button>
+          </div>
+        </div>
+        <template v-else>
+          <div class="period">
+            <template v-if="filteredLedger && range !== '按月查看'">
+              <button :aria-label="'上一' + periodName" @click="shiftRange(-1)">‹</button>
+              <span>{{ range === '按年查看' ? month.slice(0,4) + '年' : interval.map(monthDayLabel).join('~') }}</span>
+              <button :aria-label="'下一' + periodName" @click="shiftRange(1)">›</button>
+            </template><template v-else>
+            <button aria-label="上个月" @click="shiftMonth(-1)">
+              <Icon name="back" :size="16" /></button
+            ><input
+              aria-label="月份"
+              type="month"
+              v-model="month"
+              @change="selectDay(1)"
+            /><button aria-label="下个月" @click="shiftMonth(1)">
+              <Icon name="right" :size="16" /></button></template
+            ><button v-if="!calendar" class="calendar-link" @click="openCalendar">
+              <Icon name="calendar" :size="16" />收支日历
+            </button>
+          </div>
+          <article
+            v-if="!calendar"
+            class="hero ledger-summary"
+            :data-metric="summary"
+            tabindex="0"
+            :aria-label="periodName + '度汇总'"
+            @keydown.left.self.prevent="slide(-1)"
+            @keydown.right.self.prevent="slide(1)"
+            @pointerdown="startDrag" @pointermove="moveDrag" @pointerup="endDrag"
+            @pointercancel="endDrag" @lostpointercapture="endDrag"
+          >
+            <div class="summary-window">
+              <div v-for="k in metrics.filter(key => Math.abs(position(key)) <= 1)" :key="k" class="summary-panel"
+                :data-position="position(k)" :data-card="k" :inert="k !== summary"
+                :class="{ snapping: !offset && (k === summary || k === previous) }"
+                :style="{ transform: 'translateX(calc(' + position(k) * 100 + '% + ' + offset + 'px))' }">
+                <template v-if="k === '收支'">
+                  <small><Icon name="receipt" :size="14" /> <span :data-amount="amounts[amountMode].key">{{ amounts[amountMode].label }}</span>
+                    <button class="amount-switch" type="button" :aria-label="'切换至' + amounts[(amountMode + 1) % 3].label"
+                      @click="amountMode = (amountMode + 1) % 3">⇄</button>
+                  </small>
+                  <strong>{{ heroMoney.format(amounts[amountMode].value / 100) }}</strong>
+                  <div class="submetrics">
+                    <span v-for="item in amounts.filter((_, i) => i !== amountMode)" :key="item.key">{{ item.short }}<b>{{ fmt(item.value) }}</b></span>
+                  </div>
+                </template>
+                <template v-if="k === '预算'"
+                  ><small>剩余月预算 · {{ currency }}</small
+                  ><strong>{{
+                    budget == null ? "未设置" : heroMoney.format((budget - (summaryData.budgetExpense ?? expense)) / 100)
+                  }}</strong>
+                  <div class="submetrics">
+                    <span
+                      >总预算<b>{{ budget == null ? "—" : fmt(budget, currency) }}</b></span
+                    ><span
+                      >剩余日均<b>
+                        {{
+                          budget != null && daysLeft
+                            ? fmt((budget - (summaryData.budgetExpense ?? expense)) / daysLeft, currency)
+                            : "—"
+                        }}</b
+                      ></span
+                    >
+                  </div></template
+                >
+                <template v-if="k === '报销'"
+                  ><small
+                    >待报销 ·
+                    {{ s.settings.allClaims ? "全部时段" : "本" + periodName }}</small
+                  ><strong>{{ heroMoney.format(pending / 100) }}</strong><button @pointerdown.stop @click.stop="push('claims')">报销管理</button>
+                  <div class="submetrics">
+                    <span
+                      >本月已核销<b>{{ fmt(summaryData.allocated) }}</b></span
+                    ><span
+                      >实际到账<b>{{ fmt(received) }}</b></span
+                    >
+                  </div></template
+                >
+              </div>
+            </div>
+            <div class="dots" aria-hidden="true"><span v-for="k in metrics" :class="{ active: summary === k }"></span></div>
+            <span class="sr-only" aria-live="polite">{{ summary }}汇总</span>
+          </article>
+          <section v-if="calendar">
+            <div class="grid">
+              <span v-for="w in ['周一', '周二', '周三', '周四', '周五', '周六', '周日']">{{
+                w
+              }}</span><span
+                v-for="i in (new Date(month + '-01T00:00:00Z').getUTCDay() + 6) % 7"
+              ></span
+              ><button
+                v-for="cell in calendarDays" :key="cell.date"
+                @click="selectDay(cell.n)"
+                :aria-pressed="day === cell.date"
+                :class="{ active: day === cell.date }"
+              >
+                {{ cell.n }}
+                <small v-if="cell.expense !== null"><span class="sr-only">支出</span>{{ cell.expense < 0 ? "+" : "" }}{{ fmt(-cell.expense) }}</small>
+                <small v-if="cell.income !== null"><span class="sr-only">收入</span><span class="calendar-income">{{ cell.income > 0 ? "+" : "" }}{{ fmt(cell.income) }}</span></small>
+                <small v-if="cell.lunar" class="lunar">{{ cell.lunar }}</small>
+              </button>
+            </div>
+          </section>
+          <div class="toolbar">
+            <button
+              aria-label="记一笔"
+              class="add-entry"
+              @click="addTransaction"
+            >
+              <Icon name="plus" :size="28" />
+            </button>
+          </div>
+          <div class="day-group" v-for="d in dates" :key="d">
+            <small>
+              <time :datetime="d">{{ dayCaption.format(new Date(d + 'T12:00:00')) }}</time>
+              <span v-if="displayedDays?.[d]?.expense != null">支出 {{ fmt(displayedDays[d].expense) }}</span>
+              <button type="button" class="day-toggle" :aria-label="d + ' 流水'"
+                :aria-expanded="!collapsedDays.has(d)" :aria-controls="'entries-' + d"
+                @click="toggleDay(d)"><span aria-hidden="true"></span></button>
+            </small>
+            <section class="transaction-list" :id="'entries-' + d" v-show="!collapsedDays.has(d)">
+              <LedgerRow v-for="e in visibleRows.filter((x) => x.date === d)" :key="e.id"
+                :event="e" :active="openRow === e.id" @reveal="openRow = $event ? e.id : undefined"
+                @details="detail = e" @action="rowAction($event, e)" />
+            </section>
+          </div>
+          <button v-if="filteredLedger && rangeLimit < rangeRows.length" @click="rangeLimit += 50">加载更多流水</button>
+          <button v-if="!filteredLedger && after" :disabled="loadingMonth" @click="fetchMonth(true)">
+            加载更多流水
+          </button>
+          <p v-if="loadingMonth">读取流水中…</p>
+          <p v-else-if="!visibleRows.length && !error">所选日期没有流水</p>
+        </template>
+      </template>
+      <template v-else-if="route === 'assets'"
+        ><div class="ipad-split"><div class="ipad-pane"><article class="hero">
+          <button v-if="tablet" class="asset-more" data-menu-trigger aria-haspopup="dialog" :aria-expanded="menu === 'context'" @click="toggleMenu('context', $event)">更多</button><small>{{ tablet ? "净资产" : "纳入汇总的净资产" }} · {{ currency }}</small><button v-if="tablet" class="asset-eye" :aria-label="hidden?'显示金额':'遮蔽金额'" @click="hidden=!hidden"><Icon name="eye" :size="19"/></button
+          ><strong>{{ display(assets - debt) }}</strong>
+          <div class="submetrics">
+            <span
+              >总资产<b>{{ display(assets) }}</b></span
+            ><span
+              >总负债<b>{{ display(debt) }}</b></span
+            >
+          </div>
+        </article>
+        <button @click="push('valuation')">资产设置</button>
+        <div v-if="prefs.enabled && prefs.loans" class="loans">
+          <button v-for="k in ['借入', '借出']" :aria-label="k+'管理'" :aria-expanded="loanKind===k" @click="loanKind=loanKind===k?'':k">
+            <span v-if="tablet" class="loan-icon"><Icon :name="k==='借入'?'down':'up'"/></span><small>总{{ k }}</small>
+
+            {{
+              display(
+                included
+                  .filter((a) => a.kind === k)
+                  .reduce((v, a) => v + Math.abs(a.balance), 0),
+              )
+            }}
+          </button>
+        </div>
+        <section v-if="prefs.enabled && prefs.loans && loanKind">
+          <h2>{{ loanKind }}管理</h2>
+          <button v-for="a in accounts.filter(a=>a.kind===loanKind && (a.visible || showHidden))" @click="open('editAccount',{...a})">{{ a.name }} · {{ a.currency }} {{ display(a.balance,a.currency) }}</button>
+          <button @click="open('account',{kind:loanKind,loan:true})">新增{{ loanKind }}账户</button>
+        </section>
+        <div v-if="!tablet" class="toolbar">
+          <button @click="hidden = !hidden">
+            {{ hidden ? "显示" : "遮蔽" }}金额</button
+          ><button @click="showHidden = !showHidden">
+            {{ showHidden ? "收起" : "查看" }}隐藏账户
+          </button>
+        </div>
+        <p v-if="accounts.some((a) => a.currency !== currency)">
+          全账户估值 · {{ currency }} ·
+          {{
+            valuation?.missing?.length
+              ? "缺少汇率：" + valuation.missing.join("、")
+              : valuation
+                ? display(valuation.net)
+                : "读取中"
+          }}
+        </p>
+        <section
+          v-for="k in orderedGroups"
+        >
+          <h2>
+            {{ k }} <span v-if="tablet">({{ accounts.filter(a=>accountGroup(a.kind)===k && (a.visible || showHidden)).length }})</span>
+            <small
+              >纳入小计
+              {{
+                display(
+                  included
+                    .filter((a) => accountGroup(a.kind) === k)
+                    .reduce((n, a) => n + a.balance, 0),
+                )
+              }}</small
+            >
+          </h2>
+          <div
+            class="row"
+            v-for="a in accounts.filter(
+              (a) => accountGroup(a.kind) === k && (a.visible || showHidden),
+            )"
+          >
+            <span class="badge blue"
+              ><Icon :name="iconForAccount(a.name + a.kind)" /></span
+            ><span class="grow"
+              ><button :aria-label="a.name+'详情'" class="account-name" :aria-pressed="accountId===a.id" @click="accountId=a.id">{{ a.name }}</button><small
+                >{{ a.note }} {{ a.included ? "已纳入" : "未纳入" }}</small
+              ><small v-if="credit[a.id]"
+                >欠款 {{ display(credit[a.id].debt,a.currency) }} · {{ month }} 账单
+                {{ display(credit[a.id].statement,a.currency) }} · 可用额度
+                {{
+                  credit[a.id].available === null
+                    ? "未设置"
+                    : display(credit[a.id].available,a.currency)
+                }}</small
+              ></span
+            ><button
+              class="account-edit"
+              :aria-label="'编辑' + a.name"
+              @click="open('editAccount', { ...a })"
+            >
+              <Icon name="edit" :size="16" /></button
+            ><button @click="tablet ? accountId=a.id : open('adjust', { account: a.id, assetScope:true })">
+              {{ display(a.balance, a.currency) }} ›
+            </button>
+          </div>
+        </section></div><div v-if="tablet || selectedAccount" class="ipad-pane account-flow" :key="selectedAccount?.id">
+          <template v-if="selectedAccount"><section class="hero"><small>{{ selectedAccount.name }} · 当前余额 · {{ selectedAccount.currency }}</small><strong>{{ display(selectedAccount.balance, selectedAccount.currency) }}</strong>
+          <button v-if="selectedAccount.kind==='信贷' && prefs.enabled && prefs.repayment && (selectedAccount.visible || prefs.chooseHidden)" @click="open('entry',{repayTo:selectedAccount.id})">本期还款</button>
+          <button @click="open('adjust',{account:selectedAccount.id,assetScope:true})">调整余额</button></section>
+          <section v-for="(rows,m,index) in accountFlows" :key="m"><details :open="index===0"><summary>{{ m }} · {{ rows.length }} 笔
+            <small>流入 {{ display(rows.reduce((n,row)=>n+Math.max(row.delta,0),0)) }} · 流出 {{ display(rows.reduce((n,row)=>n-Math.min(row.delta,0),0)) }}</small></summary>
+            <template v-for="(row,i) in rows" :key="row.event.id">
+              <h3 v-if="!i || rows[i-1].event.date!==row.event.date">{{ row.event.date }}</h3>
+              <div class="row"><LedgerCategory :event="row.event"><small>{{ row.event.time || '—' }}</small></LedgerCategory><b>{{ row.delta>0 ? '+' : '' }}{{ display(row.delta, selectedAccount.currency) }}<small>余额 {{ display(row.balance, selectedAccount.currency) }} {{ selectedAccount.currency }}</small></b></div>
+            </template></details></section></template>
+          <p v-else class="choose-empty">请选择资产账户</p>
+        </div></div></template
+      >
+      <template v-else-if="route === 'savings'"
+        ><div class="ipad-split"><div class="ipad-pane"><div class="methods">
+          <button
+            v-for="k in ['fixed', 'flexible', '52-week', '365-day']"
+            @click="open('saving', { kind: k })"
+          >
+            <span class="badge" aria-hidden="true"><b v-if="(tablet || phoneSavingsWidth) && ['52-week','365-day'].includes(k)">{{ k.split("-")[0] }}</b><Icon v-else :name="(tablet || phoneSavingsWidth) ? (k==='fixed' ? 'calendar' : 'drop') : iconForPlan(k)" /></span
+            >{{ tablet ? savingMethods[k] : phoneSavingsWidth ? phoneSavingTitles[k] : names[k]+"计划" }}
+          </button>
+        </div>
+
+        <label v-if="!tablet && !phoneSavingsWidth"><input type="checkbox" v-model="archived" />包含归档</label>
+        <section v-if="tablet && visiblePlans.length"><button class="project-choice" :aria-pressed="projectId===p.id" v-for="p in visiblePlans" @click="projectId=p.id">{{ p.name }}</button></section><p v-else-if="tablet" class="savings-empty">暂无数据</p>
+        </div><div class="ipad-pane"><p v-if="tablet && !visiblePlans.some(p=>p.id===projectId)" class="choose-empty">请选择存钱项目</p>
+        <section v-for="p in visiblePlans.filter(p=>!tablet || p.id===projectId)">
+          <small>{{ names[p.kind] }} · {{ p.end }} 截止</small>
+          <h2>{{ p.name }}</h2>
+          <strong
+            >{{ fmt(p.saved) }} / {{ fmt(p.target) }} {{ p.currency }}</strong
+          >
+          <p>
+            截至今天计划进度 {{ fmt(planned(p)) }} · 实际 {{ fmt(p.saved) }}
+          </p>
+          <progress :value="p.saved" :max="p.target"></progress>
+          <p>
+            剩余 {{ fmt(Math.max(0, p.target - p.saved)) }} ·
+            {{
+              p.archived
+                ? "已归档"
+                : p.saved >= p.target
+                  ? "已完成"
+                  : today() > p.end
+                    ? "已到期"
+                    : "进行中"
+            }}
+          </p>
+          <details>
+            <summary>打卡明细</summary>
+            <p v-for="c in p.checks">{{ c.date }}　{{ fmt(c.amount) }}</p>
+          </details>
+          <button v-if="!p.archived" @click="open('checkin', { id: p.id })">
+            存钱打卡</button
+          ><button
+            v-if="!p.archived"
+            @click="act('archive', { group: 'savings', id: p.id })"
+          >
+            归档
+          </button>
+        </section>
+        <p class="empty" v-if="!tablet && !visiblePlans.length">暂无数据</p></div></div></template
+      >
+      <SupplementalHistory
+        v-else-if="route === 'history'"
+        @open="detail = $event"
+      />
+      <RuleBills v-else-if="ruleBillsPage" :key="route" :rule="billsRule" @details="detail=$event" @action="rowAction" />
+      <Mortgages v-else-if="route === 'mortgages'" />
+      <Reports v-else-if="route === 'reports'" />
+      <template v-else-if="route === 'rules' || route === 'settings'"
+        >
+        <div class="ipad-split">
+          <div v-if="route === 'settings' || tablet" class="ipad-pane settings">
+            <SettingsIdentity :key="profileId" :owner="profileId" :avatar-url="avatarUrl" :name="displayName || user"
+              @profile="push('profile')" @uploaded="owner => owner === profileId && setAvatar(true)" />
+            <section v-for="items in settingsGroups" :key="items[0][0]" class="settings-menu-group">
+              <button v-for="[label, destination, icon] in items" :key="label" :title="destination ? undefined : '此设置暂未开放'"
+                :class="{ 'refund-menu-link': destination === 'refundSettings' }"
+                :disabled="!destination || (!book && ['categories','budget'].includes(destination))" @click="chooseSetting(destination)">
+                <Icon :name="icon"/>{{ label }}
+              </button>
+            </section>
+            <h3 class="host-tools-title" id="host-tools-title">自托管工具</h3>
+            <section class="settings-menu-group" aria-labelledby="host-tools-title">
+              <button v-for="[label, destination, icon] in hostTools" :key="destination" @click="push(destination)">
+                <Icon :name="icon"/>{{ label }}
+              </button>
+            </section>
+            <CategoryManager :key="profileId" v-if="manageCategories" :owner="profileId" :book="book" @close="manageCategories=false"/>
+        </div><div v-if="route==='rules' || tablet" class="ipad-pane"><RuleList :owner="profileId" @bills="nav('rule-bills/'+$event)" @edit="open('editRule',$event)" @toggle="act('settings',{owner:profileId,recurring:!s.settings.recurring})"/>
+        <dialog ref="ruleHelp" aria-modal="true" aria-label="周期帮助"><p>服务端按规则时区执行周期记账。修改仅影响后续入账。</p><button @click="ruleHelp?.close()">关闭</button></dialog></div></div></template
+      >
+      <section v-else-if="route==='accountTemplates'" class="settings-menu-group">
+        <label v-for="[flag,label,description] in [
+          ['templatesEnabled','开启模板','开启后，可以使用模板功能进行快捷记账'],
+          ['templateReturnHome','记账后返回首页','模板记账成功后可直接返回首页']
+        ]" :key="flag" class="row">
+          <span>{{label}}<small>{{description}}</small></span>
+          <input type="checkbox" :aria-label="label" :checked="s.settings[flag]" @click.prevent="act('settings',{owner:profileId,[flag]:!s.settings[flag]})"/>
+        </label>
+        <button @click="push('templateList')">模板管理</button>
+        <dialog ref="templateHelp"><p>在模板管理中保存常用记账信息。选择模板后可修改本次账单，点击完成即可记账。</p><button @click="templateHelp?.close()">关闭</button></dialog>
+      </section>
+      <TransactionTemplates v-else-if="route==='templateList'" :key="profileId+'/'+book" :owner="profileId" @open="open"/>
+      <ClaimSettings v-else-if="route === 'claimSettings'" :owner="profileId" @back="back" @manage="push('claims')" />
+      <RefundSettings v-else-if="route === 'refundSettings'" :key="profileId" :owner="profileId" />
+      <Reimbursements v-else-if="route === 'claims'" @back="back" :owner="profileId" @detail="id => detail = s.events.find(e => e.id === id)" />
+      <section v-else-if="route === 'theme'">
+        <label>外观模式<select v-model="appearance"><option value="system">跟随系统</option><option value="light">浅色</option><option value="dark">深色</option></select></label>
+      </section>
+      <section v-else-if="route === 'valuation'">
+        <AssetSettings :masked="hidden" :key="profileId+'/'+book" :owner="profileId"/>
+        <label>展示币种<select v-model="currency"><option v-for="c in currencies">{{ c }}</option></select></label>
+        <button @click="push('currencySettings')">货币和汇率</button>
+      </section>
+      <section v-else-if="route === 'bookSettings'">
+        <button @click="open('book')">新建账本</button>
+        <label v-if="s.books.length > 1">切换账本<select v-model="book"><option v-for="b in s.books" :key="b.id" :value="b.id">{{ b.name }}</option></select></label>
+        <p v-else>当前账本：{{ s.books.find(b => b.id === book)?.name || "未创建" }}</p>
+      </section>
+      <BillFiles v-else-if="route === 'billImport' || route === 'billExport'" :key="route + profileId" :owner="profileId" :importing="route === 'billImport'" @back="back" />
+      <section v-else-if="route === 'backup'">
+        <button @click="saveBackup()">完整备份</button>
+        <label>恢复完整备份（仅空用户）<input type="file" accept=".json" @change="restoreBackup($event)"/></label>
+      </section></main
+  ></template>
+  <div v-if="detail">
+    <dialog
+      ref="detailDialog"
+      class="sheet detail-sheet"
+      aria-label="流水详情"
+      @cancel.prevent="detail = undefined"
+    >
+      <header>
+        <h2>流水详情 #{{ detail.id }}</h2>
+        <button @click="detail = undefined">关闭</button>
+      </header>
+      <p>
+        <SystemSymbol v-if="detailSystemIcon" :name="detailSystemIcon" />
+        <CategorySymbol v-else-if="categoryOperation(detail.kind)" :row="catalog(detail.book,categoryOperation(detail.kind))[detail.categoryPath ?? detail.category]" :path="detail.categoryPath ?? detail.category ?? ''" />
+        {{ detail.date }} {{ detail.time }} {{ detail.timezone }} ·
+        {{ detail.operationLabel ? detail.operationLabel : [names[detail.kind], eventCategoryLabel(detail)].filter(Boolean).join(" · ") }}
+      </p>
+      <small v-if="detail.postingLabels?.length" class="posting-labels">
+        <span v-for="label in detail.postingLabels" :key="label" class="posting-label">{{ label }}</span>
+      </small>
+      <p v-if="detail.executedAt">
+        服务器实际执行 {{ new Date(detail.executedAt).toLocaleString() }}
+      </p>
+      <p v-if="detail.confirmedRate">本笔确认汇率 · 1 {{detail.currency}} = {{detail.confirmedRate}} {{detail.rateTarget}}</p>
+      <p v-for="[id, n] in detail.postings">
+        {{ acct(id) }}　{{ fmt(n,s.accounts.find(a=>a.id===id)?.currency) }}
+        {{ s.accounts.find((a) => a.id === id)?.currency }}
+      </p>
+      <p>{{ detail.note }} {{ detail.tags.join("、") }}</p>
+      <p>
+        {{
+          detail.location
+            ? [detail.location.label, detail.location.lat + " , " + detail.location.lng, detail.location.system].filter(Boolean).join(" · ")
+            : "未记录位置"
+        }}
+      </p>
+      <button v-if="detail.canEdit" @click="rowAction('correct', detail)">更正流水</button>
+      <button v-if="detail.canDelete" @click="rowAction('deleteEntry', detail)">删除流水</button>
+      <p v-if="detail.editBlockReason">无法更正：{{ detail.editBlockReason }}</p>
+      <p v-if="detail.deleteBlockReason">无法删除：{{ detail.deleteBlockReason }}</p>
+      <button v-if="detail.canRefund" @click="rowAction('refund', detail)">登记退款</button>
+      <p>
+        计入支出 {{ fmt(detail.excludeStats ? 0 : detail.expense) }}　计入收入 {{ fmt(detail.excludeStats ? 0 : detail.income) }}
+        <small v-if="detail.excludeBudget">不计入预算</small><small v-if="detail.excludeStats">不计入收支</small>
+      </p>
+      <Attachments :key="detail.id" :event="detail.id" /><button
+        v-if="
+          detail.kind === 'expense' &&
+          s.settings.claims &&
+          !s.claims.some((c) => c.event === detail?.id)
+        "
+        @click="
+          act('claim', { event: detail.id, owner: profileId });
+          detail = undefined;
+        "
+      >
+        标为待报销</button
+      ><button
+        v-if="detail.claim || s.claims.some((c) => c.event === detail?.id)"
+        @click="nav('claims')"
+      >
+        查看报销事项
+      </button>
+    </dialog>
+  </div>
+  <dialog v-if="deletion" ref="deleteDialog" class="delete-dialog" role="alertdialog" aria-modal="true"
+    aria-labelledby="delete-title" @cancel="deleting && $event.preventDefault()" @close="deletion = undefined">
+    <h2 id="delete-title">确定删除这条数据？</h2>
+    <p v-if="deleteError" role="alert">{{ deleteError }}</p>
+    <div><button autofocus :disabled="deleting" @click="deleteDialog?.close()">取消</button>
+      <button :disabled="deleting" @click="confirmDeletion">确定删除</button></div>
+  </dialog>
+  <RuleEditor v-if="['rule','editRule'].includes(editor)" :rule="editor==='editRule'?seed:undefined" :owner="profileId" @close="editor=''" />
+  <Editor v-else-if="editor" :key="editor" @template-saved="editor=''; if ($event && s.settings.templateReturnHome) nav('books')" @fresh="open('entry')" :owner="profileId" :action="editor" :seed="seed" @close="editor = ''" />
+</template>
+
+<style scoped>
+.delete-dialog { inset:0; margin:auto; width:min(80vw,310px); padding:22px 18px 16px; color:white; background:#292929; border:0; border-radius:20px; text-align:center }
+.delete-dialog::backdrop { background:#0008 }
+.delete-dialog h2 { font-size:17px; margin:0 0 20px }
+.delete-dialog div { display:flex; gap:10px }
+.delete-dialog button { flex:1; background:#ddd; color:#222; min-height:44px }
+.delete-dialog button:last-child { background:#eb544d; color:white }
+</style>

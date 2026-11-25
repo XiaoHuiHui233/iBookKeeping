@@ -1,0 +1,138 @@
+import type { IconName } from "./iconTokens";
+
+const colors = {
+  blue: "#337bc7",
+  sky: "#238fb7",
+  green: "#319b63",
+  teal: "#248d86",
+  orange: "#bb762c",
+  red: "#c95552",
+  rose: "#b9517c",
+  violet: "#8162b0",
+  slate: "#5d7389",
+  gold: "#aa8732",
+};
+
+type Kind =
+  | "钱包"
+  | "银行"
+  | "信贷"
+  | "交通卡"
+  | "充值账户"
+  | "理财账户"
+  | "借出"
+  | "借入";
+type Entry = readonly [
+  name: string,
+  glyph: IconName,
+  tone: keyof typeof colors,
+  kind?: Kind,
+];
+
+function group(title: string, defaultKind: Kind, entries: Entry[]) {
+  return {
+    title,
+    items: entries.map(([name, glyph, tone, kind = defaultKind]) => ({
+      name,
+      glyph,
+      color: colors[tone],
+      kind,
+      title,
+    })),
+  };
+}
+
+export const accountGroups = [
+  group("资金账户", "钱包", [
+    ["现金钱包", "cash", "orange"],
+    ["储蓄卡", "bank", "blue", "银行"],
+    ["支付宝", "mobile", "sky"],
+    ["余额宝", "coins", "red"],
+    ["余利宝", "trend", "blue"],
+    ["小荷包", "wallet", "sky"],
+    ["蚂蚁财富", "bars", "blue"],
+    ["微信钱包", "chat", "green"],
+    ["微信零钱通", "coins", "green"],
+    ["腾讯理财通", "trend", "blue"],
+    ["QQ钱包", "chat", "sky"],
+    ["抖音钱包", "wallet", "slate"],
+    ["多多钱包", "shopping", "red"],
+    ["美团钱包", "food", "gold"],
+    ["饿了么钱包", "food", "sky"],
+    ["携程钱包", "travel", "blue"],
+    ["澳门钱包", "wallet", "teal"],
+    ["数字人民币", "cash", "red"],
+    ["京东金融", "bars", "red"],
+    ["京东小金库", "lock", "orange"],
+    ["云闪付", "card", "red"],
+    ["LINE Pay", "chat", "green"],
+    ["PayPay", "mobile", "red"],
+    ["PayPal", "wallet", "blue"],
+    ["PayMe", "mobile", "rose"],
+    ["Paga", "wallet", "orange"],
+    ["Chipper Cash", "cash", "violet"],
+    ["YouTrip", "travel", "violet"],
+    ["TNG eWallet", "wallet", "blue"],
+    ["UseTimon", "mobile", "teal"],
+    ["公积金", "home", "teal"],
+    ["医保卡", "health", "blue"],
+    ["养老金", "briefcase", "orange"],
+    ["存折", "book", "red", "银行"],
+    ["其他资产", "layers", "slate"],
+  ]),
+  group("信用账户", "信贷", [
+    ["信用卡", "card", "blue"],
+    ["贷款", "bank", "orange"],
+    ["蚂蚁花呗", "shopping", "sky"],
+    ["京东白条", "receipt", "red"],
+    ["京东金条", "coins", "gold"],
+    ["借呗", "cash", "blue"],
+    ["微粒贷", "chat", "green"],
+    ["美团借钱", "cash", "gold"],
+    ["美团月付", "calendar", "orange"],
+    ["抖音放心借", "wallet", "slate"],
+    ["抖音月付", "calendar", "slate"],
+    ["微信分付", "chat", "green"],
+    ["备用金", "coins", "blue"],
+    ["亲情账户", "user", "rose"],
+    ["其他信用", "card", "violet"],
+  ]),
+  group("充值账户", "充值账户", [
+    ["公交卡", "transit", "green", "交通卡"],
+    ["饭卡", "food", "orange"],
+    ["话费", "mobile", "blue"],
+    ["会员卡", "card", "violet"],
+    ["加油卡", "drop", "red"],
+    ["押金", "lock", "slate"],
+    ["Apple ID", "mobile", "slate"],
+    ["八达通", "transit", "orange", "交通卡"],
+    ["澳门通", "transit", "teal", "交通卡"],
+    ["Suica", "transit", "green", "交通卡"],
+    ["ICOCA", "transit", "sky", "交通卡"],
+    ["PASMO", "transit", "rose", "交通卡"],
+    ["WOWPASS", "card", "violet"],
+    ["Tmoney", "transit", "orange", "交通卡"],
+    ["天猫超市卡", "shopping", "green"],
+    ["京东超市卡", "shopping", "red"],
+    ["京东E卡", "gift", "red"],
+    ["其他充值卡", "card", "slate"],
+  ]),
+  group("理财账户", "理财账户", [
+    ["股票", "trend", "red"],
+    ["基金", "pie", "blue"],
+    ["黄金", "layers", "gold"],
+    ["保险", "lock", "teal"],
+    ["期货", "bars", "violet"],
+    ["数字货币", "coins", "orange"],
+    ["定期存款", "clock", "blue"],
+    ["其它理财", "briefcase", "slate"],
+  ]),
+  group("应收账户", "借出", [
+    ["借出", "transfer", "green"],
+    ["其他应收", "receipt", "teal"],
+  ]),
+  group("应付账户", "借入", [
+    ["借入", "download", "orange"],
+    ["其他应付", "receipt", "red"],
+  ]),
+];

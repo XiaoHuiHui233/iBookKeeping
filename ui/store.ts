@@ -1,0 +1,170 @@
+import { appBase } from "./appBase";
+import { randomUUID } from "./uuid";
+import { computed, reactive, ref, watch } from "vue";
+export type Row = Record<string, any>;
+interface State {
+  currencyUnits?: {quoteOnly:string[];whole:string[]};
+  currencyPrefs?: {base:string; default:string; mode:string; precision:number; enabled:string[]; order:string[]};
+  tagCatalogs: Record<string, import("./tagCatalog").TagCatalog>;
+  transferTitles: Record<string, Record<string, string>>;
+  catalogs: Record<string, Record<string, import("./categoryCatalog").Catalog>>;
+  transactionTemplates: Row[];
+  books: Row[];
+  accounts: Row[];
+  events: Row[];
+  rules: Row[];
+  installments: Row[];
+  historicalInstallments?: {book: number; cards: Row[]};
+  claims: Row[];
+  savings: Row[];
+  settings: Row;
+}
+export const s = reactive<State>({
+  tagCatalogs: {},
+  transferTitles: {},
+  catalogs: {},
+  transactionTemplates: [],
+  books: [],
+  accounts: [],
+  events: [],
+  rules: [],
+  installments: [],
+  claims: [],
+  savings: [],
+  settings: {},
+});
+export const profileId = ref(0),
+  book = ref(0),
+  currency = ref("CNY"),
+  error = ref(""),
+  user = ref(""),
+  busy = ref(false);
+export const today = () =>
+  new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Shanghai" }).format(
+    new Date(),
+  );
+export const day = ref(today()),
+  month = ref(today().slice(0, 7));
+const originalCodes = ["CNY", "USD", "HKD", "EUR", "GBP", "JPY", "KRW", "TWD", "MOP"];
+export const fxPrefs = computed(() => s.currencyPrefs ?? {
+  base:"CNY", default:"CNY", mode:"优先账户货币", precision:8, order:originalCodes, enabled:originalCodes,
+});
+export const currencies = computed(() => fxPrefs.value.order.filter(c => fxPrefs.value.enabled.includes(c) && !s.currencyUnits?.quoteOnly.includes(c)));
+export const historicalCurrencies = computed(() => {
+  const codes = new Set([...currencies.value, currency.value]);
+  for (const row of [...s.accounts, ...s.events, ...s.savings]) codes.add(row.currency);
+  for (const rule of s.rules) codes.add(rule.params?.currency);
+  const configs = Object.values(s.settings.budgetConfig || {}) as Row[];
+  const keys = [...Object.keys(s.settings.budgets || {}),
+    ...configs.flatMap(config => [...Object.keys(config.defaults || {}), ...Object.keys(config.categories || {})])];
+  for (const key of keys) codes.add(key.split("/").pop() || "");
+  return [...codes].filter(code => /^[A-Z]{3}$/.test(code));
+});
+export const fractionDigits = (code: string) => (s.currencyUnits?.whole || ["JPY","KRW"]).includes(code) ? 0 : 2;
+export const fmt = (n: number, code = "CNY") =>
+  ((n || 0) / 100).toLocaleString("zh-CN", {
+    minimumFractionDigits: fractionDigits(code),
+    maximumFractionDigits: fractionDigits(code),
+  });
+export const names: Record<string, string> = {
+  expense: "支出",
+  income: "收入",
+  transfer: "转账",
+  repayment: "还款",
+  metadata: "历史记录",
+  opening: "期初",
+  adjust: "余额调整",
+  refund: "退款",
+  receipt: "报销到账",
+  principal: "确认欠款",
+  installment: "分期入账",
+  fixed: "定额",
+  flexible: "灵活",
+  "52-week": "52 周",
+  "365-day": "365 天",
+  purchase: "消费分期",
+  bill: "账单分期",
+};
+export function draftTransferTitle(source?: number, target?: number) {
+  const kind = (id?: number) => s.accounts.find(a => a.id === id && a.placeholder !== true)?.kind;
+  return s.transferTitles[kind(source)]?.[kind(target)] ?? "转账";
+}
+let csrfCookieName = "";
+export async function api(path: string, data?: unknown, method = data === undefined ? "GET" : "POST") {
+  const csrf =
+    document.cookie
+      .split("; ")
+      .find((x) => x.startsWith(csrfCookieName + "="))
+      ?.slice(csrfCookieName.length + 1) || "";
+  const r = await fetch(appBase + "api/v1/" + path, {
+    mode: "same-origin",
+    method,
+    headers: data instanceof FormData ? { "X-CSRFToken": csrf } : { "Content-Type": "application/json", "X-CSRFToken": csrf },
+    body: data instanceof FormData ? data : JSON.stringify(data),
+  });
+  if (!r.ok) {
+    if (r.status === 401) user.value = "";
+    const msg = await r.json().catch(() => ({}));
+    throw Object.assign(Error(msg.error || "请求失败 " + r.status), {status: r.status});
+  }
+  const result = await r.json();
+  if (path === "session" && data === undefined)
+    csrfCookieName = result.csrfCookieName;
+  return result;
+}
+let refreshVersion = 0;
+export const usesBookState = (route:string) => ["","books","assets","valuation","calendar","settings","bookSettings"].includes(route);
+let loadedOwner = "", loadedVersion = "", loadedScope = "";
+watch(book, (id) => {
+  if (loadedOwner && loadedOwner === user.value && id)
+    sessionStorage.setItem("active-book:" + loadedOwner, String(id));
+}, { flush: "sync" });
+export async function reload(checkVersion = false, expectedOwner?: number) {
+  const request = ++refreshVersion,
+    owner = user.value;
+  const selected = loadedOwner === owner ? book.value : Number(sessionStorage.getItem("active-book:" + owner));
+  const scoped = usesBookState(location.hash.slice(1));
+  const scope = scoped ? String(selected || 0) : "";
+  const guard = "?owner=" + (expectedOwner ?? profileId.value);
+  const { version } = await api("state-version"+guard);
+  if (owner !== user.value || request !== refreshVersion) return;
+  if (checkVersion && loadedOwner === owner && loadedVersion === version && loadedScope === scope) return;
+  const state = await api("state"+guard+(scoped ? "&book="+scope+"&fallback=first" : ""));
+  if (owner !== user.value || request !== refreshVersion) return;
+  const base = state.currencyPrefs?.base;
+  if (base && (owner !== loadedOwner || base !== fxPrefs.value.base)) {
+    currency.value = state.currencyUnits?.quoteOnly.includes(base) ? "CNY" : base;
+  }
+  loadedOwner = owner;
+  loadedVersion = version;
+  Object.assign(s, { mortgages: [], historicalInstallments: undefined }, state);
+  book.value = s.books.some((b) => b.id === selected) ? selected : s.books[0]?.id || 0;
+  loadedScope = scoped ? String(book.value) : "";
+}
+export async function write(
+  action: string,
+  data: Row,
+  key: string = randomUUID(),
+) {
+  const result = await api("write", { action, data, key });
+  await reload(false, data.statistics || ["assetPreferences","deleteTemplate","saveTemplate","postTemplate"].includes(action) || action==="currencyPrefs" || action==="exchangeRate" || action==="manageBudget" || action==="tag" || data.tagVersion ? data.owner : undefined);
+  return result;
+}
+export function download(data: unknown, name: string) {
+  const url = URL.createObjectURL(
+    new Blob([JSON.stringify(data, null, 2)], { type: "application/json" }),
+  );
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = name;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 500);
+}
+export const acct = (id: number) =>
+  s.accounts.find((a) => a.id === id)?.name || "未知账户";
+
+export function uploadAvatar(owner: number, file: File) {
+  const fields = new FormData();
+  fields.set("avatar", file);
+  return api("profile/avatar?owner=" + owner, fields);
+}

@@ -1,0 +1,132 @@
+name: ibookkeeping
+x-app: &app
+  image: ibookkeeping-common:${VCS_REF:?}
+  pull_policy: never
+  user: "1000:1000"
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  tmpfs: ["/tmp"]
+  environment: &app-env
+    IBOOK_DB_HOST: /var/run/postgresql
+    IBOOK_DB_PASSWORD: ${IBOOK_DB_PASSWORD:?}
+    IBOOK_SECRET: ${IBOOK_SECRET:?}
+    IBOOK_HOSTS: ${IBOOK_HOSTS:?}
+  volumes:
+    - type: bind
+      source: ${IBOOK_PG_SOCKET:?}
+      target: /var/run/postgresql
+      read_only: true
+      bind:
+        create_host_path: false
+    - type: bind
+      source: ${IBOOK_PRIVATE_MODULES:?}/ledger/extras/archive.py
+      target: /app/ledger/extras/archive.py
+      read_only: true
+      bind:
+        create_host_path: false
+    - type: bind
+      source: ${IBOOK_PRIVATE_MODULES:?}/ledger/extras/management/commands/attach_extra_history.py
+      target: /app/ledger/extras/management/commands/attach_extra_history.py
+      read_only: true
+      bind:
+        create_host_path: false
+    - type: bind
+      source: ${IBOOK_PRIVATE_MODULES:?}/ledger/extras/prepare.py
+      target: /app/ledger/extras/prepare.py
+      read_only: true
+      bind:
+        create_host_path: false
+    - type: bind
+      source: ${IBOOK_PRIVATE_MODULES:?}/ledger/historical.py
+      target: /app/ledger/historical.py
+      read_only: true
+      bind:
+        create_host_path: false
+    - type: bind
+      source: ${IBOOK_PRIVATE_MODULES:?}/ledger/historical_check.py
+      target: /app/ledger/historical_check.py
+      read_only: true
+      bind:
+        create_host_path: false
+    - type: bind
+      source: ${IBOOK_PRIVATE_MODULES:?}/ledger/historical_installments.py
+      target: /app/ledger/historical_installments.py
+      read_only: true
+      bind:
+        create_host_path: false
+    - type: bind
+      source: ${IBOOK_PRIVATE_MODULES:?}/ledger/historical_source.py
+      target: /app/ledger/historical_source.py
+      read_only: true
+      bind:
+        create_host_path: false
+    - type: bind
+      source: ${IBOOK_PRIVATE_MODULES:?}/ledger/import_note_amendment.py
+      target: /app/ledger/import_note_amendment.py
+      read_only: true
+      bind:
+        create_host_path: false
+    - type: bind
+      source: ${IBOOK_PRIVATE_MODULES:?}/ledger/management/commands/amend_import_notes.py
+      target: /app/ledger/management/commands/amend_import_notes.py
+      read_only: true
+      bind:
+        create_host_path: false
+    - type: bind
+      source: ${IBOOK_PRIVATE_MODULES:?}/ledger/management/commands/amend_manual_root_transfers.py
+      target: /app/ledger/management/commands/amend_manual_root_transfers.py
+      read_only: true
+      bind:
+        create_host_path: false
+    - type: bind
+      source: ${IBOOK_PRIVATE_MODULES:?}/ledger/management/commands/restore_root_categories.py
+      target: /app/ledger/management/commands/restore_root_categories.py
+      read_only: true
+      bind:
+        create_host_path: false
+    - type: bind
+      source: ${IBOOK_PRIVATE_MODULES:?}/ledger/manual_root_amendment.py
+      target: /app/ledger/manual_root_amendment.py
+      read_only: true
+      bind:
+        create_host_path: false
+    - type: bind
+      source: ${IBOOK_PRIVATE_MODULES:?}/ledger/reimbursement_history.py
+      target: /app/ledger/reimbursement_history.py
+      read_only: true
+      bind:
+        create_host_path: false
+    - type: bind
+      source: ${IBOOK_PRIVATE_MODULES:?}/ledger/root_amendment.py
+      target: /app/ledger/root_amendment.py
+      read_only: true
+      bind:
+        create_host_path: false
+    - type: bind
+      source: ${IBOOK_PRIVATE_MODULES:?}/ledger/root_categories.py
+      target: /app/ledger/root_categories.py
+      read_only: true
+      bind:
+        create_host_path: false
+services:
+  ibookkeeping-lan:
+    <<: *app
+    environment:
+      <<: *app-env
+      IBOOK_LAN_HTTP: "1"
+      IBOOK_HTTPS: "0"
+    ports: ["0.0.0.0:8017:8000"]
+  ibookkeeping-openwrt:
+    <<: *app
+    environment:
+      <<: *app-env
+      IBOOK_OPENWRT_PREFIX: "1"
+      IBOOK_HTTPS: "1"
+    ports: ["0.0.0.0:8018:8000"]
+  ibookkeeping-scheduler:
+    <<: *app
+    environment:
+      <<: *app-env
+      PGAPPNAME: ibookkeeping-scheduler
+    command: ["python3.12","manage.py","scheduler"]

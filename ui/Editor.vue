@@ -1,0 +1,748 @@
+<script setup lang="ts">
+import {available} from './categoryCatalog'
+import LedgerCategory from "./LedgerCategory.vue";
+import { phoneSavingTitles, usePhoneSavingsWidth } from "./savingTitles";
+import SavingForm from "./SavingForm.vue";
+import EntrySheet from "./EntrySheet.vue";
+import Icon from "./Icon.vue";
+import {bookAccounts,preferences} from "./assetPreferences";
+import { accountGroups } from "./accountTemplates";
+import { iconForAccount, iconForPlan } from "./iconTokens";
+import { randomUUID } from "./uuid";
+import {
+  reactive,
+  ref,
+  computed,
+  watch,
+  onMounted,
+  onBeforeUnmount,
+  nextTick,
+} from "vue";
+import {
+  s,
+  book,
+  day,
+  currency,
+  error,
+  api,
+  write,
+  names,
+  fmt,
+  acct,
+  type Row,
+  currencies,
+} from "./store";
+const props = defineProps<{ action: string; seed: Row; owner: number }>(),
+  emit = defineEmits(["close", "fresh", "templateSaved"]);
+const f = reactive<Row>({
+  date: day.value,
+  book: book.value,
+  currency: currencies.value.includes(currency.value) ? currency.value : currencies.value[0] || "",
+  account: props.action==="entry" ? undefined : bookAccounts(book.value,true)[0]?.id,
+  to: bookAccounts(book.value,true)[1]?.id,
+  operation: "expense",
+  name: "",
+  amount: "",
+  received: "",
+  category: available(book.value,"expense")[0]?.[0],
+  note: "",
+  tags: [],
+  kind: "钱包",
+  included: true,
+  visible: true,
+  release: true,
+  backfill: true,
+  time:
+    ["entry", "refund", "postTemplate"].includes(props.action)
+      ? new Intl.DateTimeFormat("en-GB", {
+          timeZone: "Asia/Shanghai",
+          hour: "2-digit",
+          minute: "2-digit",
+        }).format(new Date())
+      : "00:00",
+  timezone: "Asia/Shanghai",
+  period: "month",
+  count: 3,
+  mode: "purchase",
+  interest: "0",
+  initial: "0",
+  target: "",
+  end: day.value,
+  ...props.seed,
+});
+const phoneWidth = props.action === "saving" && usePhoneSavingsWidth();
+const phoneSaving = computed(() => phoneWidth && phoneWidth.value);
+if (phoneSaving.value && f.kind === "fixed") f.period = "week";
+const refundTime = computed({
+  get: () => f.date + "T" + f.time,
+  set: (value: string) => { [f.date, f.time] = value.split("T"); },
+});
+const preview = ref<Row | null>(null),
+  saving = ref(false),
+  key = ref(randomUUID());
+watch(
+  f,
+  () => {
+    preview.value = null;
+    key.value = randomUUID();
+  },
+  { deep: true, flush: "sync" },
+);
+const title: Record<string, string> = {
+  refund: "退款",
+  editAccount: "编辑账户",
+  book: "新建账本",
+  account: "添加账户",
+  saving: "新建存钱计划",
+  settle: "确认到账",
+  checkin: "存钱打卡",
+  budget: "月度预算",
+  adjust: "调整余额",
+};
+const needAccount = computed(() =>
+  ["refund", "settle", "adjust"].includes(
+    props.action,
+  ),
+);
+const choosing = ref(props.action === "account" && !props.seed.loan);
+const page = ref<HTMLElement>();
+const backButton = ref<HTMLButtonElement>();
+const previewPanel = ref<HTMLElement>();
+const origin = document.activeElement as HTMLElement | null;
+const templates = accountGroups.flatMap(group => group.items);
+const selected = ref(templates.find(item => item.kind === f.kind) ?? templates[0]);
+if (props.action === "account" && !f.name) f.name = selected.value.name;
+const accountEditor = ["account", "editAccount"].includes(props.action);
+const formGlyph = computed(() => props.action === "account" ? selected.value.glyph
+  : props.action === "editAccount" ? iconForAccount(f.kind) : iconForPlan(f.kind));
+let pickerScroll = 0;
+const tones: Record<string, string> = {
+  钱包: "#ba8546",
+  银行: "#527dc1",
+  交通卡: "#558b7d",
+  信贷: "#9166ab",
+  借入: "#bb6759",
+  借出: "#518f82",
+  flexible: "#5995cf",
+  fixed: "#bb7366",
+  "52-week": "#698e79",
+  "365-day": "#9b8253",
+};
+const pageTitle = computed(() =>
+  choosing.value
+    ? "选择类型"
+    : props.action === "saving"
+      ? names[f.kind] + "存钱法"
+      : title[props.action],
+);
+const saveLabel = computed(() =>
+  props.action === "saving" && !preview.value
+    ? "预览"
+    : "保存",
+);
+function choose(item: typeof templates[number]) {
+  pickerScroll = page.value?.scrollTop ?? 0;
+  if (!f.name || f.name === selected.value.name) f.name = item.name;
+  selected.value = item;
+  f.kind = item.kind;
+  choosing.value = false;
+}
+function back() {
+  if (props.action === "refund" && saving.value) return;
+  if (props.action === "account" && !choosing.value) choosing.value = true;
+  else emit("close");
+}
+watch(choosing, async (value) => {
+  await nextTick();
+  page.value?.scrollTo(0, value ? pickerScroll : 0);
+  const target = value
+    ? page.value?.querySelector<HTMLButtonElement>(
+        '[data-template="' + selected.value.name + '"]',
+      )
+    : backButton.value;
+  target?.focus({ preventScroll: true });
+});
+watch(preview, async (value) => {
+  if (value) {
+    await nextTick();
+    previewPanel.value?.focus();
+  }
+});
+function keyboard(event: KeyboardEvent) {
+  if (event.key === "Escape") {
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    back();
+  }
+  if (event.key !== "Tab") return;
+  const controls = Array.from(
+    page.value?.querySelectorAll<HTMLElement>(
+      "button:not(:disabled), input:not(:disabled), select:not(:disabled)",
+    ) || [],
+  );
+  const first = controls[0],
+    last = controls.at(-1);
+  if (event.shiftKey && document.activeElement === first) {
+    event.preventDefault();
+    last?.focus();
+  } else if (!event.shiftKey && document.activeElement === last) {
+    event.preventDefault();
+    first?.focus();
+  }
+}
+onMounted(() => {
+  if (["entry", "correct"].includes(props.action)) return;
+  window.addEventListener("keydown", keyboard, true);
+  backButton.value?.focus();
+});
+onBeforeUnmount(() => {
+  window.removeEventListener("keydown", keyboard, true);
+  nextTick(() => origin?.focus());
+});
+async function submit() {
+  if (saving.value) return;
+  saving.value = true;
+  error.value = "";
+  try {
+    const action = props.action;
+    if (
+      action === "saving" &&
+      !preview.value
+    ) {
+      const requestedKey = key.value;
+      const result = await api("preview", { action, data: f });
+      if (requestedKey === key.value) preview.value = result;
+      return;
+    }
+    const data = { ...f, owner:props.owner } as Row;
+    if (action === "account") data.subtype = selected.value.name;
+    if (action === "refund") delete data.original;
+    delete data.operationLabel;
+    delete data.revisions;
+    if (["transfer", "repayment"].includes(data.operation)) {
+      delete data.category;
+      delete data.categoryPath;
+    }
+    await write(action, data, key.value);
+    emit("close");
+  } catch (e) {
+    error.value = String(e);
+  } finally {
+    saving.value = false;
+  }
+}
+</script>
+<template>
+  <Teleport to="body">
+    <EntrySheet v-if="['entry', 'correct','saveTemplate','postTemplate'].includes(action)" :template-action="action" @template-saved="emit('templateSaved',$event)" :editing="action === 'correct'" @fresh="emit('fresh')" :seed="f" :owner="props.owner" @close="emit('close')" />
+    <div
+      v-else
+      ref="page"
+      class="editor-page"
+      :class="{ 'phone-saving': phoneSaving, 'account-editor': accountEditor }"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="editor-title"
+    >
+      <div class="editor-inner">
+        <header class="editor-bar">
+          <button
+            ref="backButton"
+            class="circle"
+            type="button"
+            aria-label="返回"
+            @click="back"
+          >
+            <Icon name="back" />
+          </button>
+          <h2 id="editor-title">{{ phoneSaving ? phoneSavingTitles[f.kind] : pageTitle }}</h2>
+          <button
+            v-if="!choosing"
+            class="circle confirm"
+            form="ledger-editor-form"
+            type="submit"
+            :aria-label="saveLabel"
+            :title="saveLabel"
+            :disabled="saving"
+          >
+            <Icon name="check" />
+          </button>
+        </header>
+        <template v-if="choosing">
+          <div
+            v-for="group in accountGroups"
+            :key="group.title"
+            class="type-group"
+          >
+            <h3>{{ group.title }}</h3>
+            <div class="editor-group">
+              <button
+                type="button"
+                class="type-row"
+                v-for="item in group.items"
+                :key="item.name"
+                :data-template="item.name"
+                @click="choose(item)"
+              >
+                <span class="glyph" :style="{ background: item.color }"
+                  ><Icon :name="item.glyph"
+                /></span>
+                <span>{{ item.name }}</span><Icon name="right" :size="15" />
+              </button>
+            </div>
+          </div>
+        </template>
+        <form v-else-if="action === 'refund'" id="ledger-editor-form" class="refund-form" @submit.prevent="submit">
+          <section class="refund-source editor-group">
+            <LedgerCategory :event="seed.original">
+              <small>{{ seed.original.date }} {{ seed.original.time }} · {{ seed.original.note }}</small>
+              <small v-if="seed.original.postingLabels?.includes('自动')"><span class="posting-label">自动</span></small>
+            </LedgerCategory>
+            <span>{{ fmt(-seed.original.expense) }} {{ f.currency }}
+              <small>{{ seed.original.postings.length ? acct(seed.original.postings[0][0]) : '无账户' }}</small>
+            </span>
+          </section>
+          <div class="refund-fields editor-group">
+            <label>退款金额<input aria-label="金额" v-model="f.amount" type="number" min="0.01" step="0.01" inputmode="decimal" required :disabled="saving" /></label>
+            <label>退款时间<input v-model="refundTime" type="datetime-local" :min="seed.original.date + 'T00:00'" required :disabled="saving" /></label>
+            <label>存入账户<select v-model="f.account" required :disabled="saving">
+              <option v-for="a in bookAccounts(f.book,true).filter(a => a.currency === f.currency)" :key="a.id" :value="a.id">{{ a.name }}</option>
+            </select></label>
+          </div>
+          <div class="refund-note editor-group"><label>退款备注<input v-model="f.note" :disabled="saving" /></label></div>
+          <p v-if="error" role="alert">{{ error }}</p>
+        </form>
+        <form v-else id="ledger-editor-form" @submit.prevent="submit">
+          <SavingForm v-if="phoneSaving" :f="f"/>
+          <template v-else>
+          <div
+            v-if="['book', 'saving', 'account', 'editAccount'].includes(action)"
+            class="editor-group"
+          >
+            <label class="name-row">
+              <span
+                v-if="(accountEditor || tones[f.kind]) && action !== 'book'"
+                class="glyph"
+                :style="{ background: action === 'account' ? selected.color : tones[f.kind] || '#5d7389' }"
+                ><Icon :name="formGlyph"
+              /></span>
+              <span v-else>名称</span>
+              <input
+                v-model.trim="f.name"
+                aria-label="名称"
+                :placeholder="action === 'saving' ? '计划名称' : '名称'"
+                required
+              />
+            </label>
+          </div>
+          <div class="editor-group">
+            <button
+              v-if="action === 'account'"
+              type="button"
+              class="kind-row"
+              @click="choosing = true"
+            >
+              账户类型<span>{{ selected.title }} · {{ selected.name }}　›</span>
+            </button>
+            <label v-if="action !== 'book'"
+              >{{ action === "saving" ? "开始日期" : "日期"
+              }}<input type="date" v-model="f.date" required
+            /></label>
+            <label v-if="needAccount"
+              >资金账户<select v-model="f.account" required>
+                <option v-for="a in bookAccounts(f.book,true)" :value="a.id">
+                  {{ a.name }} · {{ a.currency }}
+                </option>
+              </select></label
+            >
+            <label v-if="accountEditor && preferences(f.book).enabled && preferences(f.book).assignBook">归属账本<select v-model="f.assetBook"><option :value="null">所有账本</option><option v-for="b in s.books.filter(b=>action==='account' || b.id===f.book)" :key="b.id" :value="b.id">{{ b.name }}</option></select></label>
+            <label v-if="action === 'account' && f.kind === '信贷'"
+              >信用额度<input v-model="f.limit" inputmode="decimal" /></label
+            >
+            <label
+              v-if="
+                ![
+                  'book',
+                  'editAccount',
+                ].includes(action) &&
+                !(action === 'saving' && f.kind === 'flexible')
+              "
+              >{{
+                action === "account"
+                  ? "期初余额"
+                  : action === "adjust"
+                    ? "调整后余额"
+                    : action === "saving"
+                      ? f.kind === "fixed"
+                        ? "每期金额"
+                        : "首期金额"
+                      : "金额"
+              }}<input
+                v-model="f.amount"
+                required
+                inputmode="decimal"
+                placeholder="0.00"
+            /></label>
+            <label
+              v-if="
+                ['account', 'saving', 'budget'].includes(action)
+              "
+              >币种<select v-model="f.currency">
+                <option v-for="c in currencies">
+                  {{ c }}
+                </option>
+              </select></label
+            >
+            <label
+              v-if="
+                [
+                  'editAccount',
+                  'account',
+                ].includes(action)
+              "
+              >备注<input v-model="f.note"
+            /></label>
+            <label
+              v-if="
+                action === 'saving' && f.kind === 'fixed'
+              "
+              >周期<select v-model="f.period">
+                <option value="day">每天</option>
+                <option value="week">每周</option>
+                <option value="month">每月</option>
+              </select></label
+            >
+            <label
+              v-if="
+                (action === 'saving' && f.kind === 'fixed')
+              "
+              >期数<input type="number" v-model.number="f.count" required
+            /></label>
+            <template v-if="action === 'saving'">
+              <label>已有积累<input v-model="f.initial" required /></label
+              ><template v-if="f.kind === 'flexible'"
+                ><label>目标金额<input v-model="f.target" required /></label
+                ><label
+                  >结束日期<input type="date" v-model="f.end" required /></label
+              ></template>
+              <p v-if="['52-week', '365-day'].includes(f.kind)">
+                {{
+                  f.kind === "52-week"
+                    ? "连续 52 周，每周比上周多存一个首期金额。"
+                    : "连续 365 天，每天比前一天多存一个首期金额。"
+                }}
+              </p></template
+            >
+            <label v-if="action === 'settle'"
+              ><input
+                type="checkbox"
+                v-model="f.close"
+              />少报直接结清，差额自担</label
+            >
+            <label v-if="action === 'checkin'"
+              >关联已有转账<select v-model="f.event">
+                <option :value="undefined">{{ s.savings.find(plan => plan.id === f.id)?.parameters?.recordTransfer ? "按计划账户记录转账" : "仅记录进度" }}</option>
+                <option
+                  v-for="e in s.events.filter((e) => e.kind === 'transfer')"
+                  :value="e.id"
+                >
+                  {{ e.date }} {{ acct(e.postings[1][0]) }} +{{
+                    fmt(e.postings[1][1])
+                  }}
+                </option>
+              </select></label
+            >
+          </div>
+          <div
+            v-if="['account', 'editAccount'].includes(action)"
+            class="editor-group"
+          >
+            <label
+              ><input type="checkbox" v-model="f.included" />纳入资产统计</label
+            >
+            <label><input type="checkbox" v-model="f.visible" />显示账户</label>
+          </div>
+          </template>
+          <section
+            ref="previewPanel"
+            class="editor-preview"
+            v-if="preview"
+            tabindex="-1"
+          >
+            <h3>保存前预览</h3>
+            <div v-if="preview.revisions?.at(-1)?.changes?.length">
+              <h4>此次影响的已入账流水</h4>
+              <p v-for="c in preview.revisions.at(-1).changes">
+                #{{ c.event }} · 余额变化 {{ fmt(c.balanceDelta) }} · 支出变化
+                {{ fmt(c.expenseDelta) }}
+              </p>
+            </div>
+            <template v-if="preview.rows"
+              ><p v-for="r in preview.rows">
+                {{ r.date }}　本金 {{ fmt(r.principal) }}　利息
+                {{ fmt(r.interest) }}
+              </p></template
+            >
+            <p v-else>
+              目标 {{ fmt(preview.target) }} · 截止 {{ preview.end }}
+            </p>
+          </section>
+          <p v-if="error" role="alert" class="editor-error">{{ error }}</p>
+          <button v-if="preview" class="preview-save" :disabled="saving">
+            确认保存
+          </button>
+        </form>
+      </div>
+    </div></Teleport
+  >
+</template>
+<style scoped>
+.phone-saving .editor-inner {padding-top:max(40px,env(safe-area-inset-top))}
+.phone-saving .editor-bar {margin-bottom:16px}
+
+.editor-page {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  overflow: auto;
+  overscroll-behavior: contain;
+  background: var(--bg, #111);
+  color: var(--text, #f4f4f4);
+  color-scheme: inherit;
+  font:
+    16px/1.4 -apple-system,
+    BlinkMacSystemFont,
+    "PingFang SC",
+    system-ui,
+    sans-serif;
+}
+.editor-inner {
+  max-width: 640px;
+  margin: auto;
+  padding: 0 16px max(36px, env(safe-area-inset-bottom));
+}
+.editor-bar {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: grid;
+  grid-template-columns: 44px 1fr 44px;
+  align-items: center;
+  gap: 6px;
+  background: var(--bg, #111);
+  padding: 14px 0;
+}
+.editor-bar h2 {
+  text-align: center;
+  font-weight: 600;
+  line-height: 1.2;
+  font-size: 17px;
+  letter-spacing: 0;
+  margin: 0;
+}
+.editor-page .circle {
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  min-height: 40px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: var(--cell, #232323);
+  color: var(--text, #f4f4f4);
+}
+.editor-page .confirm {
+  background: var(--blue, #3f8ef7);
+  color: light-dark(var(--text), white);
+  justify-self: end;
+}
+.account-editor .editor-inner {
+  padding-inline: max(16px, env(safe-area-inset-left)) max(16px, env(safe-area-inset-right));
+}
+.account-editor .editor-bar { padding-top: calc(14px + env(safe-area-inset-top)); }
+.account-editor form .editor-group { margin: 20px 0; }
+.account-editor .editor-group .type-row { min-height: 60px; scroll-margin-top: calc(70px + env(safe-area-inset-top)); }
+.account-editor .type-row:last-child { border-bottom: 0; }
+.account-editor .type-row:focus-visible { outline: 2px solid var(--blue); outline-offset: -3px; }
+.type-group h3 {
+  margin: 18px 12px 7px;
+  color: var(--muted, #999);
+  font-size: 13px;
+  font-weight: 500;
+}
+.editor-group,
+.editor-preview {
+  background: var(--card, #1c1c1c);
+  border: 0;
+  border-radius: 20px;
+  padding: 0 15px;
+  margin: 12px 0;
+  overflow: hidden;
+}
+.type-group .editor-group {
+  margin-top: 0;
+}
+.editor-group > label,
+.editor-group .type-row,
+.editor-group .kind-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 52px;
+  margin: 0;
+  padding: 6px 0;
+  background: transparent;
+  border: 0;
+  border-bottom: 1px solid var(--line, #292929);
+  border-radius: 0;
+  font-size: 15px;
+}
+.editor-group > :last-child {
+  border-bottom: 0;
+}
+.editor-group button {
+  color: inherit;
+}
+.editor-group .type-row,
+.editor-group .kind-row {
+  width: 100%;
+  text-align: left;
+}
+.type-row span:nth-child(2) {
+  flex: 1;
+}
+.type-row > svg,
+.kind-row span {
+  color: var(--muted, #999);
+}
+.glyph {
+  display: inline-grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  flex: none;
+  border-radius: 50%;
+  color: light-dark(var(--text), white);
+}
+.editor-group label input:not([type="checkbox"]),
+.editor-group label select {
+  flex: 1;
+  width: 0;
+  min-width: 0;
+  margin: 0;
+  text-align: right;
+  color: var(--text, #eee);
+  background: transparent;
+  border: 0;
+  padding: 6px 0;
+  min-height: 40px;
+  border-radius: 4px;
+  font: inherit;
+}
+.editor-group label select {
+  appearance: none;
+  padding-right: 17px;
+  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12'%3E%3Cpath d='m4 2 4 4-4 4' fill='none' stroke='gray' stroke-width='1.5'/%3E%3C/svg%3E")
+    right center / 12px no-repeat;
+}
+.editor-group option {
+  direction: ltr;
+  background: light-dark(var(--card), #232323);
+}
+.editor-group label.name-row {
+  min-height: 66px;
+}
+.editor-group label.name-row input:not([type="checkbox"]) {
+  text-align: left;
+  font-size: 17px;
+}
+.editor-group > label input[type="checkbox"] {
+  appearance: none;
+  order: 2;
+  position: relative;
+  width: 46px;
+  height: 28px;
+  min-height: 0;
+  flex: none;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 20px;
+  background: light-dark(var(--line), #424246);
+}
+.editor-group > label input[type="checkbox"]:checked {
+  background: var(--switch, #67cd67);
+}
+.editor-group > label input[type="checkbox"]::after {
+  content: "";
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: white;
+}
+.editor-group > label input[type="checkbox"]:checked::after {
+  left: 21px;
+}
+.editor-group p,
+.editor-group > div {
+  font-size: 14px;
+  color: var(--muted, #999);
+  margin: 0;
+  padding: 12px 0;
+}
+.editor-group fieldset {
+  border: 0;
+  padding: 8px 0;
+  margin: 0;
+  border-bottom: 1px solid var(--line, #292929);
+}
+.editor-group fieldset label {
+  display: inline-flex;
+  align-items: center;
+  padding: 4px 8px;
+  margin: 2px;
+  background: var(--cell, #232323);
+  border-radius: 9px;
+}
+.editor-group fieldset input {
+  accent-color: var(--blue, #55b0f9);
+}
+.editor-group > div button,
+.preview-save {
+  color: var(--blue, #55b0f9);
+  border: 0;
+  background: var(--cell, #232323);
+  border-radius: 12px;
+}
+.editor-preview {
+  padding: 15px;
+  scroll-margin-top: 72px;
+}
+.editor-preview h3 {
+  margin: 0;
+}
+.preview-save {
+  width: 100%;
+  min-height: 46px;
+}
+.editor-error {
+  color: var(--coral, #de6d5b);
+}
+.editor-page :focus-visible {
+  outline: 2px solid var(--blue, #55b0f9);
+  outline-offset: -2px;
+}
+.refund-form { display:grid; gap:13px; padding-top:clamp(12px,5.4dvh,46px) }
+.refund-form .editor-group { margin:0 }
+.refund-source { min-height:84px; display:flex; align-items:center; gap:10px }
+.refund-source small { display:block; color:var(--muted); overflow-wrap:anywhere }
+.refund-source > span:last-child { text-align:right }
+.refund-form .refund-fields { margin-top:1px }
+.refund-fields > label { min-height:54px }
+.refund-form .refund-note > label { min-height:51px; padding-block:5px }
+</style>

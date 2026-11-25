@@ -1,0 +1,138 @@
+from django.utils import timezone
+from .asset_preferences import settings_for, visible_events
+from datetime import date, timedelta
+from calendar import monthrange
+from .categories import event_path
+from .service import require, supported_currency
+from .valuation import value_accounts
+
+
+def bounds(day, period):
+    if period == "week":
+        start = day - timedelta(days=day.weekday())
+        return start, start + timedelta(days=6)
+    if period == "year":
+        return date(day.year, 1, 1), date(day.year, 12, 31)
+    require(period == "month", "统计期间无效")
+    return day.replace(day=1), day.replace(day=monthrange(day.year, day.month)[1])
+
+
+def report(s, p, compare=True):
+    period = p.get("period", "month")
+    if period == "custom":
+        start, end = (date.fromisoformat(p[key]) for key in ("start", "end"))
+        require(all(p[key] == value.isoformat() for key, value in (("start", start), ("end", end)))
+                and 0 <= (end - start).days < 366, "请选择连续 1 至 366 天")
+    else:
+        start, end = bounds(date.fromisoformat(p["date"]), period)
+    currency = supported_currency(p.get("currency", "CNY"))
+    accounts = {
+        a["id"]: 0
+        for a in s["accounts"]
+        if (p.get("convert") or a["currency"] == currency)
+        and a["included"]
+        and (not p.get("accounts") or a["id"] in p["accounts"])
+    }
+    days = {}
+    for i in range((end - start).days + 1):
+        key = (start + timedelta(days=i)).isoformat()
+        days[key] = dict(date=key, expense=0, income=0, activity=0)
+    changes = {}
+    category_totals = {}
+    def record(book, metric, key, amount, operation):
+        identity = (book, operation, key, metric)
+        category_totals[identity] = category_totals.get(identity, 0) + amount
+
+    ranks = {}
+    root_ranks = {}
+    components = dict(refund=0, refundIncome=0, discount=0, fee=0)
+    receipts = 0
+    matched = 0
+    today = timezone.localdate().isoformat()
+    cutoff_books = set()
+    for book in s["books"]:
+        prefs = settings_for(s, book["id"])
+        if prefs["enabled"] and prefs["throughToday"]:
+            cutoff_books.add(book["id"])
+    for e in visible_events(s):
+        if p.get("books") and e["book"] not in p["books"]:
+            continue
+        dt = e["date"]
+        if dt > end.isoformat():
+            continue
+        for ident, delta in e["postings"]:
+            if ident in accounts and (dt <= today or e["book"] not in cutoff_books):
+                if dt < start.isoformat():
+                    accounts[ident] += delta
+                else:
+                    changes.setdefault(dt, []).append((ident, delta))
+        if dt not in days or e["currency"] != currency:
+            continue
+        if p.get("accounts") and not any(i in p["accounts"] for i, _ in e["postings"]):
+            continue
+        if p.get("tags") and not set(e["tags"]).intersection(p["tags"]):
+            continue
+        days[dt]["activity"] += 1
+        matched += 1
+        if e.get("excludeStats"):
+            continue
+        for k in ("expense", "income"):
+            days[dt][k] += e[k]
+        path = event_path(s, e)
+        operation = "income" if e["kind"] == "income" else "expense"
+        if e["income"]:
+            record(e["book"], "income", path or "其他", e["income"], operation)
+        if e["expense"]:
+            if e["kind"] in ("transfer", "repayment", "principal"):
+                charges = [("手续费", e.get("fee", 0)), ("房贷利息", e.get("interest", 0))]
+            else:
+                charges = [(path, e["expense"])]
+            for label, amount in charges:
+                if amount:
+                    record(e["book"], "expense", label, amount, "" if e["kind"] in ("transfer", "repayment", "principal") else operation)
+                    ranks[label] = ranks.get(label, 0) + amount
+                    definition = s["settings"].get("categoryCatalog", {}).get(str(e["book"]), {}).get(operation, {}).get(label, {})
+                    root = definition.get("parent", label.partition("/")[0]) or label
+                    root_ranks[root] = root_ranks.get(root, 0) + amount
+        components["refund"] += e.get("refunded", 0)
+        components["discount"] += e.get("discount", 0)
+        components["fee"] += e.get("fee", 0)
+        if e["kind"] == "refund":
+            components["refundIncome"] += e["income"]
+        if e["kind"] == "receipt":
+            receipts += e["postings"][0][1]
+    for dt, row in days.items():
+        for ident, delta in changes.get(dt, []):
+            accounts[ident] += delta
+        row["surplus"] = row["income"] - row["expense"]
+        if p.get("convert"):
+            row.update(value_accounts(s, currency, dt, p.get("accounts"), accounts))
+        else:
+            assets = sum(max(0, n) for n in accounts.values())
+            debt = -sum(min(0, n) for n in accounts.values())
+            row.update(net=assets - debt, assets=assets, debt=debt)
+    result = dict(
+        matched=matched,
+        scope={k: p.get(k, []) for k in ("books", "accounts", "tags")},
+        converted=bool(p.get("convert")),
+        start=start.isoformat(),
+        end=end.isoformat(),
+        currency=currency,
+        days=list(days.values()),
+        categoryTotals=[dict(book=book, operation=op, path=path, metric=metric, amount=amount)
+                        for (book, op, path, metric), amount in category_totals.items()],
+        ranks=ranks,
+        rootRanks=root_ranks,
+        receipts=receipts,
+        components=components,
+        expense=sum(x["expense"] for x in days.values()),
+        income=sum(x["income"] for x in days.values()),
+    )
+    if compare:
+        prior = {**p, "date": (start - timedelta(days=1)).isoformat()}
+        if period == "custom":
+            prior.update(start=(start - timedelta(days=len(days))).isoformat(), end=prior["date"])
+        prev = report(s, prior, False)
+        result.update(previousStart=prev["start"], previousEnd=prev["end"])
+        result["previousExpense"] = prev["expense"]
+    return result

@@ -1,0 +1,537 @@
+<script setup lang="ts">
+import { computed, ref, watch } from "vue";
+import {
+  api,
+  book,
+  currency,
+  day,
+  month,
+  fractionDigits,
+  write,
+  type Row,
+} from "./store";
+import { groupCategories } from "./categoryCatalog";
+import CategorySymbol from "./CategorySymbol.vue";
+import RuleAmountSheet from "./RuleAmountSheet.vue";
+import Icon from "./Icon.vue";
+import { moveDate } from "./ledgerRange";
+const props = defineProps<{ owner: number; route: string }>();
+const emit = defineEmits<{ navigate: [route: string]; back: [] }>();
+const period = ref<string>(history.state?.budgetPeriod || "month");
+const date = ref<string>(
+  history.state?.budgetDate ||
+    (day.value.startsWith(month.value) ? day.value : month.value + "-01"),
+);
+const root = ref<string>(history.state?.budgetRoot || "");
+const view = ref<Row>(),
+  issue = ref(""),
+  notice = ref(""),
+  edit = ref<string>(),
+  busy = ref(false);
+const confirm = ref<HTMLDialogElement>(),
+  more = ref<HTMLDialogElement>();
+const periods: Record<string, string> = { week: "周", month: "月", year: "年" };
+const groups = computed(() => groupCategories(book.value, "expense"));
+const detail = computed(
+  () => props.route === "budgetDetail" && !!root.value && view.value?.enabled,
+);
+const settings = computed(
+  () => props.route === "budget" || !view.value?.enabled,
+);
+const context = () => ({
+  owner: props.owner,
+  book: book.value,
+  currency: currency.value,
+  period: period.value,
+  date: date.value,
+});
+let request = 0;
+async function load() {
+  const id = ++request;
+  const result = await api("budgetView", context());
+  if (id === request) view.value = result;
+}
+watch(
+  [period, date],
+  () => {
+    notice.value = "";
+    view.value = undefined;
+    load().catch((e) => (issue.value = e.message));
+  },
+  { immediate: true },
+);
+function remember() {
+  history.replaceState(
+    {
+      ...history.state,
+      budgetPeriod: period.value,
+      budgetDate: date.value,
+      budgetRoot: root.value,
+    },
+    "",
+  );
+}
+function navigate(route: string) {
+  remember();
+  emit("navigate", route);
+  remember();
+}
+function shift(n: number) {
+  const start = view.value!.start;
+  if (period.value === "week") date.value = moveDate(start, n * 7);
+  else {
+    const d = new Date(start + "T00:00:00Z");
+    d.setUTCMonth(d.getUTCMonth() + n * (period.value === "year" ? 12 : 1));
+    date.value = d.toISOString().slice(0, 10);
+  }
+  remember();
+}
+async function save(op: string, fields: Row = {}) {
+  if (busy.value) throw Error("正在保存");
+  busy.value = true;
+  issue.value = "";
+  notice.value = "";
+  try {
+    await write("manageBudget", {
+      ...context(),
+      version: view.value!.version,
+      expectedTotal: view.value!.total,
+      op,
+      ...fields,
+    });
+    await load();
+    if (op === "default") notice.value = "已设为默认预算";
+  } catch (e) {
+    await load();
+    throw e;
+  } finally {
+    busy.value = false;
+  }
+}
+function act(op: string, fields: Row = {}) {
+  save(op, fields).catch((e) => (issue.value = e.message));
+}
+const formatter = computed(
+  () =>
+    new Intl.NumberFormat("zh-CN", {
+      style: "currency",
+      currency: currency.value,
+      currencyDisplay: "narrowSymbol",
+      minimumFractionDigits: fractionDigits(currency.value),
+      maximumFractionDigits: fractionDigits(currency.value),
+    }),
+);
+const money = (n: number) => formatter.value.format(n / 100);
+const items = computed(() =>
+  detail.value
+    ? [
+        ...(groups.value.get("") || []).filter(([k]) => k === root.value),
+        ...(groups.value.get(root.value) || []),
+      ]
+    : groups.value.get("") || [],
+);
+function choose(path: string) {
+  if (!detail.value && groups.value.get(path)?.length) {
+    root.value = path;
+    navigate("budgetDetail");
+  } else edit.value = path;
+}
+const editing = computed(() =>
+  edit.value ? view.value?.amounts[edit.value] : view.value?.total,
+);
+const periodLabel = computed(() =>
+  period.value === "week"
+    ? view.value?.start + " 至 " + view.value?.end
+    : date.value.slice(0, 4) +
+      "年" +
+      (period.value === "month" ? Number(date.value.slice(5, 7)) + "月" : ""),
+);
+</script>
+<template>
+  <div class="budget-screen">
+    <header>
+      <button class="round" aria-label="返回" @click="emit('back')">
+        <Icon name="back" />
+      </button>
+      <strong v-if="settings">预算设置</strong
+      ><strong v-else-if="detail">{{ items[0]?.[1].name }}</strong>
+      <div v-else class="segments">
+        <button
+          v-for="(label, k) in periods"
+          :aria-pressed="period === k"
+          @click="
+            period = String(k);
+            remember();
+          "
+        >
+          {{ label }}
+        </button>
+      </div>
+      <button
+        v-if="!settings"
+        class="round"
+        :aria-label="detail ? '合计' : '更多'"
+        @click="detail ? confirm?.showModal() : more?.showModal()"
+      >
+        {{ detail ? "合计" : "•••" }}
+      </button>
+    </header>
+    <p v-if="issue" role="alert">{{ issue }}</p>
+    <p v-if="notice" role="status">{{ notice }}</p>
+    <template v-if="view">
+      <template v-if="settings">
+        <button
+          class="budget-setting"
+          role="switch"
+          :aria-checked="view.enabled"
+          :disabled="busy"
+          @click="act('toggle', { enabled: !view.enabled })"
+        >
+          <span>开启预算<small>开启后，可设置总预算和分类预算</small></span
+          ><i :class="{ on: view.enabled }"></i>
+        </button>
+        <button
+          v-if="view.enabled"
+          class="budget-setting"
+          @click="navigate('budgetManage')"
+        >
+          预算管理<Icon name="right" />
+        </button>
+      </template>
+      <template v-else>
+        <template v-if="!detail">
+          <div class="budget-period">
+            <button aria-label="上一期" @click="shift(-1)">⬅</button
+            >{{ periodLabel
+            }}<button aria-label="下一期" @click="shift(1)">➡</button>
+          </div>
+          <div class="budget-total">
+            <div>
+              支出总预算
+              <span
+                ><button
+                  :disabled="busy || view.total == null"
+                  @click="act('default')"
+                >
+                  设为默认</button
+                ><button @click="confirm?.showModal()">合计预算</button></span
+              >
+            </div>
+            <button
+              class="budget-value"
+              aria-label="编辑总预算"
+              @click="edit = ''"
+            >
+              {{ view.total == null ? "未设置" : money(view.total) }}
+              <small>✎</small>
+            </button>
+            <footer>
+              已用 {{ money(view.used) }}　　 可用
+              {{ view.total == null ? "—" : money(view.total - view.used) }}
+            </footer>
+          </div>
+        </template>
+        <template v-for="([path, row], i) in items" :key="path">
+          <h3 v-if="detail && i === 1">二级分类</h3>
+          <button
+            class="budget-row"
+            :class="{
+              first: i === 0 || (detail && i === 1),
+              last: i === items.length - 1 || (detail && i === 0),
+            }"
+            :aria-label="row.name"
+            @click="choose(path)"
+          >
+            <CategorySymbol
+              :path="path"
+              :row="row"
+              :has-children="!!groups.get(path)?.length"
+            />
+            <span class="budget-line"
+              ><strong>{{ row.name }}</strong
+              ><small v-if="view.amounts[path] != null"
+                >可用
+                {{
+                  money(view.amounts[path] - (view.spending[path] || 0))
+                }}</small
+              >
+              <span class="track"
+                ><i
+                  :style="{
+                    width:
+                      (view.amounts[path] == null
+                        ? 0
+                        : Math.min(
+                            100,
+                            Math.max(
+                              0,
+                              ((view.spending[path] || 0) /
+                                (view.amounts[path] || 1)) *
+                                100,
+                            ),
+                          )) + '%',
+                  }"
+              /></span>
+              <small
+                >预算
+                {{
+                  view.amounts[path] == null
+                    ? "未设置"
+                    : money(view.amounts[path])
+                }}
+                | 支出 {{ money(view.spending[path] || 0) }}</small
+              ></span
+            ><Icon name="right" :size="16" />
+          </button>
+        </template> </template
+    ></template>
+    <dialog ref="confirm" class="budget-confirm">
+      <strong>{{ detail ? "合计分类预算" : "合计预算" }}</strong>
+      <p>
+        {{
+          detail
+            ? "将二级分类预算合计为一级分类预算？"
+            : "将一级分类预算合计为支出总预算？"
+        }}
+      </p>
+      <div>
+        <button autofocus @click="confirm?.close()">取消</button
+        ><button
+          @click="
+            confirm?.close();
+            act('sum', detail ? { path: root } : {});
+          "
+        >
+          确定
+        </button>
+      </div>
+    </dialog>
+    <dialog ref="more" class="budget-confirm" aria-label="更多">
+      <button
+        @click="
+          more?.close();
+          navigate('budget');
+        "
+      >
+        预算设置</button
+      ><button @click="more?.close()">取消</button>
+    </dialog>
+    <RuleAmountSheet
+      v-if="edit !== undefined"
+      :value="editing == null ? '' : String(editing / 100)"
+      :digits="fractionDigits(currency)"
+      :save-budget="(amount) => save('set', { path: edit, amount })"
+      @close="edit = undefined"
+    />
+  </div>
+</template>
+<style scoped>
+.budget-screen {
+  max-width: 680px;
+  margin: auto;
+}
+header,
+.budget-period,
+.budget-setting,
+.budget-total > div,
+.budget-row,
+.budget-confirm div {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+header {
+  position: relative;
+  height: 44px;
+  margin-bottom: 26px;
+}
+header > strong,
+.segments {
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+}
+header > .round:last-child {
+  margin-left: auto;
+  width: auto;
+  min-width: 44px;
+}
+.segments {
+  display: flex;
+  border-radius: 22px;
+  background: var(--cell);
+  padding: 3px;
+}
+.segments button {
+  border-radius: 18px;
+  padding: 4px 19px;
+  background: transparent;
+}
+.segments [aria-pressed="true"] {
+  background: var(--bg);
+  font-weight: 700;
+}
+.budget-setting,
+.budget-total,
+.budget-row {
+  width: 100%;
+  background: var(--card);
+  text-align: left;
+}
+.budget-setting {
+  padding: 15px 20px;
+  border-radius: 22px;
+  margin-bottom: 22px;
+}
+.budget-setting i {
+  width: 54px;
+  height: 29px;
+  border-radius: 20px;
+  background: var(--muted);
+  padding: 3px;
+}
+.budget-setting i:after {
+  content: "";
+  display: block;
+  height: 23px;
+  width: 31px;
+  border-radius: 15px;
+  background: white;
+}
+.budget-setting .on {
+  background: #29c65a;
+}
+.on:after {
+  margin-left: auto;
+}
+.budget-period {
+  margin: -10px 6px 15px;
+  color: var(--muted);
+}
+.budget-period button {
+  border-radius: 50%;
+  background: #2879ec;
+  color: white;
+  padding: 0;
+  width: 26px;
+  height: 26px;
+}
+.budget-total {
+  padding: 13px 20px;
+  border-radius: 24px;
+  color: var(--muted);
+  margin-bottom: 16px;
+}
+.budget-total > div {
+  font-size: 13px;
+}
+.budget-total span button {
+  font-size: 11px;
+  padding: 3px 6px;
+  margin-left: 5px;
+}
+.budget-value {
+  font-weight: 750;
+  font-size: 30px;
+  color: var(--text);
+  background: transparent;
+  padding: 0;
+}
+.budget-value small {
+  display: inline;
+}
+.budget-total footer {
+  margin-top: 20px;
+  font-size: 14px;
+}
+.budget-row {
+  padding: 10px 15px 10px 20px;
+  gap: 14px;
+  border-radius: 0;
+  min-height: 70px;
+  border-bottom: 1px solid var(--line);
+}
+.budget-row.first {
+  border-radius: 22px 22px 0 0;
+}
+.budget-row.last {
+  border-radius: 0 0 22px 22px;
+  border: 0;
+}
+.budget-row.first.last {
+  border-radius: 22px;
+}
+.category-symbol {
+  flex: none;
+  width: 36px;
+  height: 36px;
+}
+.budget-line {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  grid-template-columns: 1fr auto;
+}
+.budget-line small {
+  align-self: center;
+}
+.budget-line small:last-child,
+.track {
+  grid-column: 1/-1;
+}
+.track {
+  height: 3px;
+  background: var(--line);
+  margin: 4px 0;
+}
+.track i {
+  display: block;
+  height: 100%;
+  background: var(--coral);
+}
+h3 {
+  font-size: 14px;
+  margin: 24px 4px 8px;
+}
+.budget-confirm {
+  border: 0;
+  border-radius: 25px;
+  padding: 21px;
+  background: var(--card);
+  color: var(--text);
+  width: min(320px, 90vw);
+}
+.budget-confirm p {
+  color: var(--muted);
+  margin: 6px 0 18px;
+}
+.budget-confirm div {
+  gap: 8px;
+}
+.budget-confirm button {
+  flex: 1;
+  border-radius: 22px;
+}
+.budget-confirm::backdrop {
+  background: #0008;
+}
+
+header .round {
+  height: 44px;
+  min-height: 44px;
+  min-width: 44px;
+  border-radius: 24px;
+}
+.budget-period button {
+  min-height: 26px;
+  min-width: 26px;
+  line-height: 26px;
+}
+.budget-period {
+  margin-top: -14px;
+  margin-bottom: 12px;
+}
+.budget-screen :deep(.amount-display input) {
+  font-size: 18px;
+}
+</style>

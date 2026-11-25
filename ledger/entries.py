@@ -1,0 +1,175 @@
+from .service import event, lookup, money, replaying, require
+
+
+def expense_details(s, p, a, gross, discount, fee, **evidence):
+    require(discount <= gross, "优惠不能超过原价")
+    net = gross - discount + fee
+    return event(
+        s,
+        p,
+        "expense",
+        [[a["id"], -net]] if a else [],
+        expense=net,
+        **evidence,
+        gross=gross,
+        discount=discount,
+        fee=fee,
+    )
+
+
+def refund(s, p):
+    require(replaying.get() or s["settings"].get("refundEnabled", True), "请先启用退款功能")
+    original = lookup(s["events"], p["event"])
+    require(
+        original["kind"] == "expense" and p["date"] >= original["date"],
+        "请选择已发生的支出",
+    )
+    require(
+        not any(c["event"] == original["id"] for c in s["claims"]), "该支出正在报销"
+    )
+    received = money(p["amount"], currency=original["currency"])
+    account = lookup(s["accounts"], p["account"])
+    require(account["currency"] == original["currency"], "退款币种不一致")
+    remaining = original["expense"] - sum(
+        e.get("refunded", 0) for e in s["events"] if e.get("original") == original["id"]
+    )
+    require(remaining > 0, "原支出已全额退回")
+    covered = min(received, remaining)
+    return event(
+        s,
+        {
+            **p,
+            "book": original["book"],
+            "category": original["category"],
+            "tags": original["tags"],
+        },
+        "refund",
+        [[account["id"], received]],
+        expense=-covered,
+        income=received - covered,
+        refunded=covered,
+        original=original["id"],
+    )
+
+
+def linked_events(s):
+    from .reimbursements import linked_receipts
+    reasons = {c["event"]: "流水关联报销" for c in s["claims"]}
+    reasons.update((ident, "流水关联报销") for ident in linked_receipts(s))
+    reasons.update(
+        (e["original"], "流水关联退款") for e in s["events"] if e.get("original")
+    )
+    for plan in s["installments"]:
+        reasons[plan.get("params", {}).get("event")] = "流水关联分期"
+        reasons.update((term.get("posted"), "流水关联分期") for term in plan["rows"])
+    for card in s.get("historicalInstallments", {}).get("cards", []):
+        reasons.update((link["event"], "流水关联历史分期") for link in card["links"])
+    for plan in s["savings"]:
+        reasons.update((c.get("event"), "流水关联存钱计划") for c in plan["checks"])
+    for rule in s["rules"]:
+        reasons.update((i, "流水关联周期规则") for i in rule.get("history", []))
+    for plan in s.get("mortgages", []):
+        reasons.update((i.get("event"), "流水关联房贷") for i in plan["history"])
+    return reasons
+
+
+def edit_block_reason(row, linked):
+    for field, reason in (
+        ("rule", "流水关联周期规则"),
+        ("plan", "流水关联分期"),
+        ("mortgage", "流水关联房贷"),
+    ):
+        if field in row:
+            return reason
+    if row["id"] in linked:
+        return linked[row["id"]]
+    if row["kind"] not in ("expense", "income", "transfer", "repayment"):
+        return "该流水类型不支持更正或删除"
+    return ""
+
+
+def protected_events(owner):
+    from .models import Receipt
+
+    return set(
+        Receipt.objects.filter(ledger__owner=owner).values_list("event", flat=True)
+    )
+
+
+def latest_adjustments(s):
+    # An adjustment records an absolute balance against all earlier postings.
+    adjusted = {}
+    for row in s["events"]:
+        if row["kind"] == "adjust":
+            for account, _ in row["postings"]:
+                adjusted[account] = max(adjusted.get(account, 0), row["id"])
+    return adjusted
+
+
+def after_adjustments(row, adjusted):
+    return all(row["id"] > adjusted.get(account, 0) for account, _ in row["postings"])
+
+
+def delete_block_reason(row, edit_reason, protected, adjusted):
+    if edit_reason:
+        return edit_reason
+    if row["id"] in protected:
+        return "流水关联附件"
+    if not after_adjustments(row, adjusted):
+        return "后续已有余额调整，请保留原流水"
+    return ""
+
+
+def delete_entry(s, p, protected=()):
+    row = lookup(s["events"], p["id"])
+    require(row.get("version", 1) == p["version"], "流水已更改，请重新打开")
+    reason = delete_block_reason(
+        row, edit_block_reason(row, linked_events(s)), protected, latest_adjustments(s)
+    )
+    require(not reason, reason)
+    for ident, delta in row["postings"]:
+        lookup(s["accounts"], ident)["balance"] -= delta
+    s["events"].remove(row)
+    return row
+
+
+def correct(s, p):
+    from datetime import time
+    from .categories import event_path
+    from .service import ordinary
+
+    old = lookup(s["events"], p["id"])
+    require(old.get("version", 1) == p["version"], "流水已更改，请重新打开")
+    reason = edit_block_reason(old, linked_events(s))
+    require(not reason, reason)
+    for ident, delta in old["postings"]:
+        lookup(s["accounts"], ident)["balance"] -= delta
+    replacement = ordinary(
+        s,
+        old["kind"],
+        p,
+        previous=old,
+        retained_category=(p["book"], p.get("category"))
+        == (old["book"], event_path(s, old)),
+    )
+    if "time" in p:
+        replacement["time"] = time.fromisoformat(p["time"]).isoformat(
+            timespec="seconds" if len(p["time"]) > 5 else "minutes"
+        )
+    s["events"].pop()
+    previous = {k: v for k, v in old.items() if k != "revisions"}
+    if old["kind"] in ("transfer", "repayment"):
+        old.pop("category", None)
+        old.pop("categoryPath", None)
+    if old["kind"] == "transfer":
+        for field in ("gross", "fee"):
+            old.pop(field, None)
+    old.pop("rateTarget", None)
+    old.pop("confirmedRate", None)
+    old.update(
+        replacement,
+        id=previous["id"],
+        version=p["version"] + 1,
+        revisions=old.get("revisions", []) + [previous],
+    )
+    return old

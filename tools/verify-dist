@@ -1,0 +1,94 @@
+#!/usr/bin/env python3
+"""Rebuild the current commit's frontend in an empty directory."""
+import filecmp
+import os
+from pathlib import Path
+import stat
+import subprocess
+import sys
+import tempfile
+
+INPUTS = ("package.json", "package-lock.json", "public", "ui", "index.html",
+          "vite.config.ts", "tsconfig.json", "ledger/systemIcons.json",
+          "ledger/expense_categories.json")
+
+
+def export(build, expected):
+    records = subprocess.check_output(["git", "ls-tree", "-rz", "HEAD", "--",
+                                       *INPUTS, "dist"])
+    with subprocess.Popen(["git", "cat-file", "--batch"], stdin=subprocess.PIPE,
+                          stdout=subprocess.PIPE) as blobs:
+        try:
+            for record in records.split(b"\0")[:-1]:
+                metadata, raw = record.split(b"\t", 1)
+                mode, kind, oid = metadata.split()
+                path = Path(os.fsdecode(raw))
+                if mode not in (b"100644", b"100755") or kind != b"blob":
+                    raise ValueError(f"unexpected tree entry {path}")
+                target = (expected / path.relative_to("dist") if path.parts[0] == "dist"
+                          else build / path)
+                target.parent.mkdir(parents=True, exist_ok=True)
+                blobs.stdin.write(oid + b"\n")
+                blobs.stdin.flush()
+                actual, kind, size = blobs.stdout.readline().split()
+                if actual != oid or kind != b"blob":
+                    raise ValueError(f"invalid blob for {path}")
+                data = blobs.stdout.read(int(size))
+                if len(data) != int(size) or blobs.stdout.read(1) != b"\n":
+                    raise ValueError(f"incomplete blob for {path}")
+                target.write_bytes(data)
+                target.chmod(int(mode, 8) & 0o777)
+        finally:
+            blobs.stdin.close()
+    if blobs.returncode:
+        raise ValueError("cannot export tracked blobs")
+
+
+def inventory(root):
+    if root.is_symlink() or not root.is_dir():
+        raise ValueError(f"missing or invalid directory {root}")
+    paths = set()
+    for path in root.rglob("*"):
+        mode = path.lstat().st_mode
+        if not (stat.S_ISREG(mode) or stat.S_ISDIR(mode)):
+            raise ValueError(f"unexpected file type {path}")
+        paths.add(path.relative_to(root))
+    return paths
+
+
+def main():
+    safe_git_env = {"GIT_AUTHOR_NAME", "GIT_COMMITTER_NAME", "GIT_AUTHOR_EMAIL",
+                    "GIT_COMMITTER_EMAIL", "GIT_PAGER", "GIT_CONFIG_NOSYSTEM"}
+    if any(key.startswith("GIT_") and key not in safe_git_env for key in os.environ):
+        raise ValueError("use an ordinary Git environment")
+    with tempfile.TemporaryDirectory(prefix="verify-dist-") as tmp:
+        build, expected = Path(tmp) / "build", Path(tmp) / "expected"
+        build.mkdir()
+        export(build, expected)
+        reference = inventory(expected)
+        for name in ("package.json", "package-lock.json"):
+            if not (build / name).is_file():
+                raise ValueError(f"missing tracked {name}")
+        install = ["npm", "ci", "--ignore-scripts", "--no-audit", "--no-fund"]
+        offline = subprocess.run([*install, "--offline"], cwd=build, stderr=subprocess.PIPE)
+        if offline.returncode:
+            sys.stderr.buffer.write(offline.stderr)
+            if b"ENOTCACHED" not in offline.stderr:
+                raise ValueError("offline install failed")
+            subprocess.run(install, cwd=build, check=True)
+        subprocess.run(["npm", "run", "build"], cwd=build, check=True)
+        output = build / "dist"
+        actual = inventory(output)
+        if actual != reference:
+            raise ValueError(f"dist path mismatch: {sorted(actual ^ reference)[:10]}")
+        for path in sorted(reference):
+            if (expected / path).is_file() and not filecmp.cmp(
+                    expected / path, output / path, shallow=False):
+                raise ValueError(f"dist content mismatch: {path}")
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (ValueError, OSError, subprocess.CalledProcessError) as exc:
+        sys.exit(str(exc))
