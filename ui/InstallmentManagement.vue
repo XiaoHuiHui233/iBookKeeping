@@ -32,8 +32,15 @@ const plans = computed(() =>
 const historical = computed(() => {
   const batch = s.historicalInstallments;
   return mode.value === "purchase" && batch?.book === book.value
-    ? batch.cards.filter(card => card.archived === archived.value &&
-        !s.installments.some(plan => plan.params.book === batch.book && plan.sourceKey === card.key)) : [];
+    ? batch.cards.filter(
+        (card) =>
+          card.archived === archived.value &&
+          !s.installments.some(
+            (plan) =>
+              plan.params.book === batch.book && plan.sourceKey === card.key,
+          ),
+      )
+    : [];
 });
 function categoryName(plan: Row) {
   const source =
@@ -60,16 +67,31 @@ function amount(p: Row, value: number) {
   return code + " " + fmt(value, code);
 }
 function openPosted(id: number) {
-  const event = s.events.find(row => row.id === id);
+  const event = s.events.find((row) => row.id === id);
   if (event) {
     panel.value?.close();
     emit("transaction", event);
   }
 }
-function archiveView(value: boolean) {
+async function archiveView(value: boolean) {
   archived.value = value;
+  listPanel.value?.scrollTo(0, 0);
   active.value = 0;
   message.value = "";
+  await nextTick();
+  (value ? backButton.value : archiveButton.value)?.focus();
+}
+const listPanel = ref<HTMLElement>();
+const addButton = ref<HTMLButtonElement>();
+const archiveButton = ref<HTMLButtonElement>();
+const backButton = ref<HTMLButtonElement>();
+let formTrigger: HTMLButtonElement | null = null;
+async function closeForm() {
+  showForm.value = false;
+  await nextTick();
+  (formTrigger?.isConnected ? formTrigger : addButton.value)?.focus({
+    preventScroll: true,
+  });
 }
 function openForm(p?: Row) {
   message.value = "";
@@ -77,6 +99,11 @@ function openForm(p?: Row) {
     message.value = "历史分期及已归档分期保留原期表";
     return;
   }
+  formTrigger = p
+    ? (listPanel.value?.querySelector<HTMLButtonElement>(
+        '.rule-item[aria-expanded="true"]',
+      ) ?? null)
+    : (addButton.value ?? null);
   editing.value = p;
   showForm.value = true;
   active.value = 0;
@@ -118,9 +145,10 @@ async function change(action: string, p: Row) {
 }
 </script>
 <template>
-  <main class="inst-page">
+  <main class="inst-page" :class="{ editing: showForm }">
     <header>
       <button
+        ref="backButton"
         aria-label="返回"
         @click="archived ? archiveView(false) : $emit('back')"
       >
@@ -148,83 +176,106 @@ async function change(action: string, p: Row) {
           {{ names[k] }}
         </button>
       </div>
-      <button v-if="!archived" aria-label="添加" @click="openForm()">+</button>
+      <button
+        v-if="!archived"
+        ref="addButton"
+        aria-label="添加"
+        @click="openForm()"
+      >
+        +
+      </button>
       <span v-else />
     </header>
-    <h2 v-if="archived">已归档分期</h2>
-    <p v-if="message" role="alert">{{ message }}</p>
-    <p v-if="!plans.length && !historical.length" class="empty">暂无数据</p>
-    <Swipe
-      v-for="p in plans"
-      :key="p.id"
-      installment
-      :readonly="archived"
-      :disable-edit-delete="!!p.continuationVersion"
-      :finish="!!p.next"
-      :disable-toggle="!!p.next && p.format !== 2"
-      :paused="false"
-      :pending="busy"
-      :active="active === p.id"
-      @reveal="active = $event ? p.id : 0"
-      @select="inspect(p)"
-      @edit="openForm(p)"
-      @remove="inspect(p, '删除')"
-      @toggle="p.next ? inspect(p, '完结') : change('archiveInstallment', p)"
-    >
-      <span class="title"
-        ><strong>{{ p.params.name || names[p.params.mode] }}</strong>
-        <small>{{
-          p.next
-            ? "第 " +
-              (p.rows.findIndex(
-                (r: Row) => !r.skipped && !r.posted && !r.stopped,
-              ) +
-                1) +
-              " / " +
-              p.rows.length +
-              " 期"
-            : "完成"
-        }}</small></span
-      >
-      <span class="inst-row"
-        ><span class="chips">
-          <small>分类：{{ categoryName(p) }}</small
-          ><small>账户：{{ acct(p.params.account) }}</small>
-          <small>待入账金额：{{ amount(p, sum(terms(p, false))) }}</small>
-          <small
-            >分期后额度恢复：{{
-              amount(p, Math.round(Number(p.params.releaseAmount || 0) * 100))
-            }}</small
+    <div class="list" ref="listPanel">
+      <h2 v-if="archived">已归档分期</h2>
+      <p v-if="message" role="alert">{{ message }}</p>
+      <p v-if="!plans.length && !historical.length" class="empty">暂无数据</p>
+      <div class="cards" :class="{ archive: archived }">
+        <Swipe
+          v-for="p in plans"
+          :key="p.id"
+          :class="{ finished: !p.next }"
+          installment
+          :readonly="archived"
+          :disable-edit-delete="!!p.continuationVersion"
+          :finish="!!p.next"
+          :disable-toggle="!!p.next && p.format !== 2"
+          :paused="false"
+          :pending="busy"
+          :active="active === p.id"
+          @reveal="active = $event ? p.id : 0"
+          @select="inspect(p)"
+          @edit="openForm(p)"
+          @remove="inspect(p, '删除')"
+          @toggle="
+            p.next ? inspect(p, '完结') : change('archiveInstallment', p)
+          "
+        >
+          <span class="title"
+            ><strong>{{ p.params.name || names[p.params.mode] }}</strong>
+            <small>{{
+              p.next
+                ? "第 " +
+                  (p.rows.findIndex(
+                    (r: Row) => !r.skipped && !r.posted && !r.stopped,
+                  ) +
+                    1) +
+                  " / " +
+                  p.rows.length +
+                  " 期"
+                : "完成"
+            }}</small></span
           >
-          <small
-            >分期金额计入欠款：{{
-              p.params.upfront ? "一次性计入" : "分期计入"
-            }}</small
+          <span class="inst-row"
+            ><span class="chips">
+              <small>分类：{{ categoryName(p) }}</small
+              ><small>账户：{{ acct(p.params.account) }}</small>
+              <small>待入账金额：{{ amount(p, sum(terms(p, false))) }}</small>
+              <small
+                >分期后额度恢复：{{
+                  amount(
+                    p,
+                    Math.round(Number(p.params.releaseAmount || 0) * 100),
+                  )
+                }}</small
+              >
+              <small
+                >分期金额计入欠款：{{
+                  p.params.upfront ? "一次性计入" : "分期计入"
+                }}</small
+              >
+              <small>{{
+                p.next
+                  ? "下一次将在 " +
+                    p.next +
+                    (p.params.time ? " " + p.params.time : "") +
+                    " 执行"
+                  : "不再执行"
+              }}</small> </span
+            ><span class="money"
+              ><strong>{{ amount(p, sum(p.rows, true)) }}</strong>
+              <small>{{
+                p.rows.some((r: Row) => r.interest)
+                  ? "利息 " + amount(p, sum(p.rows) - sum(p.rows, true))
+                  : "无利息"
+              }}</small></span
+            ><span>›</span></span
           >
-          <small>{{
-            p.next ? "下一次将在 " + p.next + (p.params.time ? " " + p.params.time : "") + " 执行" : "不再执行"
-          }}</small> </span
-        ><span class="money"
-          ><strong>{{ amount(p, sum(p.rows, true)) }}</strong>
-          <small>{{
-            p.rows.some((r: Row) => r.interest)
-              ? "利息 " + amount(p, sum(p.rows) - sum(p.rows, true))
-              : "无利息"
-          }}</small></span
-        ><span>›</span></span
-      >
-    </Swipe>
-    <HistoricalCard v-for="card in historical" :key="card.key" :card="card"
-      @transaction="$emit('transaction', $event)" />
+        </Swipe>
+        <HistoricalCard
+          v-for="card in historical"
+          :key="card.key"
+          :card="card"
+          @transaction="$emit('transaction', $event)"
+        />
+      </div>
+    </div>
     <footer v-if="!archived">
-      <button @click="archiveView(true)">已归档分期 ›</button>
+      <button ref="archiveButton" @click="archiveView(true)">
+        已归档分期 ›
+      </button>
     </footer>
-    <Form
-      v-if="showForm"
-      :plan="editing"
-      :mode="mode"
-      @close="showForm = false"
-    />
+    <Form v-if="showForm" :plan="editing" :mode="mode" @close="closeForm" />
     <dialog
       v-if="detail"
       ref="panel"
@@ -266,8 +317,12 @@ async function change(action: string, p: Row) {
                     : "未入账"
             }}</small
           >
-          <button v-if="detail.continuationVersion && r.posted"
-            @click="openPosted(r.posted)">查看流水 #{{ r.posted }}</button>
+          <button
+            v-if="detail.continuationVersion && r.posted"
+            @click="openPosted(r.posted)"
+          >
+            查看流水 #{{ r.posted }}
+          </button>
         </p>
       </template>
       <p v-if="message" role="alert">{{ message }}</p>
@@ -289,143 +344,200 @@ async function change(action: string, p: Row) {
 </template>
 <style scoped>
 .inst-page {
-  color-scheme: dark;
-  background: #101011;
-  color: #f4f4f6;
-  padding: 0 max(16px, calc((100vw - 660px) / 2))
-    max(40px, env(safe-area-inset-bottom));
-  height: 100dvh;
-  width: 100%;
+  --card: #1c1c1c;
+  position: relative;
   box-sizing: border-box;
-  overflow: auto;
-  --card: #212122;
-}
-header {
-  position: sticky;
-  top: 0;
-  z-index: 2;
-  background: #101011;
+  margin: auto;
+  width: 100%;
+  height: 100dvh;
+  padding: env(safe-area-inset-top) 16px env(safe-area-inset-bottom);
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 12px 0;
+  flex-direction: column;
+  background: #111;
+  color: #f6f6f6;
+  color-scheme: dark;
+  font-family:
+    -apple-system, BlinkMacSystemFont, "PingFang SC", system-ui, sans-serif;
 }
-header button {
-  background: transparent;
-  color: #61aaff;
-  min-height: 44px;
-}
-header > button:first-child {
-  font-size: 26px;
-}
-header div {
-  background: #29292a;
-  border-radius: 12px;
-  padding: 3px;
-}
-header div button {
-  min-height: 34px;
-  color: #bbb;
-}
-header button[aria-pressed="true"] {
-  background: #515153;
-  color: white;
-  border-radius: 9px;
+.inst-page :deep(button),
+.inst-page :deep(input),
+.inst-page :deep(textarea) {
+  font-family: inherit;
 }
 header {
   display: grid;
   grid-template-columns: 44px auto 44px;
   justify-content: space-between;
+  align-items: center;
+  flex: none;
 }
 header > button {
+  width: 44px;
+  height: 44px;
   display: grid;
   place-items: center;
-  border-radius: 50%;
-  width: 44px;
-  background: #292929;
-  color: white;
   font-size: 26px;
+  background: #2a2a2a;
+  color: white;
+  border-radius: 50%;
   padding: 0;
 }
-header div,
-header button[aria-pressed="true"] {
-  border-radius: 999px;
+header div {
+  display: flex;
+  padding: 3px;
+  border-radius: 24px;
+  background: #2a2a2a;
 }
-header button[aria-pressed="true"] {
-  background: #161616;
+header div button {
+  min-height: 32px;
+  padding: 0 8px;
+  background: transparent;
+  color: #aaa;
+  border-radius: 20px;
+  font-size: 14px;
+}
+header div button[aria-pressed="true"] {
+  background: #131313;
+  color: white;
+}
+.list {
+  position: relative;
+  flex: 1;
+  overflow: auto;
+  padding-top: 28px;
+  min-height: 0;
+}
+.cards {
+  display: grid;
+  gap: 8px;
+}
+.archive {
+  border-radius: 22px;
+  overflow: hidden;
+  gap: 0;
+}
+.archive > :deep(button),
+.archive :deep(.rule-item),
+.archive :deep(.rule-shell) {
+  border-radius: 0;
+}
+.archive > :deep(button),
+.archive :deep(.rule-shell) {
+  border-bottom: 1px solid #2b2b2b;
 }
 .empty {
   position: absolute;
-  top: 48%;
-  left: 50%;
-  transform: translate(-50%, -50%);
-  color: #888;
-}
-.inst-page {
-  padding-bottom: calc(72px + env(safe-area-inset-bottom));
-}
-footer {
-  position: fixed;
-  bottom: 0;
+  top: 54%;
   left: 0;
   right: 0;
+  margin: 0;
   text-align: center;
-  background: #101011;
-  padding: 8px 0 calc(8px + env(safe-area-inset-bottom));
-  z-index: 2;
+  color: #5e5e5e;
+}
+footer {
+  text-align: center;
+  padding: 6px 0;
 }
 footer button {
-  color: #aaa;
+  color: #999;
   background: transparent;
+  min-height: 44px;
 }
-.title,
-.inst-row {
-  display: flex;
+.inst-page :deep(.rule-item),
+.inst-page :deep(.history-card) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) fit-content(47%) 8px;
   align-items: center;
-  gap: 8px;
+  column-gap: 8px;
+  width: 100%;
+  min-height: 175px;
+  padding: 12px 16px 12px 20px;
+  border-radius: 22px;
+  background: var(--card);
+  color: inherit;
   text-align: left;
 }
-.title {
-  margin-bottom: 10px;
+.inst-page :deep(.rule-shell) {
+  border-radius: 22px;
+}
+.inst-page .archive :deep(.rule-shell),
+.inst-page .archive :deep(.rule-item),
+.inst-page .archive :deep(.history-card) {
+  border-radius: 0;
+}
+.inst-row {
+  display: contents;
+}
+.inst-page :deep(.title) {
+  grid-column: 1;
+  align-self: end;
+  display: flex;
   flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  margin-bottom: 4px;
+  font-size: 16px;
+  line-height: 1.2;
+  overflow-wrap: anywhere;
 }
-.title small,
-.chips small {
-  background: #353537;
-  color: #ccc;
-  padding: 2px 6px;
-  border-radius: 5px;
-  font-size: 11px;
-}
-.chips {
+.inst-page :deep(.chips) {
+  grid-column: 1;
   display: grid;
+  align-self: start;
   justify-items: start;
   gap: 4px;
-  flex: 1;
 }
-.money {
+.inst-page :deep(.chips small),
+.inst-page :deep(.title small) {
+  font-size: 10.5px;
+  line-height: 16px;
+  padding: 0 5px;
+  background: #2a2a2a;
+  color: #c2c2c2;
+  border-radius: 6px;
+  overflow-wrap: anywhere;
+}
+.inst-page :deep(.money) {
+  grid-column: 2;
+  grid-row: 1/3;
   text-align: right;
+  font-size: 16px;
+  max-width: 10em;
+  overflow-wrap: anywhere;
 }
-.money small,
+.inst-page :deep(.money small),
 dialog small {
   display: block;
-  color: #aaa;
+  font-size: 12px;
+  color: #999;
 }
-.inst-page :deep(.rule-item) {
-  width: 100%;
-  display: block;
-  padding: 16px;
+.inst-page :deep(.chevron),
+.inst-row > span:last-child {
+  grid-column: 3;
+  grid-row: 1/3;
+  color: #777;
 }
-.inst-page :deep(.rule-shell) {
-  margin: 8px 0;
+.inst-page :deep(.rule-tray button:first-child span) {
+  background: #408ff7;
 }
-.inst-page dialog:not(.inst-form) {
-  background: #272728;
+.finished :deep(.rule-tray button:not(:first-child)) {
+  display: none;
+}
+.finished :deep(.rule-tray) {
+  justify-content: center;
+}
+.inst-page > dialog:not(.inst-form) {
   color: white;
+  background: #262626;
   border: 0;
-  border-radius: 18px;
+  border-radius: 20px;
   max-height: 80dvh;
   overflow: auto;
+}
+@media (min-width: 768px) {
+  .inst-page.editing {
+    max-width: none;
+    padding-right: calc(50% + 16px);
+  }
 }
 </style>
