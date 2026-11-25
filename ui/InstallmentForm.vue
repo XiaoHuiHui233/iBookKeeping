@@ -1,7 +1,6 @@
 <script setup lang="ts">
-import { computed, reactive, ref } from "vue";
+import { computed, nextTick, reactive, ref } from "vue";
 import {
-  acct,
   api,
   book,
   currency,
@@ -22,7 +21,7 @@ import Amount from "./RuleAmountSheet.vue";
 import DatePicker from "./RuleDateDialog.vue";
 import Catalog from "./RuleCatalogSheet.vue";
 import Currency from "./RuleCurrencySheet.vue";
-import Note from "./RuleNoteSheet.vue";
+import "./rule-field-sheets.css";
 import { useRulePicker } from "./useRulePicker";
 import Picker from "./InstallmentPicker.vue";
 const props = defineProps<{ mode: string; plan?: Row }>();
@@ -84,7 +83,7 @@ const purchase = f.mode === "purchase",
 const groups = [
   ["", ["name"]],
   ["账单信息", ["amount"]],
-  ["", ["account", "currency", ...(purchase ? [] : ["event"])]],
+  ["", ["account", "currency"]],
   ["", ["book", ...(purchase ? ["category"] : []), "note"]],
   ...(purchase ? [["", flags]] : []),
   ["", ["tags"]],
@@ -96,9 +95,12 @@ const groups = [
   ["余数计算规则", ["rounding", "digits", "roundFirst"]],
 ] as [string, string[]][];
 const tips: Record<string, string> = {
-  date: "一般为信用卡申请分期的时间，非还款时间",
+  date: "一般为信用卡申请分期的日期，执行时分固定",
   releaseAmount: "向银行申请分期后立即恢复的额度",
   upfront: "分期本金计入欠款的方式",
+  interestFirst: "选择利息分摊至各期或全部记入首期",
+  interestQuotaFirst: "选择利息占用账户额度的时点",
+  roundFirst: "将按所选精度分摊后的差额计入指定期次",
 };
 type Choices = [any, string][];
 const accounts = computed(() =>
@@ -122,7 +124,6 @@ const original = computed(() =>
   ),
 );
 const choices = computed<Record<string, Choices>>(() => ({
-  account: accounts.value.map((a) => [a.id, a.name]),
   event: original.value.map((e) => [
     e.id,
     e.date +
@@ -131,13 +132,6 @@ const choices = computed<Record<string, Choices>>(() => ({
       " · " +
       fmt(e.expense, e.currency),
   ]),
-  tags: tagCatalog(f.book)
-    .tags.filter((t) => !t.archived && tagCatalog(f.book).enabled)
-    .map((t) => [t.name, t.name]),
-  count: [3, 6, 9, 12, 18, 24, 36].map((n) => [n, n + " 期"]),
-  startOrdinal: [1, 2, 3, 6, 12]
-    .filter((n) => n <= (f.count || 1))
-    .map((n) => [n, "第 " + n + " 期"]),
   upfront: [
     [false, "分期计入"],
     [true, "创建时一次性计入"],
@@ -176,6 +170,9 @@ const hasEntries = computed(
     (!props.plan.next || s.events.some((e) => e.plan === props.plan!.id)),
 );
 function display(k: string) {
+  if (k === "account")
+    return s.accounts.find((a) => a.id === f.account)?.name || "点此选择";
+  if (["count", "startOrdinal"].includes(k) && f[k]) return f[k] + " 期";
   if (k === "book") return s.books.find((b) => b.id === f.book)?.name;
   if (k === "category") return paramsCategoryLabel(f) || "点此选择";
   if (k === "currency")
@@ -192,12 +189,22 @@ function display(k: string) {
 function set(k: string, v: any) {
   if (k === "book" && v !== f.book) {
     Object.assign(f, { account: null, event: null, category: "", tags: [] });
+    if (!purchase) f.amount = "";
     tagVersion.value = tagCatalog(v).version;
   }
   if (k === "account") {
-    f.currency = accounts.value.find((a) => a.id === v)?.currency;
+    if (f.account === v) return;
+    f.currency = accounts.value.find((a) => a.id === v)?.currency ?? f.currency;
     f.event = null;
     if (!purchase) f.amount = "";
+  }
+  if (
+    k === "date" &&
+    !purchase &&
+    original.value.find((e) => e.id === f.event)?.date > v
+  ) {
+    f.event = null;
+    f.amount = "";
   }
   if (k === "event")
     f.amount = (original.value.find((e) => e.id === v)!.expense / 100).toFixed(
@@ -207,6 +214,25 @@ function set(k: string, v: any) {
   f[k] = v;
   preview.value = undefined;
   message.value = "";
+}
+let trigger: HTMLElement | null = null;
+function openField(k: string, event: MouseEvent) {
+  trigger = event.currentTarget as HTMLElement;
+  field.value = k === "amount" && !purchase ? "event" : k;
+}
+async function closeField() {
+  field.value = "";
+  await nextTick();
+  trigger?.focus({ preventScroll: true });
+}
+function dateOnly() {
+  const clock = panel.value?.querySelector<HTMLInputElement>(
+    ".rule-date-dialog .clock input",
+  );
+  if (clock) {
+    clock.readOnly = true;
+    clock.setAttribute("aria-label", "分期执行时分（只读）");
+  }
 }
 async function submit(save: boolean) {
   if (pending.value) return;
@@ -251,13 +277,13 @@ async function submit(save: boolean) {
           :aria-expanded="help"
           @click="help = !help"
         >
-          ⓘ
-        </button></strong
+          ?</button
+        ><small>{{ plan ? "编辑分期" : "新增分期" }}</small></strong
       ><button aria-label="保存分期" :disabled="pending" @click="submit(true)">
         ✓
       </button>
     </header>
-    <div class="body">
+    <div class="body" :class="{ bill: !purchase }">
       <p v-if="help">
         消费分期将一笔新消费拆成多期；账单分期将已记录的信用卡消费分期，保留原消费记录。
       </p>
@@ -272,8 +298,11 @@ async function submit(save: boolean) {
               }}<input
                 type="checkbox"
                 role="switch"
-                :disabled="hasEntries"
+                :disabled="
+                  hasEntries || (k === 'reimbursable' && !s.settings.claims)
+                "
                 v-model="f[k]"
+                @change="preview = undefined"
             /></label>
             <button
               v-else
@@ -282,13 +311,14 @@ async function submit(save: boolean) {
                 (hasEntries && !['name', 'note'].includes(k)) ||
                 (k === 'book' && !!plan)
               "
-              :aria-label="labels[k]"
-              @click="field = k === 'amount' && !purchase ? 'event' : k"
+              :aria-label="labels[k] + '，' + display(k)"
+              @click="openField(k, $event)"
             >
               <span
                 >{{ labels[k]
                 }}<small v-if="tips[k]">{{ tips[k] }}</small></span
-              ><span class="value">{{ display(k) }} ›</span>
+              ><span class="value">{{ display(k) }}</span
+              ><span aria-hidden="true" class="chevron">›</span>
             </button>
           </template>
         </div></template
@@ -304,7 +334,7 @@ async function submit(save: boolean) {
     </div>
     <Amount
       v-if="['amount', 'interest', 'releaseAmount'].includes(field)"
-      :title="field === 'releaseAmount' ? '额度恢复' : undefined"
+      :title="labels[field]"
       :hint="
         field === 'releaseAmount'
           ? '请输入恢复的额度（不能超过分期金额）'
@@ -313,24 +343,25 @@ async function submit(save: boolean) {
       :digits="fractionDigits(f.currency)"
       :value="f[field]"
       :allow-zero="field !== 'amount'"
-      @close="field = ''"
+      @close="closeField"
       @confirm="set(field, $event)"
     />
     <DatePicker
       v-else-if="field === 'date'"
       mode="start"
       :start="f.date"
-      clock="00:00"
+      :clock="f.time || '00:00'"
       end=""
       timezone="Asia/Shanghai"
-      @close="field = ''"
+      @vue:mounted="dateOnly"
+      @close="closeField"
       @confirm="set(field, $event)"
     />
     <Catalog
       v-else-if="field === 'book' || field === 'category'"
       :mode="field"
       :draft="f"
-      @close="field = ''"
+      @close="closeField"
       @select="set"
     />
     <Currency
@@ -338,13 +369,7 @@ async function submit(save: boolean) {
       :value="f.currency"
       :locked="!!f.account"
       :owner="owner"
-      @close="field = ''"
-      @confirm="set(field, $event)"
-    />
-    <Note
-      v-else-if="field === 'note'"
-      :value="f.note"
-      @close="field = ''"
+      @close="closeField"
       @confirm="set(field, $event)"
     />
     <Picker
@@ -353,170 +378,246 @@ async function submit(save: boolean) {
       :title="labels[field]"
       :value="f[field]"
       :choices="choices[field]"
-      :multiple="field === 'tags'"
-      :numeric="['count', 'startOrdinal'].includes(field)"
+      :field="field"
+      :book="f.book"
+      :owner="owner"
+      :credit-only="!purchase"
+      :currency="f.currency"
+      :date="f.date"
+      @tag-version="tagVersion = $event"
+      :accounts="accounts"
       :max="field === 'count' ? 600 : f.count || 1"
-      @close="field = ''"
+      @close="closeField"
       @confirm="set(field, $event)"
     />
   </dialog>
 </template>
 <style scoped>
 .inst-form {
-  color-scheme: dark;
-  background: #111;
-  color: #fafafa;
+  --card: #1c1c1c;
+  --text: #fafafa;
+  --cell: #343434;
+  --muted: #999;
+  --blue: #408ff7;
   box-sizing: border-box;
-  width: min(100%, 580px);
-  height: min(100dvh, 920px);
-  max-height: 100dvh;
-  max-width: 100vw;
-  padding: 0;
+  position: fixed;
+  inset: 0;
+  margin: 0;
+  width: 100%;
+  height: 100dvh;
+  max-height: none;
+  max-width: none;
   border: 0;
-  border-radius: 18px;
+  border-radius: 0;
+  padding: env(safe-area-inset-top) 0 0;
+  background: #111;
+  color: var(--text);
+  color-scheme: dark;
   overflow: hidden;
+  font: inherit;
+}
+.inst-form[open] {
+  display: flex;
+  flex-direction: column;
 }
 header {
   display: grid;
-  grid-template-columns: 48px 1fr 48px;
-  text-align: center;
+  grid-template-columns: 44px 1fr 44px;
   align-items: center;
-  height: 54px;
-  padding: 0 12px;
+  text-align: center;
+  padding: 0 16px;
+  flex: none;
 }
-header button {
-  font-size: 24px;
-  color: #62adff;
-  background: transparent;
-}
-header button[aria-label="保存分期"] {
+header > button {
+  width: 44px;
+  height: 44px;
   border-radius: 50%;
-  background: #2789ea;
+  background: #2a2a2a;
   color: white;
-  width: 38px;
-  height: 38px;
   padding: 0;
+  font-size: 26px;
+}
+header > button:last-child {
+  background: #408ff7;
+}
+header strong {
+  font-size: 17px;
 }
 header strong button {
   padding: 0;
-  font-size: 17px;
+  width: 18px;
+  height: 18px;
+  min-height: 0;
+  border-radius: 50%;
+  background: #363636;
+  color: #ddd;
+  font-size: 12px;
+}
+header small {
+  display: block;
+  font-weight: 400;
+  color: #929292;
+  font-size: 11px;
 }
 .body {
-  height: calc(100% - 54px);
   overflow: auto;
-  box-sizing: border-box;
-  padding: 0 16px max(24px, env(safe-area-inset-bottom));
+  flex: 1;
+  min-height: 0;
+  padding: 20px 16px max(24px, env(safe-area-inset-bottom));
+}
+.body.bill {
+  padding-bottom: calc(34px + max(24px, env(safe-area-inset-bottom)));
 }
 .group {
-  border-radius: 18px;
+  border-radius: 23px;
   overflow: hidden;
-  background: #202020;
-  margin: 12px 0;
+  background: #1c1c1c;
+  margin: 0 0 15px;
 }
 .line {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  text-align: left;
-  gap: 12px;
+  gap: 8px;
   width: 100%;
-  padding: 12px 16px;
-  min-height: 50px;
+  min-height: 52.5px;
+  box-sizing: border-box;
   margin: 0;
-  background: transparent;
-  color: inherit;
+  padding: 10px 20px;
   border: 0;
   border-radius: 0;
-  font-size: 15px;
-  box-sizing: border-box;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  font-size: 16px;
 }
 .line + .line {
-  border-top: 1px solid #303030;
-}
-.line small,
-.value,
-h3 {
-  color: #aaa;
+  border-top: 1px solid #2b2b2b;
 }
 .line small {
   display: block;
-  font-size: 11px;
+  margin-top: 4px;
+  font-size: 12px;
+  line-height: 1.4;
+  color: #999;
 }
 .value {
-  max-width: 47%;
-  text-overflow: ellipsis;
-  overflow: hidden;
-  white-space: nowrap;
+  margin-left: auto;
+  max-width: 52%;
+  text-align: right;
+  color: #909090;
+  overflow-wrap: anywhere;
+}
+.chevron {
+  color: #777;
 }
 .line input {
   appearance: none;
-  width: 48px;
-  height: 28px;
-  border-radius: 20px;
-  background: #555;
+  flex: none;
   position: relative;
+  width: 63px;
+  height: 28px;
   min-height: 0;
-  margin: 0;
+  margin: 0 0 0 auto;
   padding: 0;
   border: 0;
+  border-radius: 18px;
+  background: #59595c;
 }
 .line input:before {
   content: "";
   position: absolute;
   left: 3px;
-  top: 3px;
-  width: 26px;
-  height: 22px;
+  top: 2px;
+  width: 37px;
+  height: 24px;
   border-radius: 16px;
   background: white;
+  transition: transform 0.16s;
 }
 .line input:checked {
-  background: #30a663;
-}
-.line input:checked:before {
-  left: 19px;
-}
-.line input[role="switch"] {
-  appearance: none;
-  position: relative;
-  flex: none;
-  width: 52px;
-  height: 27px;
-  padding: 0;
-  background: #555;
-  border: 0;
-  border-radius: 18px;
-  cursor: pointer;
-}
-.line input[role="switch"]::before {
-  content: "";
-  position: absolute;
-  left: 3px;
-  top: 3px;
-  background: white;
-  width: 27px;
-  height: 21px;
-  border-radius: 16px;
-}
-.line input[role="switch"]:checked {
   background: #24884c;
 }
-.line input[role="switch"]:checked::before {
-  left: 22px;
+.line input:checked:before {
+  transform: translateX(20px);
 }
 h3 {
   font-size: 12px;
+  line-height: 16px;
   font-weight: 400;
-  margin: 16px 0 -5px;
-}
-.inst-form::backdrop {
-  background: #000a;
+  color: #999;
+  margin: 0 0 9px 20px;
 }
 [role="alert"] {
   position: sticky;
   top: 0;
   background: #452622;
-  color: white;
   padding: 8px;
+  z-index: 1;
+}
+.inst-form :deep(.amount-sheet) {
+  padding-inline: 4px;
+}
+.inst-form :deep(.amount-display),
+.inst-form :deep(.field-bar) {
+  margin-inline: 12px;
+}
+.inst-form :deep(.equals) {
+  background: #ffbd1d;
+  color: #191919;
+  font-size: 19px;
+}
+.inst-form :deep(.rule-catalog[data-mode="book"] .sheet-handle) {
+  height: 3px;
+  margin-block: 5px;
+}
+.inst-form :deep(.rule-catalog[data-mode="book"] .sheet-bar button) { padding: 0; }
+.inst-form :deep(.rule-catalog[data-mode="book"] .sheet-choices) { padding: 1px 0; }
+.inst-form :deep(.currency-sheet) {
+  max-height: calc(100dvh - env(safe-area-inset-top));
+}
+.inst-form :deep(.currency-sheet p:not([role="alert"])) {
+  background: #1f1f1f;
+  line-height: 20px;
+}
+.inst-form :deep(.currency-list button) {
+  min-height: 65px;
+}
+.inst-form :deep(.currency-list button[aria-pressed="true"] .quote)::after {
+  content: " ✓";
+  color: #408ff7;
+}
+.inst-form::backdrop {
+  background: #0006;
+}
+@media (min-width: 768px) {
+  .inst-form {
+    left: 50%;
+    width: 50%;
+  }
+  .inst-form :deep(dialog) {
+    left: 50%;
+    right: 0;
+    max-width: calc(50% - 16px);
+    margin-inline: auto;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .inst-form[open],
+  .inst-form :deep(dialog[open]) {
+    animation: appear 0.14s ease-out;
+  }
+  @keyframes appear {
+    from {
+      opacity: 0.45;
+    }
+    to {
+      opacity: 1;
+    }
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .line input:before {
+    transition: none;
+  }
 }
 </style>
