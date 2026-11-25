@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from "vue";
-import { acct, fmt, s, type Row } from "./store";
+import { paramsCategoryLabel } from "./categoryCatalog";
+import { book, acct, fmt, s, type Row } from "./store";
 
 const props = defineProps<{ card: Row }>();
 const emit = defineEmits<{ transaction: [event: Row] }>();
@@ -42,16 +43,24 @@ const groups = computed(() => {
       ><small>历史记录</small></span
     >
     <span class="chips">
-      <small v-if="card.category">分类：{{ card.category }}</small>
+      <small
+        >分类：{{
+          paramsCategoryLabel({ ...card, book: book }) || "未分类"
+        }}</small
+      >
       <small>账户：{{ acct(card.account) }}</small>
-      <small>剩余：{{ money(card.remaining) }}</small>
+      <small>含息总额：{{ money(card.total) }}</small>
+      <small>待入账金额：{{ money(card.remaining) }}</small>
       <small v-if="card.progress"
         >已入账 {{ card.progress[0] }}/{{ card.progress[1] }} 期</small
       >
-      <small v-if="card.nextDisplay">历史下期：{{ card.nextDisplay }}</small>
+      <small v-else>期数未确认</small>
+      <small>{{
+        card.nextDisplay ? "历史下期：" + card.nextDisplay : "无下期记录"
+      }}</small>
     </span>
     <span class="money"
-      ><small>含息总额</small><strong>{{ money(card.total) }}</strong
+      ><strong>{{ money(card.total) }}</strong
       ><small>利息 {{ money(card.interest) }}</small></span
     >
     <span class="chevron" aria-hidden="true">›</span>
@@ -71,7 +80,9 @@ const groups = computed(() => {
         "
       >
         #{{ row.event.id }} · {{ row.role }} · {{ row.event.date }}
-        <template v-if="row.amount != null"> · {{ money(row.amount) }}</template>
+        <template v-if="row.amount != null">
+          · {{ money(row.amount) }}</template
+        >
       </button>
     </section>
     <button @click="panel?.close()">关闭</button>

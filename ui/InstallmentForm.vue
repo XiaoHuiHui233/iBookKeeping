@@ -83,7 +83,7 @@ const purchase = f.mode === "purchase",
 const groups = [
   ["", ["name"]],
   ["账单信息", ["amount"]],
-  ["", ["account", "currency", ...(purchase ? [] : ["event"])]],
+  ["", ["account", "currency"]],
   ["", ["book", ...(purchase ? ["category"] : []), "note"]],
   ...(purchase ? [["", flags]] : []),
   ["", ["tags"]],
@@ -189,12 +189,22 @@ function display(k: string) {
 function set(k: string, v: any) {
   if (k === "book" && v !== f.book) {
     Object.assign(f, { account: null, event: null, category: "", tags: [] });
+    if (!purchase) f.amount = "";
     tagVersion.value = tagCatalog(v).version;
   }
   if (k === "account") {
-    f.currency = accounts.value.find((a) => a.id === v)?.currency;
+    if (f.account === v) return;
+    f.currency = accounts.value.find((a) => a.id === v)?.currency ?? f.currency;
     f.event = null;
     if (!purchase) f.amount = "";
+  }
+  if (
+    k === "date" &&
+    !purchase &&
+    original.value.find((e) => e.id === f.event)?.date > v
+  ) {
+    f.event = null;
+    f.amount = "";
   }
   if (k === "event")
     f.amount = (original.value.find((e) => e.id === v)!.expense / 100).toFixed(
@@ -273,7 +283,7 @@ async function submit(save: boolean) {
         ✓
       </button>
     </header>
-    <div class="body">
+    <div class="body" :class="{ bill: !purchase }">
       <p v-if="help">
         消费分期将一笔新消费拆成多期；账单分期将已记录的信用卡消费分期，保留原消费记录。
       </p>
@@ -288,7 +298,9 @@ async function submit(save: boolean) {
               }}<input
                 type="checkbox"
                 role="switch"
-                :disabled="hasEntries"
+                :disabled="
+                  hasEntries || (k === 'reimbursable' && !s.settings.claims)
+                "
                 v-model="f[k]"
                 @change="preview = undefined"
             /></label>
@@ -368,6 +380,11 @@ async function submit(save: boolean) {
       :choices="choices[field]"
       :field="field"
       :book="f.book"
+      :owner="owner"
+      :credit-only="!purchase"
+      :currency="f.currency"
+      :date="f.date"
+      @tag-version="tagVersion = $event"
       :accounts="accounts"
       :max="field === 'count' ? 600 : f.count || 1"
       @close="closeField"
@@ -448,6 +465,9 @@ header small {
   min-height: 0;
   padding: 20px 16px max(24px, env(safe-area-inset-bottom));
 }
+.body.bill {
+  padding-bottom: calc(34px + max(24px, env(safe-area-inset-bottom)));
+}
 .group {
   border-radius: 23px;
   overflow: hidden;
@@ -494,22 +514,22 @@ header small {
   appearance: none;
   flex: none;
   position: relative;
-  width: 62px;
+  width: 63px;
   height: 28px;
   min-height: 0;
   margin: 0 0 0 auto;
   padding: 0;
   border: 0;
   border-radius: 18px;
-  background: #494949;
+  background: #59595c;
 }
 .line input:before {
   content: "";
   position: absolute;
   left: 3px;
-  top: 3px;
-  width: 33px;
-  height: 22px;
+  top: 2px;
+  width: 37px;
+  height: 24px;
   border-radius: 16px;
   background: white;
   transition: transform 0.16s;
@@ -518,7 +538,7 @@ header small {
   background: #24884c;
 }
 .line input:checked:before {
-  transform: translateX(23px);
+  transform: translateX(20px);
 }
 h3 {
   font-size: 12px;
@@ -544,11 +564,27 @@ h3 {
 .inst-form :deep(.equals) {
   background: #ffbd1d;
   color: #191919;
-  font-size: 0;
+  font-size: 19px;
 }
-.inst-form :deep(.equals)::after {
-  content: "=";
-  font-size: 26px;
+.inst-form :deep(.rule-catalog[data-mode="book"] .sheet-handle) {
+  height: 3px;
+  margin-block: 5px;
+}
+.inst-form :deep(.rule-catalog[data-mode="book"] .sheet-bar button) { padding: 0; }
+.inst-form :deep(.rule-catalog[data-mode="book"] .sheet-choices) { padding: 1px 0; }
+.inst-form :deep(.currency-sheet) {
+  max-height: calc(100dvh - env(safe-area-inset-top));
+}
+.inst-form :deep(.currency-sheet p:not([role="alert"])) {
+  background: #1f1f1f;
+  line-height: 20px;
+}
+.inst-form :deep(.currency-list button) {
+  min-height: 65px;
+}
+.inst-form :deep(.currency-list button[aria-pressed="true"] .quote)::after {
+  content: " ✓";
+  color: #408ff7;
 }
 .inst-form::backdrop {
   background: #0006;

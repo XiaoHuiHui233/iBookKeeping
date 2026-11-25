@@ -93,15 +93,31 @@ async function closeForm() {
     preventScroll: true,
   });
 }
+function deletionBlocked(p: Row) {
+  return (
+    !p.next ||
+    p.format !== 2 ||
+    !!p.continuationVersion ||
+    s.events.some((e) => e.plan === p.id)
+  );
+}
+// RuleSwipe exposes one shared edit/delete flag. Apply the stricter delete rule separately.
+function disableRemove(shell: HTMLElement, binding: { value: boolean }) {
+  const button = shell.querySelector<HTMLButtonElement>(
+    ".rule-tray button:last-child",
+  );
+  if (button) button.disabled = binding.value;
+}
+const vDisableRemove = { mounted: disableRemove, updated: disableRemove };
 function openForm(p?: Row) {
   message.value = "";
-  if (p && (!p.format || p.archived)) {
+  if (p && (p.format !== 2 || p.continuationVersion || p.archived)) {
     message.value = "历史分期及已归档分期保留原期表";
     return;
   }
   formTrigger = p
     ? (listPanel.value?.querySelector<HTMLButtonElement>(
-        '.rule-item[aria-expanded="true"]',
+        ".revealed .rule-item",
       ) ?? null)
     : (addButton.value ?? null);
   editing.value = p;
@@ -186,18 +202,25 @@ async function change(action: string, p: Row) {
       </button>
       <span v-else />
     </header>
-    <div class="list" ref="listPanel">
-      <h2 v-if="archived">已归档分期</h2>
+    <div
+      class="list"
+      ref="listPanel"
+      role="region"
+      :aria-label="archived ? '已归档分期' : '分期列表'"
+    >
       <p v-if="message" role="alert">{{ message }}</p>
       <p v-if="!plans.length && !historical.length" class="empty">暂无数据</p>
       <div class="cards" :class="{ archive: archived }">
         <Swipe
           v-for="p in plans"
           :key="p.id"
-          :class="{ finished: !p.next }"
+          v-disable-remove="busy || deletionBlocked(p)"
+          :class="{ revealed: active === p.id }"
           installment
           :readonly="archived"
-          :disable-edit-delete="!!p.continuationVersion"
+          :disable-edit-delete="
+            busy || p.format !== 2 || !!p.continuationVersion
+          "
           :finish="!!p.next"
           :disable-toggle="!!p.next && p.format !== 2"
           :paused="false"
@@ -206,7 +229,7 @@ async function change(action: string, p: Row) {
           @reveal="active = $event ? p.id : 0"
           @select="inspect(p)"
           @edit="openForm(p)"
-          @remove="inspect(p, '删除')"
+          @remove="!deletionBlocked(p) && inspect(p, '删除')"
           @toggle="
             p.next ? inspect(p, '完结') : change('archiveInstallment', p)
           "
@@ -423,7 +446,17 @@ header div button[aria-pressed="true"] {
 }
 .archive > :deep(button),
 .archive :deep(.rule-shell) {
-  border-bottom: 1px solid #2b2b2b;
+  position: relative;
+}
+.archive > :deep(button:not(:last-of-type))::after,
+.archive :deep(.rule-shell:not(:last-child))::after {
+  content: "";
+  position: absolute;
+  inset: auto 0 0 20px;
+  height: 1px;
+  z-index: 1;
+  background: #2b2b2b;
+  pointer-events: none;
 }
 .empty {
   position: absolute;
@@ -450,7 +483,9 @@ footer button {
   align-items: center;
   column-gap: 8px;
   width: 100%;
-  min-height: 175px;
+  height: 176px;
+  box-sizing: border-box;
+  grid-template-rows: 22px 1fr;
   padding: 12px 16px 12px 20px;
   border-radius: 22px;
   background: var(--card);
@@ -472,7 +507,7 @@ footer button {
   grid-column: 1;
   align-self: end;
   display: flex;
-  flex-wrap: wrap;
+  min-width: 0;
   align-items: center;
   gap: 4px;
   margin-bottom: 4px;
@@ -485,12 +520,12 @@ footer button {
   display: grid;
   align-self: start;
   justify-items: start;
-  gap: 4px;
+  gap: 3.5px;
 }
 .inst-page :deep(.chips small),
 .inst-page :deep(.title small) {
   font-size: 10.5px;
-  line-height: 16px;
+  line-height: 18px;
   padding: 0 5px;
   background: #2a2a2a;
   color: #c2c2c2;
@@ -517,14 +552,45 @@ dialog small {
   grid-row: 1/3;
   color: #777;
 }
-.inst-page :deep(.rule-tray button:first-child span) {
-  background: #408ff7;
+.inst-page :deep(.chips small),
+.inst-page :deep(.title strong) {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
-.finished :deep(.rule-tray button:not(:first-child)) {
-  display: none;
+.inst-page :deep(.title small) {
+  color: #999;
+  flex: none;
 }
-.finished :deep(.rule-tray) {
+.inst-page :deep(.chips) {
+  min-width: 0;
+}
+.inst-page :deep(.money small) {
+  color: #aaa;
+}
+.inst-page :deep(.rule-tray) {
+  width: 190px !important;
   justify-content: center;
+}
+.revealed :deep(.rule-item:not(.dragging)) {
+  transform: translateX(-190px) !important;
+}
+.inst-page :deep(.rule-tray button) {
+  width: 60px;
+}
+.inst-page :deep(.rule-tray button span) {
+  width: 50px;
+  height: 50px;
+}
+.inst-page :deep(.rule-tray button:first-child span) {
+  background: #4682b4;
+}
+.inst-page :deep(.rule-tray button:nth-child(2) span) {
+  background: #444;
+}
+.inst-page :deep(.rule-tray button:last-child span) {
+  background: #ff4245;
 }
 .inst-page > dialog:not(.inst-form) {
   color: white;
