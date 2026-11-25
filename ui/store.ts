@@ -4,7 +4,7 @@ import { computed, reactive, ref, watch } from "vue";
 export type Row = Record<string, any>;
 interface State {
   currencyUnits?: {quoteOnly:string[];whole:string[]};
-  currencyPrefs?: {base:string; default:string; mode:string; precision:number; enabled:string[]; order:string[]};
+  currencyPrefs?: {labels?:Record<string,{name:string;symbol:string}>; base:string; default:string; mode:string; precision:number; enabled:string[]; order:string[]};
   tagCatalogs: Record<string, import("./tagCatalog").TagCatalog>;
   transferTitles: Record<string, Record<string, string>>;
   catalogs: Record<string, Record<string, import("./categoryCatalog").Catalog>>;
@@ -137,7 +137,7 @@ export async function reload(checkVersion = false, expectedOwner?: number) {
   }
   loadedOwner = owner;
   loadedVersion = version;
-  Object.assign(s, { mortgages: [], historicalInstallments: undefined }, state);
+  Object.assign(s, { mortgages: [], historicalInstallments: undefined, currencyPrefs: undefined }, state);
   book.value = s.books.some((b) => b.id === selected) ? selected : s.books[0]?.id || 0;
   loadedScope = scoped ? String(book.value) : "";
 }

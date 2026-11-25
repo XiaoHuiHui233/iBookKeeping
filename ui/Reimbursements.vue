@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { currencyLabel } from "./currencyCatalog";
 import Icon from "./Icon.vue";
 import { computed, ref, watch } from "vue";
 import { api, book, historicalCurrencies as currencies, currency, fmt, reload, s, today, type Row } from "./store";
@@ -85,7 +86,7 @@ async function settle(){
   <header class="topline"><button class="round" aria-label="返回" @click="$emit('back')"><Icon name="back"/></button><div class="segments"><button v-for="[id,title] in [['pending','未报销'],['settled','已报销']]" :aria-pressed="status===id" @click="status=id">{{ title }}</button></div>
   <button class="filter" aria-label="报销筛选" :aria-expanded="scopeOpen" @click="scopeOpen=!scopeOpen"><Icon name="more"/></button></header>
   <div v-if="scopeOpen" class="scope"><select aria-label="报销账本" v-model="book"><option v-for="b in s.books" :value="b.id">{{ b.name }}</option></select>
-  <select aria-label="报销币种" v-model="currency"><option v-for="code in currencies">{{ code }}</option></select></div>
+  <select aria-label="报销币种" v-model="currency"><option v-for="code in currencies" :key="code" :value="code">{{ currencyLabel(code) }}</option></select></div>
   <label class="search-field"><Icon name="search" :size="18"/><input class="search" type="search" v-model="query" aria-label="搜索报销账单" placeholder="请输入分类/备注/金额等关键词"></label>
   <p v-if="error" role="alert">{{ error }} <button @click="load">重试</button></p>
   <p v-else-if="loading">正在加载…</p><p v-else-if="!visible.length">没有符合条件的报销事项</p>

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { catalog as tagCatalog } from "./tagCatalog";
-import { converted, entryCurrency, useQuotes } from "./currencyCatalog";
+import { currencyLabel, converted, entryCurrency, useQuotes } from "./currencyCatalog";
 import { currencies, fractionDigits, fxPrefs } from "./store";
 import {bookAccounts,preferences,recommended} from "./assetPreferences";
 import {amount} from "./amount";
@@ -104,7 +104,7 @@ const targetCode=computed(()=>mode.value==="transfer" ? s.accounts.find(a=>a.id=
 const hasPair=computed(()=>!!sourceCode.value && !!targetCode.value && sourceCode.value!==targetCode.value);
 const {rows:quotes,error:quoteError}=useQuotes(()=>owner,()=>hasPair.value?targetCode.value:"",()=>f.date);
 const rate=ref(editing ? seed.original.confirmedRate || "" : seed.confirmedRate || "");
-const manual=ref(editing || !!seed.confirmedRate);
+const manual=ref(editing || !!seed.confirmedRate || (prefilled && !!seed.received));
 watch([sourceCode,targetCode],()=>{
   manual.value=editing;rate.value="";
 });
@@ -541,7 +541,7 @@ async function save(again: boolean) {
             }}）<input v-model="f.received" @input="changeReceived" inputmode="decimal" /></label
         ></template>
       </main>
-      <div v-if="mode!=='transfer' && !f.account" class="entry-fx"><label>记账币种<select v-model="f.currency"><option disabled value="">请选择货币</option><option v-for="c in [...new Set([...currencies,...(editing?[seed.currency]:[])])]" :key="c">{{c}}</option></select></label></div>
+      <div v-if="mode!=='transfer' && !f.account" class="entry-fx"><label>记账币种<select v-model="f.currency"><option disabled value="">请选择货币</option><option v-for="c in [...new Set([...currencies,...(editing?[seed.currency]:[])])]" :key="c" :value="c">{{ currencyLabel(c) }}</option></select></label></div>
       <div v-if="hasPair" class="entry-fx"><label>本笔汇率（{{sourceCode}} → {{targetCode}}）<input v-model="rate" maxlength="23" @input="manual=true" inputmode="decimal" placeholder="未设置"/></label><small>{{quoteError || (rate ? '保存即确认本笔汇率' : '未确认汇率')}} {{!manual ? quotes[sourceCode]?.date : ''}}</small></div>
       <p v-if="message" class="entry-error" role="alert">{{ message }}</p>
       <nav class="entry-chips" aria-label="交易选项">

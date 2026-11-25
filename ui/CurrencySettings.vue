@@ -30,21 +30,12 @@ const search = ref(""),
   message = ref("");
 const sheet = ref<HTMLDialogElement>(),
   moving = ref("");
-const labels: Record<string, string> = {
-  CNY: "人民币",
-  HKD: "港币",
-  KRW: "韩元",
-  JPY: "日元",
-  TWD: "新台币",
-  MOP: "澳门币",
-};
 type Row = (typeof rows.value)[number];
-const name = (r: Row) => labels[r.code] || r.name || r.code;
 const filtered = computed(() => {
   const term = search.value.trim().toLowerCase();
   return rows.value.filter((r) =>
     term
-      ? [r.code, r.name, name(r), symbol(r), r.symbol]
+      ? [r.code, r.name, r.symbol]
           .join(" ")
           .toLowerCase()
           .includes(term)
@@ -61,7 +52,7 @@ const isPicker = computed(() =>
 const pickerRows = computed(() =>
   rows.value.filter(
     (r) =>
-      panel.value === "base" ||
+      panel.value === "base" ? r.code !== prefs.value.base :
       currencies.value.includes(r.code) ||
       (panel.value === "book" && r.code === ledgerCurrency(book.value)),
   ),
@@ -85,22 +76,13 @@ const settings = computed(() => {
     });
   return list.map((item) => {
     const r = rows.value.find((r) => r.code === item.value);
-    return { ...item, value: r ? name(r) : item.value };
+    return { ...item, value: r ? r.name : item.value };
   });
 });
 const precisionMenu = ref<HTMLDialogElement>();
-const symbols: Record<string, string> = {
-  USD: "$",
-  CNY: "¥",
-  JPY: "JP¥",
-  MOP: "M$",
-  HKD: "HK$",
-  KRW: "₩",
-  TWD: "NT$",
-};
-const symbol = (r: Row) => symbols[r.code] || r.symbol;
 const keyboardInset = ref(0);
 function viewportChanged() {
+  if (sheet.value?.open && panel.value === "mode") positionMode();
   const v = window.visualViewport;
   keyboardInset.value = v
     ? Math.max(0, window.innerHeight - v.height - v.offsetTop)
@@ -110,18 +92,42 @@ onMounted(() => {
   viewportChanged();
   for (const event of ["resize", "scroll"])
     window.visualViewport?.addEventListener(event, viewportChanged);
+  window.addEventListener("resize", viewportChanged);
 });
 onBeforeUnmount(() => {
   for (const event of ["resize", "scroll"])
     window.visualViewport?.removeEventListener(event, viewportChanged);
+  window.removeEventListener("resize", viewportChanged);
 });
 let opener: HTMLElement | null;
 function restoreFocus() {
   nextTick(() => opener?.focus({ preventScroll: true }));
 }
-function open(which: Panel) {
+let modeAnchor: HTMLElement | null = null;
+const modePosition = ref<Record<string, string>>({});
+function positionMode() {
+  if (!modeAnchor) return;
+  const row = modeAnchor.getBoundingClientRect();
+  const viewport = window.visualViewport;
+  const x = viewport?.offsetLeft ?? 0, y = viewport?.offsetTop ?? 0;
+  const width = viewport?.width ?? window.innerWidth, height = viewport?.height ?? window.innerHeight;
+  const panelWidth = Math.min(239, width - 28), panelHeight = Math.min(248, height - 16);
+  const center = row.top + row.height / 2;
+  const top = Math.max(y + 8, Math.min(center - panelHeight / 2, y + height - panelHeight - 8));
+  const left = Math.max(x + 8, Math.min(row.right - 40 - panelWidth, x + width - panelWidth - 20));
+  modePosition.value = {
+    left: left + "px", top: top + "px", width: panelWidth + "px",
+    "--mode-height": panelHeight + "px",
+    "--tip": Math.max(20, Math.min(center - top, panelHeight - 20)) + "px",
+  };
+}
+function open(which: Panel, event?: MouseEvent) {
   if (busy.value) return;
   if (!sheet.value?.open) opener = document.activeElement as HTMLElement;
+  if (which === "mode" && event?.currentTarget instanceof HTMLElement) {
+    modeAnchor = event.currentTarget;
+    positionMode();
+  }
   message.value = "";
   panel.value = which;
   nextTick(() => {
@@ -151,8 +157,7 @@ function metadata(r: Row) {
   const source = quotes.value[r.code]?.source;
   return [
     s.currencyUnits?.quoteOnly.includes(r.code) ? "仅参考汇率" : "",
-    source === "ECB" ? "欧洲央行" : source === "derived" ? "交叉汇率" : "",
-    r.date,
+    r.provenance,
     source === "ECB" && r.date && today() > r.date ? "往期参考" : "",
   ]
     .filter(Boolean)
@@ -255,7 +260,7 @@ function move(code: string, offset: number) {
         :aria-label="item.label"
         :aria-description="item.value"
         :disabled="busy"
-        @click="open(item.panel)"
+        @click="open(item.panel, $event)"
       >
         {{ item.label }}<span>{{ item.value }} <i class="arrow" /></span>
       </button>
@@ -299,6 +304,7 @@ function move(code: string, offset: number) {
         /></label>
         <button
           class="fx-item"
+          :title="metadata(r)"
           :aria-description="metadata(r)"
           @pointerdown="hold(r.code)"
           @pointerup="stop"
@@ -308,8 +314,8 @@ function move(code: string, offset: number) {
           @click="moving !== r.code && edit(r.code)"
         >
           <CurrencyFlag :code="r.code" /><span class="identity"
-            ><span>{{ name(r) }} <b v-if="r.custom">自定义</b></span
-            ><small>{{ r.code }}({{ symbol(r) }})</small></span
+            ><span>{{ r.name }} <b v-if="r.custom">自定义</b></span
+            ><small>{{ r.code }}({{ r.symbol }})</small></span
           ><span class="quote">{{ r.rate }}</span
           ><i class="arrow" />
         </button>
@@ -326,7 +332,7 @@ function move(code: string, offset: number) {
       :aria-label="
         isPicker ? '选择货币' : panel === 'edit' ? '设置汇率' : '记账时货币选择'
       "
-      :style="{ '--keyboard': keyboardInset + 'px' }"
+      :style="[{ '--keyboard': keyboardInset + 'px' }, panel === 'mode' && modePosition]"
       @close="restoreFocus"
       @cancel.prevent="dismiss"
       @click="$event.target === sheet && dismiss()"
@@ -342,13 +348,14 @@ function move(code: string, offset: number) {
           <button
             v-for="r in pickerRows"
             :key="r.code"
+            :title="metadata(r)"
             :aria-label="r.code"
-            :aria-description="[name(r), r.rate, metadata(r)].join(' · ')"
+            :aria-description="[r.name, r.rate, metadata(r)].join(' · ')"
             :disabled="busy"
             @click="choose(r.code)"
           >
             <CurrencyFlag :code="r.code" /><span class="identity"
-              >{{ name(r) }}<small>{{ r.code }}({{ symbol(r) }})</small></span
+              >{{ r.name }} <b v-if="r.custom">自定义</b><small>{{ r.code }}({{ r.symbol }})</small></span
             ><span class="quote">{{ r.rate }}</span>
           </button>
         </div>
@@ -398,7 +405,6 @@ function move(code: string, offset: number) {
         >
           {{ m }}
         </button>
-        <button class="cancel" @click="dismiss">取消</button>
       </div>
       <p v-if="message" class="failure" role="alert">{{ message }}</p>
     </dialog>
@@ -674,7 +680,6 @@ function move(code: string, offset: number) {
 :global(html:has(.fx-dialog[open])) {
   overflow: hidden;
 }
-.fx-dialog.mode,
 .fx-dialog.precision {
   inset: 50% 0 auto;
   transform: translateY(-50%);
@@ -704,10 +709,32 @@ function move(code: string, offset: number) {
   color: white;
   font-size: 17px;
 }
-.actions .cancel {
-  margin-top: 8px;
-  color: var(--fx-blue);
+.fx-dialog.mode {
+  inset: auto;
+  margin: 0;
+  border-radius: 34px;
+  background: rgba(43, 43, 45, .96);
+  overflow: visible;
+  max-height: none;
 }
+.mode::backdrop { background: rgb(0 0 0 / 18%); }
+.mode::after {
+  content: "";
+  position: absolute;
+  left: 100%;
+  top: var(--tip);
+  transform: translateY(-50%);
+  border-block: 9px solid transparent;
+  border-left: 11px solid rgba(43, 43, 45, .96);
+}
+.mode .actions {
+  box-sizing: border-box;
+  padding: 16px;
+  max-height: var(--mode-height);
+  overflow: auto;
+  border-radius: inherit;
+}
+.mode .actions button { text-align: center; background: #454547; }
 .sheet-body {
   padding: 8px 16px 16px;
 }
