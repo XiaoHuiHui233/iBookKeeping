@@ -78,7 +78,7 @@ class Workflow(unittest.TestCase):
                                f"'run build') {build};;\n*) exit 1;;\nesac\n")
                 npm.chmod(0o755)
                 env["PATH"] = str(root) + os.pathsep + env["PATH"]
-            git("add", ".", cwd=seed)
+            git("add", "--", "package.json", "package-lock.json", "ui/source", "dist/output", ".gitignore", cwd=seed)
             git("commit", "--allow-empty", "-qm", "baseline", cwd=seed)
             git("fetch", str(seed), "seed:refs/heads/dev")
             base = git("rev-parse", "dev")
