@@ -64,7 +64,10 @@ function drop(event: PointerEvent, chart: Chart) {
   <main class="statistics-settings">
     <header>
       <button aria-label="返回" @click="$emit('back')">
-        <Icon name="back" />
+        <svg class="back-glyph" viewBox="0 0 12 20" aria-hidden="true">
+          <path d="M10.5 1.5 2 10l8.5 8.5" fill="none" stroke="currentColor"
+            stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" />
+        </svg>
       </button>
       <h1>{{ titles[route] }}</h1>
       <button
@@ -75,7 +78,7 @@ function drop(event: PointerEvent, chart: Chart) {
         重置
       </button>
     </header>
-    <section v-if="route === 'statistics'">
+    <section class="preferences" v-if="route === 'statistics'">
       <label
         >自定义时间范围<input
           role="switch"
@@ -99,11 +102,11 @@ function drop(event: PointerEvent, chart: Chart) {
         图表显示设置 <Icon name="right" />
       </button>
     </section>
-    <section v-else-if="route === 'chartOrder'">
+    <section class="order" v-else-if="route === 'chartOrder'">
       <div v-for="(key, index) in chartOrder" :key="key" :data-chart="key">
         {{ charts[key] }}
         <button
-          class="handle"
+          class="sort-handle"
           :aria-label="'移动' + charts[key] + '，使用上下方向键'"
           :aria-disabled="busy"
           @pointerdown="
@@ -119,7 +122,7 @@ function drop(event: PointerEvent, chart: Chart) {
             move(key, index + 1, $event.currentTarget as HTMLElement)
           "
         >
-          ☰
+          <span aria-hidden="true"></span>
         </button>
       </div>
     </section>
@@ -141,102 +144,157 @@ function drop(event: PointerEvent, chart: Chart) {
 </template>
 <style scoped>
 .statistics-settings {
-  background: var(--bg);
-  color: var(--text);
+  --surface: #111;
+  --capsule: #1c1c1c;
+  --control: #303030;
+  --sort-row: #000;
+  --divider: #151515;
+  --ink: #fff;
+  max-width: 720px;
   min-height: 100dvh;
-  padding: 12px 16px;
+  padding: calc(12px + env(safe-area-inset-top)) 0
+    max(16px, env(safe-area-inset-bottom));
+  background: var(--surface);
+  color: var(--ink);
 }
-header {
+:global(html[data-theme="light"] .statistics-settings) {
+  --surface: #f4f4f4;
+  --capsule: #fff;
+  --control: #fff;
+  --sort-row: #fff;
+  --divider: #ddd;
+  --ink: #191919;
+}
+.statistics-settings header {
+  position: static;
   display: grid;
   grid-template-columns: 1fr auto 1fr;
   align-items: center;
+  margin: 0 16px;
+  padding: 0;
+  background: transparent;
 }
 header h1 {
   margin: 0;
-  font-size: 18px;
+  font-size: 17px;
   font-weight: 600;
-  text-align: center;
 }
 header button {
   display: grid;
   place-items: center;
   height: 44px;
-  padding: 0 16px;
-  border-radius: 999px;
-  background: var(--card);
-  color: var(--text);
+  width: 66px;
+  justify-self: end;
+  padding: 0;
+  border-radius: 22px;
+  background: var(--control);
+  box-shadow: inset 0 1px 1px #ffffff24, inset 0 -1px 1px #ffffff16;
+  color: inherit;
+  font-size: 17px;
+}
+.statistics-settings .back-glyph {
+  width: 12px;
+  height: 20px;
 }
 header button:first-child {
   justify-self: start;
   width: 44px;
-  padding: 0;
-}
-header button:last-child {
-  justify-self: end;
 }
 section {
-  margin: 20px auto;
+  padding: 0;
+  border-radius: 0;
+  background: transparent;
+  display: grid;
+  margin: 20px 16px 0;
+  gap: 20px;
 }
-section > button,
-section > label,
-section > [data-chart] {
+.preferences {
+  margin-top: 27px;
+  gap: 22.6667px;
+}
+section > * {
+  margin: 0;
   display: flex;
-  width: 100%;
-  justify-content: space-between;
   align-items: center;
-  min-height: 53px;
-  padding: 0 20px;
-  background: var(--card);
+  justify-content: space-between;
+  min-height: 55px;
+  padding: 0 18px 0 20px;
+  border-radius: 27.5px;
+  background: var(--capsule);
+  font-size: 16px;
+  font-weight: 400;
 }
-section > button,
-section > label {
-  border-radius: 999px;
+.preferences > * {
+  min-height: 52px;
+  border-radius: 26px;
 }
-section > button + *,
-section > label + * {
-  margin-top: 20px;
+.preferences svg {
+  width: 16px;
+  height: 18px;
+  margin-right: -6px;
+  color: #656565;
 }
-section > [data-chart] + [data-chart] {
-  border-top: 1px solid var(--line);
+.order {
+  gap: 0;
+  margin-inline: 0;
 }
-.handle {
+.order > div {
+  font-size: 15px;
+  position: relative;
+  padding: 0 8px 0 18px;
+  border-radius: 0;
+  background: var(--sort-row);
+}
+.order > div::after {
+  content: "";
+  position: absolute;
+  inset: auto 43px 0 20px;
+  height: 0.6667px;
+  background: var(--divider);
+}
+.sort-handle {
+  display: grid;
+  place-items: center;
   touch-action: none;
   cursor: grab;
-  color: var(--muted);
   background: transparent;
-  min-width: 44px;
-  min-height: 44px;
+  width: 44px;
+  height: 44px;
   padding: 0;
-  text-align: right;
+}
+.sort-handle span {
+  width: 21px;
+  height: 2px;
+  border-radius: 1px;
+  background: #46454a;
+  box-shadow:
+    0 -5px #46454a,
+    0 5px #46454a;
 }
 input[role="switch"] {
   appearance: none;
+  flex: none;
   margin: 0;
-  flex-shrink: 0;
-  width: 44px;
-  height: 26px;
-  min-height: 26px;
+  width: 63px;
+  height: 28px;
+  min-height: 28px;
+  padding: 2px;
   border: 0;
-  border-radius: 20px;
-  background: #777;
-  padding: 3px;
+  border-radius: 14px;
+  background: #59585d;
 }
 input[role="switch"]:checked {
-  background: #32c759;
+  background: #2fd159;
 }
-input:before {
+input::before {
   content: "";
   display: block;
-  width: 20px;
-  height: 20px;
-  border-radius: 50%;
+  width: 37px;
+  height: 24px;
+  border-radius: 12px;
   background: white;
 }
-input:checked:before {
-  transform: translateX(18px);
-}
-html[data-theme="dark"] .statistics-settings {
-  --bg: #111;
-  --card: #242424;
+input:checked::before {
+  transform: translateX(22px);
 }
 </style>
