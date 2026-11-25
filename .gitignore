@@ -61,8 +61,8 @@
 !/.gitignore
 !/AGENTS.md
 !/Dockerfile
-!/dist/assets/index-9Oj4zroX.js
-!/dist/assets/index-c7qUXFak.css
+!/dist/assets/index-D9-cpUsm.js
+!/dist/assets/index-US1NNbqp.css
 !/dist/assets/world-land-D8MPixL-.svg
 !/dist/category-art/color/三明治.png
 !/dist/category-art/color/元宵.png
@@ -6130,6 +6130,7 @@
 !/public/system-masks/退款入账.png
 !/public/system-masks/退款收入.png
 !/requirements.txt
+!/tests/asset-settings.mjs
 !/tests/statistics-settings.mjs
 !/tests/test_currency_reference.py
 !/tests/test_dev_workflow.py

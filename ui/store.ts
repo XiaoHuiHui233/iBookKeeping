@@ -113,7 +113,7 @@ export async function api(path: string, data?: unknown, method = data === undefi
   return result;
 }
 let refreshVersion = 0;
-export const usesBookState = (route:string) => ["","books","assets","valuation","calendar","settings","bookSettings"].includes(route);
+export const usesBookState = (route:string) => ["","books","assets","valuation","calendar","settings","bookSettings"].includes(route) || route.startsWith("valuation/");
 let loadedOwner = "", loadedVersion = "", loadedScope = "";
 watch(book, (id) => {
   if (loadedOwner && loadedOwner === user.value && id)
