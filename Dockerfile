@@ -36,6 +36,7 @@ COPY ledger ledger
 COPY manage.py .
 COPY ui/*Catalog.json ui/
 COPY dist dist
+USER 0:0
 RUN chmod -R a+rX /app/ledger /app/manage.py /app/ui /app/dist
 USER 1000:1000
 CMD ["python3.12","-m","gunicorn","ledger.wsgi","--bind","0.0.0.0:8000","--workers","2","--no-control-socket"]
