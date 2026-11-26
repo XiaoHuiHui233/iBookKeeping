@@ -6159,6 +6159,12 @@
 !ui/uuid.ts
 !ui/world-land.svg
 !vite.config.ts
-!dist/assets/index-d4xr1XMp.js
-!dist/assets/index-dOu4ZJv8.css
 !ui/DatabaseFiles.vue
+!dist/assets/BillMap-CZ0NXuGW.css
+!dist/assets/BillMap-ClNM6RAY.js
+!dist/assets/index-Bm50onmh.js
+!dist/assets/index-CDw0plqn.css
+!dist/assets/maplibre-gl-csp-worker-IWcPH1Lr.js
+!ui/BillMap.vue
+!ui/billMap.ts
+!ui/mapLibre.d.ts

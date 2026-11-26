@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { currencyLabel } from "./currencyCatalog";
 import {accountGroup, bookAccounts, preferences, groups as assetGroups, billVisible} from "./assetPreferences";
+import { defineAsyncComponent } from "vue";
+const BillMap = defineAsyncComponent(() => import("./BillMap.vue"));
 import LocationSettings from "./LocationSettings.vue";
 import AssetSettings from "./AssetSettings.vue";
 import { appBase } from "./appBase";
@@ -406,6 +408,7 @@ function visibleReceipt(event:Row) {
   if (event.kind === "receipt" || event.isReimbursementReceipt === true) return s.settings.showReceipts !== false;
   return event.kind !== "refund" || s.settings.showRefundReceipts !== false;
 }
+const mapEvents = computed(() => s.events.filter(e => e.book === book.value && visibleReceipt(e)));
 const searchableEvents = computed(() => {
   const accounts = new Map(s.accounts.map(a => [a.id, a.name]));
   return s.events.filter(e => e.book === book.value && visibleReceipt(e)).map(event => {
@@ -879,7 +882,7 @@ function fallbackParent() {
   if (ruleBillsPage.value) return "rules";
   if (route.value === "templateList") return "accountTemplates";
   if (["chartOrder", "chartVisibility"].includes(route.value)) return "statistics";
-  if (["accountTemplates", "profile", "password", "billImport", "billExport", "backup", "locationSettings", "billImageSettings", "statistics"].includes(route.value)) return "settings";
+  if (["accountTemplates", "profile", "password", "billImport", "billExport", "backup", "billMap", "locationSettings", "billImageSettings", "statistics"].includes(route.value)) return "settings";
   return "books";
 }
 function back() {
@@ -946,6 +949,7 @@ window.addEventListener("keydown", (e) => {
       ><button class="primary">登录</button>
     </form>
   </main>
+  <BillMap v-else-if="route === 'billMap'" :key="profileId+'/'+book" :rows="mapEvents" @back="back" />
   <LocationSettings v-else-if="route === 'locationSettings'" :key="profileId" :owner="profileId" @back="back" />
   <StatisticsSettings v-else-if="['statistics','chartOrder','chartVisibility'].includes(route)" :key="profileId" :owner="profileId" :route="route" @navigate="nav" @back="back" />
   <AssetSettings v-else-if="route === 'valuation' || route.startsWith('valuation/')" :panel="route.split('/')[1] || ''" :masked="hidden" :key="profileId+'/'+book" :owner="profileId" @open="nav('valuation/'+$event)" @back="back"/>
