@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { catalog as tagCatalog, type TagChange } from "./tagCatalog";
 import { computed, nextTick, onMounted, reactive, ref, watch } from "vue";
-import { book, fractionDigits, draftTransferTitle, names, s, today, write, reload, type Row } from "./store";
+import { multiBookEnabled, book, fractionDigits, draftTransferTitle, names, s, today, write, reload, type Row } from "./store";
 import { converted, entryCurrency, useQuotes } from "./currencyCatalog";
 import RuleTagSheet from "./RuleTagSheet.vue";
 import RuleCountDialog from "./RuleCountDialog.vue";
@@ -243,7 +243,7 @@ function toggle(key: string, n: number) {
             >
           </div>
           <div class="rule-group">
-            <button type="button" class="rule-date-row" aria-label="关联账本" @click="openPicker('book',$event)">关联账本 <span>{{ s.books.find(b => b.id === f.book)?.name }} ›</span></button>
+            <button v-if="multiBookEnabled" type="button" class="rule-date-row" aria-label="关联账本" @click="openPicker('book',$event)">关联账本 <span>{{ s.books.find(b => b.id === f.book)?.name }} ›</span></button>
             <button v-if="!transfer" type="button" class="rule-date-row" aria-label="分类" @click="openPicker('category',$event)">分类 <span><CategorySymbol v-if="f.category" :row="catalog(f.book,f.operation)[f.category]" :path="f.category" /> {{ categoryLabel(catalog(f.book,f.operation),f.category || '') }} ›</span></button>
           </div>
           <div class="rule-group">

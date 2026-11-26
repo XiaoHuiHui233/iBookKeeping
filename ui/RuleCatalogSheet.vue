@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ref, watch } from "vue";
-import { s, type Row } from "./store";
+import { selectableBooks, s, type Row } from "./store";
 import EntryCategories from "./EntryCategories.vue";
 import { useRulePicker } from "./useRulePicker";
 const props = defineProps<{ mode: "book" | "category"; draft: Row; retained?: string }>();
@@ -57,7 +57,7 @@ function apply(value: string | number) {
     <div class="sheet-choices">
       <template v-if="mode === 'book'">
         <button
-          v-for="b in s.books"
+          v-for="b in selectableBooks"
           :key="b.id"
           class="book-choice"
           :aria-pressed="draft.book === b.id"

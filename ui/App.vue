@@ -38,7 +38,7 @@ import { computed, provide, nextTick, onMounted, ref, watch } from "vue";
 import {
   s,
   profileId,
-  usesBookState,
+  usesBookState, multiBookEnabled, savingsEnabled,
   book,
   day,
   month,
@@ -90,9 +90,28 @@ const tabs = {
     refundSettings: "退款设置",
   };
 
-const hostTools = [["账本管理", "bookSettings", "book"], ["房贷管理", "mortgages", "bank"], ["迁移历史", "history", "clock"]];
+const visibleTabs = computed(() => Object.fromEntries(Object.entries(tabs).filter(([key]) => key !== "savings" || savingsEnabled.value)));
+const featurePending = ref(false);
+const featureError = ref("");
+function isFeature(key: string) {
+  return key === "multiBookEnabled" || key === "savingsEnabled";
+}
+function featureValue(key: string) {
+  return key === "multiBookEnabled" ? multiBookEnabled.value : savingsEnabled.value;
+}
+async function toggleFeature(key: string) {
+  if (featurePending.value) return;
+  const owner = profileId.value;
+  featurePending.value = true;
+  featureError.value = "";
+  try { await write("settings", {owner, [key]: !featureValue(key)}); }
+  catch (e) { if (profileId.value === owner) featureError.value = e instanceof Error ? e.message : "保存失败"; }
+  finally { featurePending.value = false; }
+}
+const hostTools = computed(() => [["账本管理", "bookSettings", "book"], ["房贷管理", "mortgages", "bank"], ["迁移历史", "history", "clock"]].filter(([, route]) => route !== "bookSettings" || multiBookEnabled.value || !s.books.length));
 function chooseSetting(destination: string) {
-  if (destination === "categories") manageCategories.value = true;
+  if (isFeature(destination)) void toggleFeature(destination);
+  else if (destination === "categories") manageCategories.value = true;
   else push(destination);
 }
 const templateHelp=ref<HTMLDialogElement>();
@@ -100,6 +119,10 @@ const ruleHelp=ref<HTMLDialogElement>();
 const manageCategories=ref(false);
 function routeFromHash() {
   const path = location.hash.slice(1);
+  if (path === "savings" && !savingsEnabled.value) {
+    history.replaceState(null, "", "#books");
+    return "books";
+  }
   if (path.startsWith("valuation/") && !/^valuation\/(accountOrder|groups|expense|income)$/.test(path)) {
     history.replaceState(history.state, "", "#valuation");
     return "valuation";
@@ -195,6 +218,7 @@ window.addEventListener("pageshow", (event) => {
 document.addEventListener("visibilitychange", refreshVisible);
 window.setInterval(refreshVisible, 30000);
 function nav(k: string) {
+  if (k === "savings" && !savingsEnabled.value) k = "books";
   if (k === "settings" && route.value === k) return;
   if (k in tabs) {
     keyword.value = "";
@@ -216,12 +240,31 @@ function openCalendar() {
   calendar.value = true;
   window.scrollTo(0, 0);
 }
-window.addEventListener("hashchange", () => {
+function syncLocation() {
   calendar.value = location.hash === "#calendar";
   route.value = routeFromHash();
   menu.value = false;
   editor.value = "";
   detail.value = undefined;
+}
+window.addEventListener("hashchange", syncLocation);
+window.addEventListener("popstate", syncLocation);
+watch(savingsEnabled, enabled => {
+  if (!enabled && route.value === "savings") syncLocation();
+});
+const bookReset = ref(0);
+watch(book, (_, previous) => {
+  if (previous && !multiBookEnabled.value) {
+    bookReset.value++;
+    editor.value = "";
+    detail.value = undefined;
+    seed.value = {};
+    deletion.value = undefined;
+    manageCategories.value = false;
+    accountId.value = undefined;
+    projectId.value = undefined;
+    menu.value = false;
+  }
 });
 function open(k: string, data: Row = {}) {
   editor.value = k;
@@ -602,7 +645,7 @@ function saveBackup() {
 const rootTab = computed(
   () => route.value in tabs && !(route.value === "books" && calendar.value),
 );
-const symbols = {
+const symbols: Record<string, string> = {
   books: "book",
   assets: "layers",
   savings: "drop",
@@ -833,22 +876,22 @@ window.addEventListener("keydown", (e) => {
   <StatisticsSettings v-else-if="['statistics','chartOrder','chartVisibility'].includes(route)" :key="profileId" :owner="profileId" :route="route" @navigate="push" @back="historyBackStatistics" />
   <AssetSettings v-else-if="route === 'valuation' || route.startsWith('valuation/')" :panel="route.split('/')[1] || ''" :masked="hidden" :key="profileId+'/'+book" :owner="profileId" @open="push('valuation/'+$event)" @back="back"/>
   <CurrencySettings v-else-if="route === 'currencySettings'" :key="profileId" :owner="profileId" @back="back" />
-  <InstallmentManagement v-else-if="route === 'installments'" :key="profileId" @back="back" @transaction="detail = $event"/>
+  <InstallmentManagement v-else-if="route === 'installments'" :key="[profileId,bookReset].join('/')" @back="back" @transaction="detail = $event"/>
   <TagManagement v-else-if="route === 'taxonomy'" :key="profileId + '/' + book" :owner="profileId" :book="book" @back="back" />
   <PersonalProfile v-else-if="route === 'profile' || route === 'password'" :key="route + profileId" :focus-password="focusProfilePassword" :display-name="displayName" @rename="rename" :owner="profileId" :avatar-url="avatarUrl" @avatar="setAvatar" @back="back" @logout="user = ''; detail = undefined; editor = ''; nav('books')" />
   <template v-else
     ><nav v-if="tablet" class="ipad-rail" aria-label="侧栏导航" :inert="!!editor || !!detail">
       <button class="avatar" aria-label="打开设置" data-menu-trigger @click="push('settings')"><img v-if="avatarUrl" :src="avatarUrl" alt=""/><Icon v-else name="user"/></button>
-      <button v-for="(label,k) in {...tabs,settings:'设置'}" :aria-current="(route in tabs ? route : 'settings') === k ? 'page' : undefined" @click="nav(k)">
+      <button v-for="(label,k) in {...visibleTabs,settings:'设置'}" :aria-current="(route in tabs ? route : 'settings') === k ? 'page' : undefined" @click="nav(k)">
         <Icon :name="({books:'ledgerBook',assets:'assetStack',savings:'savingsDrop',reports:'bars',settings:'settings'})[k]"/>{{ label }}
       </button>
       <div class="rail-actions"><button aria-label="刷新数据" @click="refreshVisible">↻</button><button v-if="ledgerPage" aria-label="更多" data-menu-trigger aria-haspopup="dialog" :aria-expanded="menu === 'ledger'" @click="toggleMenu('ledger', $event)"><Icon name="more"/></button></div>
     </nav><nav v-else-if="rootTab && !editor && !detail" class="tabs bottom-tabs"
-      :style="{ '--tab-index': Object.keys(tabs).indexOf(route) }"
+      :style="{ '--tab-index': Object.keys(visibleTabs).indexOf(route), '--tab-count': Object.keys(visibleTabs).length }"
       aria-label="主导航">
       <span class="tab-track" aria-hidden="true"><i /></span>
       <button
-        v-for="(name, k) in tabs"
+        v-for="(name, k) in visibleTabs"
         :key="k"
         :class="{ active: route === k }"
         :aria-current="route === k ? 'page' : undefined"
@@ -857,7 +900,7 @@ window.addEventListener("keydown", (e) => {
         <Icon :name="symbols[k]" />{{ name }}
       </button>
     </nav>
-    <main :class="['page', route]" :inert="!!editor || !!detail">
+    <main :key="bookReset" :class="['page', route]" :inert="!!editor || !!detail">
       <header v-if="!route.startsWith('budget') && !['billImport','billExport','claims','claimSettings'].includes(route)" class="topline">
         <button v-if="!rootTab" class="round" aria-label="返回" @click="back">
           <Icon name="back" />
@@ -1297,10 +1340,13 @@ window.addEventListener("keydown", (e) => {
             <section v-for="items in settingsGroups" :key="items[0][0]" class="settings-menu-group">
               <button v-for="[label, destination, icon] in items" :key="label" :title="destination ? undefined : '此设置暂未开放'"
                 :class="{ 'refund-menu-link': destination === 'refundSettings' }"
-                :disabled="!destination || (!book && ['categories','budget'].includes(destination))" @click="chooseSetting(destination)">
+                :role="isFeature(destination) ? 'switch' : undefined"
+                :aria-checked="isFeature(destination) ? featureValue(destination) : undefined"
+                :disabled="!destination || (isFeature(destination) && featurePending) || (!book && ['categories','budget'].includes(destination))" @click="chooseSetting(destination)">
                 <Icon :name="icon"/>{{ label }}
               </button>
             </section>
+            <p v-if="featureError" role="alert">{{ featureError }}</p>
             <h3 class="host-tools-title" id="host-tools-title">自托管工具</h3>
             <section class="settings-menu-group" aria-labelledby="host-tools-title">
               <button v-for="[label, destination, icon] in hostTools" :key="destination" @click="push(destination)">
@@ -1331,8 +1377,8 @@ window.addEventListener("keydown", (e) => {
       </section>
 
       <section v-else-if="route === 'bookSettings'">
-        <button @click="open('book')">新建账本</button>
-        <label v-if="s.books.length > 1">切换账本<select v-model="book"><option v-for="b in s.books" :key="b.id" :value="b.id">{{ b.name }}</option></select></label>
+        <button v-if="multiBookEnabled || !s.books.length" @click="open('book')">新建账本</button>
+        <label v-if="multiBookEnabled && s.books.length > 1">切换账本<select v-model="book"><option v-for="b in s.books" :key="b.id" :value="b.id">{{ b.name }}</option></select></label>
         <p v-else>当前账本：{{ s.books.find(b => b.id === book)?.name || "未创建" }}</p>
       </section>
       <BillFiles v-else-if="route === 'billImport' || route === 'billExport'" :key="route + profileId" :owner="profileId" :importing="route === 'billImport'" @back="back" />
