@@ -16,7 +16,7 @@ async function check(name, scenario, viewport = {width:393,height:852}) {
     assert.equal(hostname,'fixture.test');
     const path = pathname.replace(/^\/ibookkeeping\//,'/');
     if (!path.startsWith('/api/')) return route.fulfill({path:resolve(dist, path.slice(1) || 'index.html')});
-    if (route.request().method() !== 'GET' && !['/api/v1/assetSummary', '/api/v1/credit'].includes(path)) writes.push(path);
+    if (route.request().method() !== 'GET' && !['/api/v1/assetSummary', '/api/v1/credit', '/api/v1/report'].includes(path)) writes.push(path);
     const data = {session:{user:'demo',profileId:7},state,'state-version':{version:'1'},month:{rows:[],days:{},after:null}};
     return route.fulfill({json:data[path.split('/').at(-1)] ?? {}});
   });
@@ -29,6 +29,20 @@ async function check(name, scenario, viewport = {width:393,height:852}) {
   catch(e){failures++; console.error('FAIL',name,page.url(),e.message);}
   finally {await page.close();}
 }
+const plus = page => page.getByRole('button',{name:'记一笔',exact:true});
+async function holdPlus(page, mode = 'stay') {
+  await expect(plus(page)).toBeVisible();
+  const r=await plus(page).boundingBox(), x=r.x+r.width/2, y=r.y+r.height/2;
+  const cdp=await page.context().newCDPSession(page);
+  try {
+    await cdp.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x,y}]});
+    if(mode==='move') await cdp.send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:[{x:x-38,y:y-45}]});
+    if(mode==='cancel') await cdp.send('Input.dispatchTouchEvent',{type:'touchCancel',touchPoints:[]});
+    await page.waitForTimeout(720);
+    if(mode!=='cancel') await cdp.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
+  } finally {await cdp.detach();}
+}
+
 try {
   await check('从设置直达、进模板管理后，连续返回逐级退到首页',async ({page, origin, tap, hash, back, title})=>{
     await page.goto(origin+'#settings');await title('设置');
@@ -58,9 +72,26 @@ try {
       await back();await hash(parent);
     }
     assert.equal(await page.evaluate(()=>history.length),length);
-    await tap('快捷模板');await hash('templateList');
+    await holdPlus(page);await hash('templateList');
     await page.reload();await back();await hash('books');
     await page.goForward();await hash('templateList');await page.goBack();await hash('books');
+  });
+  for(const [label, viewport] of [['手机',{width:393,height:852}],['iPad',{width:1194,height:834}]]) {
+    await check(label+'：长按加号只打开选择模板，返回后短按是普通记账',async ({page, origin, hash, back, title})=>{
+      await page.goto(origin+'#books');
+      await holdPlus(page);await hash('templateList');await title('选择模板');
+      await expect(page.locator('.entry-sheet')).toHaveCount(0);
+      await expect(page.getByRole('button',{name:'快捷模板',exact:true})).toHaveCount(0);
+      await back();await hash('books');
+      await expect(page.getByRole('button',{name:'快捷模板',exact:true})).toHaveCount(0);
+      await plus(page).tap();await expect(page.locator('.entry-sheet')).toBeVisible();await hash('books');
+    }, viewport);
+  }
+  await check('滑动或取消手势不打开选择模板或记账',async ({page, origin, hash})=>{
+    await page.goto(origin+'#books');
+    for (const gesture of ['move','cancel']) {
+      await holdPlus(page,gesture);await hash('books');await expect(page.locator('.entry-sheet')).toHaveCount(0);
+    }
   });
   await check('iPad 规则分栏恢复头像入口，重复点设置头像不叠历史',async ({page, origin, tap, hash, back})=>{
     await page.goto(origin+'#rules');
