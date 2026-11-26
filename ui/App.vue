@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { currencyLabel } from "./currencyCatalog";
 import {accountGroup, bookAccounts, preferences, groups as assetGroups, billVisible} from "./assetPreferences";
+import LocationSettings from "./LocationSettings.vue";
 import AssetSettings from "./AssetSettings.vue";
 import { appBase } from "./appBase";
 import { appearance as systemAppearance, defaultAppearance } from "./systemAppearance";
@@ -131,6 +132,7 @@ function routeFromHash() {
   return path === "calendar" ? "books" : path || "books";
 }
 const route = ref(routeFromHash()),
+  editorGeneration = ref(0),
   editor = ref(""),
   seed = ref<Row>({}),
   detail = ref<Row>(),
@@ -268,6 +270,7 @@ watch(book, (_, previous) => {
   }
 });
 function open(k: string, data: Row = {}) {
+  editorGeneration.value++;
   editor.value = k;
   seed.value = data;
   error.value = "";
@@ -815,7 +818,7 @@ function back() {
   else if (calendar.value) {
     if (history.state?.from) history.back();
     else nav("books");
-  } else if (["profile", "password", "billImport", "billExport"].includes(route.value) && history.state?.from !== "settings") nav("settings");
+  } else if (["profile", "password", "billImport", "billExport", "locationSettings"].includes(route.value) && history.state?.from !== "settings") nav("settings");
   else if (ruleBillsPage.value && !history.state?.from) nav("rules");
   else if (!rootTab.value) {
     if (history.state?.from) history.back();
@@ -874,6 +877,7 @@ window.addEventListener("keydown", (e) => {
       ><button class="primary">登录</button>
     </form>
   </main>
+  <LocationSettings v-else-if="route === 'locationSettings'" :key="profileId" :owner="profileId" @back="back" />
   <StatisticsSettings v-else-if="['statistics','chartOrder','chartVisibility'].includes(route)" :key="profileId" :owner="profileId" :route="route" @navigate="push" @back="historyBackStatistics" />
   <AssetSettings v-else-if="route === 'valuation' || route.startsWith('valuation/')" :panel="route.split('/')[1] || ''" :masked="hidden" :key="profileId+'/'+book" :owner="profileId" @open="push('valuation/'+$event)" @back="back"/>
   <CurrencySettings v-else-if="route === 'currencySettings'" :key="profileId" :owner="profileId" @back="back" />
@@ -1461,7 +1465,7 @@ window.addEventListener("keydown", (e) => {
       <button :disabled="deleting" @click="confirmDeletion">确定删除</button></div>
   </dialog>
   <RuleEditor v-if="['rule','editRule'].includes(editor)" :rule="editor==='editRule'?seed:undefined" :owner="profileId" @close="editor=''" />
-  <Editor v-else-if="editor" :key="editor" @template-saved="editor=''; if ($event && s.settings.templateReturnHome) nav('books')" @fresh="open('entry')" :owner="profileId" :action="editor" :seed="seed" @close="editor = ''" />
+  <Editor v-else-if="editor" :key="profileId + '/' + editorGeneration" @template-saved="editor=''; if ($event && s.settings.templateReturnHome) nav('books')" @fresh="open('entry')" :owner="profileId" :action="editor" :seed="seed" @close="editor = ''" />
 </template>
 
 <style scoped>

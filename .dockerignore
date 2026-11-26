@@ -1,6 +1,6 @@
 **
-!dist/assets/index-7eCe3W2T.js
-!dist/assets/index-IpAGaJPV.css
+!dist/assets/index-DJHxzx0z.js
+!dist/assets/index-dmrDL37B.css
 !dist/assets/world-land-D8MPixL-.svg
 !dist/category-art/color/三明治.png
 !dist/category-art/color/元宵.png
@@ -6094,6 +6094,7 @@
 !ui/LedgerCategory.vue
 !ui/LedgerMenu.vue
 !ui/LedgerRow.vue
+!ui/LocationSettings.vue
 !ui/Mortgages.vue
 !ui/PersonalProfile.vue
 !ui/PlaceMap.vue

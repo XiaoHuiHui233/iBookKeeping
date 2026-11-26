@@ -33,6 +33,11 @@ export const s = reactive<State>({
   savings: [],
   settings: {},
 });
+export const locationPreferences = computed(() => ({
+  enabled: s.settings.location?.enabled !== false,
+  auto: s.settings.location?.auto === true,
+  display: s.settings.location?.display === true,
+}));
 export const profileId = ref(0),
   book = ref(0),
   currency = ref("CNY"),
@@ -156,7 +161,7 @@ export async function write(
   key: string = randomUUID(),
 ) {
   const result = await api("write", { action, data, key });
-  await reload(false, data.multiBookEnabled !== undefined || data.savingsEnabled !== undefined || data.statistics || ["assetPreferences","deleteTemplate","saveTemplate","postTemplate"].includes(action) || action==="currencyPrefs" || action==="exchangeRate" || action==="manageBudget" || action==="tag" || data.tagVersion ? data.owner : undefined);
+  await reload(false, (action === "settings" && data.location) || data.multiBookEnabled !== undefined || data.savingsEnabled !== undefined || data.statistics || ["assetPreferences","deleteTemplate","saveTemplate","postTemplate"].includes(action) || action==="currencyPrefs" || action==="exchangeRate" || action==="manageBudget" || action==="tag" || data.tagVersion ? data.owner : undefined);
   return result;
 }
 export function download(data: unknown, name: string) {
