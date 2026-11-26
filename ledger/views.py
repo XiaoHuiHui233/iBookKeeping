@@ -39,7 +39,7 @@ def api(request, path):
         if not request.user.is_authenticated:
             return JsonResponse(dict(error="请先登录"), status=401)
         user = request.user
-        if path in ("state", "state-version") and "owner" in request.GET:
+        if path in ("state", "state-version", "backup", "restore") and "owner" in request.GET:
             require(request.GET["owner"] == str(user.pk), "登录账户已切换")
         if request.method == "GET" and path == "state-version":
             from .models import Command

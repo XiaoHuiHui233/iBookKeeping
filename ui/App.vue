@@ -21,6 +21,7 @@ import RuleList from "./RuleList.vue";
 import TagManagement from "./TagManagement.vue";
 import RuleEditor from "./RuleEditor.vue";
 import "./rules.css";
+import DatabaseFiles from "./DatabaseFiles.vue";
 import BillFiles from "./BillFiles.vue";
 import { iconForAccount, iconForPlan } from "./iconTokens";
 import { phoneSavingTitles, usePhoneSavingsWidth } from "./savingTitles";
@@ -51,7 +52,6 @@ import {
   api,
   write,
   reload,
-  download,
   fmt,
   names,
   acct,
@@ -627,25 +627,6 @@ async function act(action: string, data: Row) {
     feedback.value = "已保存";
   });
 }
-function restoreBackup(ev: Event) {
-  const input = ev.target as HTMLInputElement;
-  const file = input.files?.[0];
-  if (file)
-    run(async () => {
-      const r = await api("restore", JSON.parse(await file.text()));
-      await reload();
-      feedback.value = "已处理 " + r.count + " 条记录";
-    });
-  input.value = "";
-}
-function saveBackup() {
-  run(async () =>
-    download(
-      await api("backup"),
-      "backup-" + today() + ".json",
-    ),
-  );
-}
 const rootTab = computed(
   () => route.value in tabs && !(route.value === "books" && calendar.value),
 );
@@ -898,7 +879,7 @@ function fallbackParent() {
   if (ruleBillsPage.value) return "rules";
   if (route.value === "templateList") return "accountTemplates";
   if (["chartOrder", "chartVisibility"].includes(route.value)) return "statistics";
-  if (["accountTemplates", "profile", "password", "billImport", "billExport", "locationSettings", "billImageSettings", "statistics"].includes(route.value)) return "settings";
+  if (["accountTemplates", "profile", "password", "billImport", "billExport", "backup", "locationSettings", "billImageSettings", "statistics"].includes(route.value)) return "settings";
   return "books";
 }
 function back() {
@@ -1476,10 +1457,7 @@ window.addEventListener("keydown", (e) => {
         <p v-else>当前账本：{{ s.books.find(b => b.id === book)?.name || "未创建" }}</p>
       </section>
       <BillFiles v-else-if="route === 'billImport' || route === 'billExport'" :key="route + profileId" :owner="profileId" :importing="route === 'billImport'" @back="back" />
-      <section v-else-if="route === 'backup'">
-        <button @click="saveBackup()">完整备份</button>
-        <label>恢复完整备份（仅空用户）<input type="file" accept=".json" @change="restoreBackup($event)"/></label>
-      </section></main
+      <DatabaseFiles v-else-if="route === 'backup'" :key="profileId" :owner="profileId" /></main
   ></template>
   <div v-if="detail">
     <dialog
