@@ -121,7 +121,7 @@ export const multiBookEnabled = computed(() => s.settings.multiBookEnabled === t
 export const savingsEnabled = computed(() => s.settings.savingsEnabled ?? true);
 export const selectableBooks = computed(() => multiBookEnabled.value ? s.books : s.books.slice(0, 1));
 let refreshVersion = 0;
-export const usesBookState = (route:string) => ["","books","assets","valuation","calendar","settings","bookSettings"].includes(route) || route.startsWith("valuation/");
+export const usesBookState = (route:string) => ["","books","assets","valuation","calendar","billMap","settings","bookSettings"].includes(route) || route.startsWith("valuation/");
 let loadedOwner = "", loadedVersion = "", loadedScope = "";
 watch(book, (id) => {
   if (loadedOwner && loadedOwner === user.value && id)

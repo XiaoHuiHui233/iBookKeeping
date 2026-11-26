@@ -11,7 +11,7 @@ export const settingsMenuOrder: Entry[][] = [
   [['资产设置', 'valuation', 'wallet'], ['统计设置', 'statistics', 'bars'], ['模板设置', 'accountTemplates', 'layers'],
    ['退款设置', 'refundSettings', 'refundArrow'], ['多账本功能', 'multiBookEnabled', 'book'], ['存钱功能', 'savingsEnabled', 'drop'],
    ['记账位置', 'locationSettings', 'travel'], ['账单图片', 'billImageSettings', 'camera'], ['时间设置', '', 'clock']],
-  [['记账地图', '', 'grid']],
+  [['记账地图', 'billMap', 'grid']],
   [['备份与恢复', 'backup', 'download']],
   [['外观', 'theme', 'settings']],
 ];

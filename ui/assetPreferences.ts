@@ -1,3 +1,4 @@
+import { computed } from "vue";
 import { accountGroups } from "./accountTemplates";
 import { iconForAccount } from "./iconTokens";
 import { s, type Row } from "./store";
@@ -60,6 +61,7 @@ export function bookAccounts(book: number, choose = false) {
     .sort((a, b) => rank(a.id) - rank(b.id));
 }
 
+const hiddenAccountIds = computed(() => new Set(s.accounts.filter(account => account.visible === false).map(account => account.id)));
 export function billVisible(e: Row) {
   const prefs = preferences(e.book);
   return (
@@ -67,7 +69,7 @@ export function billVisible(e: Row) {
     prefs.hiddenBills ||
     e.postings.every(
       ([id]: number[]) =>
-        s.accounts.find((a) => a.id === id)?.visible !== false,
+        !hiddenAccountIds.value.has(id),
     )
   );
 }
