@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { appBase } from "./appBase";
 import { onMounted, ref } from "vue";
-import { api } from "./store";
+import { api, profileId, reload, s } from "./store";
 
 const props = defineProps<{ event: number }>();
 const path = "receipts/" + props.event;
@@ -23,8 +23,9 @@ async function upload(event: Event) {
     const bytes = new Uint8Array(await file.arrayBuffer());
     let binary = "";
     for (const byte of bytes) binary += String.fromCharCode(byte);
-    await api(path, { name: file.name, data: btoa(binary) });
+    await api(path, { owner: profileId.value, name: file.name, data: btoa(binary) });
     await refresh();
+    await reload();
   } catch (err) {
     message.value = String(err);
   } finally {
@@ -36,8 +37,9 @@ async function remove(hash: string) {
   busy.value = true;
   message.value = "";
   try {
-    await api(path + "/" + hash, {});
+    await api(path + "/" + hash + "?owner=" + profileId.value, {});
     await refresh();
+    await reload();
   } catch (err) {
     message.value = String(err);
   } finally {
@@ -58,7 +60,7 @@ onMounted(async () => {
 <template>
   <section>
     <h3>凭证附件</h3>
-    <label
+    <label v-if="s.settings.billImagesEnabled !== false"
       >添加附件（每份最多 512 KiB）<input
         type="file"
         :disabled="busy"

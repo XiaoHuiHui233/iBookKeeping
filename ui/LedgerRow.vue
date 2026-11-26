@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { tablet } from "./appearance";
 import LedgerCategory from "./LedgerCategory.vue";
-import { acct, fmt, locationPreferences, type Row } from "./store";
+import { acct, fmt, locationPreferences, profileId, s, type Row } from "./store";
+import { appBase } from "./appBase";
 import { computed, ref } from "vue";
 const props = defineProps<{
   event: Row;
@@ -113,6 +114,10 @@ const actions = [
           >
         </small>
       </LedgerCategory>
+      <img v-if="s.settings.showBillImages === true && event.imageReceipt" class="bill-thumbnail"
+        :src="`${appBase}api/v1/receipts/${event.id}/${event.imageReceipt}?owner=${profileId}&thumbnail=1`"
+        alt="账单图片" loading="lazy" width="38" height="38"
+        @error="(e) => (e.target as HTMLImageElement).hidden = true" />
       <span class="amount"
         >{{ fmt(event.postings[0]?.[1] ?? event.income - event.expense, event.currency)
         }}<template v-if="showDateAndCurrency || showTags"> {{ event.currency }}</template>
@@ -135,6 +140,7 @@ const actions = [
   </div>
 </template>
 <style scoped>
+.bill-thumbnail { flex: none; object-fit: cover; border-radius: 6px; }
 .swipe-row {
   position: relative;
   overflow: hidden;

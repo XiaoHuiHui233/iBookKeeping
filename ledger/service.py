@@ -16,7 +16,9 @@ from .transfers import without_category
 REFUND_DEFAULTS = {"refundEnabled": True, "showRefundReceipts": True}
 TEMPLATE_DEFAULTS = {"templatesEnabled": True, "templateReturnHome": True}
 FEATURE_DEFAULTS = {"multiBookEnabled": False, "savingsEnabled": True}
-OWNER_SETTING_FLAGS = ("claims", "allClaims", "showReceipts", *REFUND_DEFAULTS, *TEMPLATE_DEFAULTS, *FEATURE_DEFAULTS)
+BILL_IMAGE_DEFAULTS = {"billImagesEnabled": True, "showBillImages": False}
+OWNER_SETTING_FLAGS = ("claims", "allClaims", "showReceipts", *REFUND_DEFAULTS,
+                       *TEMPLATE_DEFAULTS, *FEATURE_DEFAULTS, *BILL_IMAGE_DEFAULTS)
 SETTING_FLAGS = ("recurring", *OWNER_SETTING_FLAGS)
 
 

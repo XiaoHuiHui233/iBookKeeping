@@ -3,6 +3,9 @@ import hashlib
 import json
 import re
 import unicodedata
+from io import BytesIO
+
+from PIL import Image, ImageOps, UnidentifiedImageError
 
 from django.db import transaction
 from django.db.models import Sum
@@ -15,6 +18,42 @@ from .service import DEFAULT_BOOK, apply, has_ledger_files, initial, locked_ledg
 FILE_LIMIT = 512 * 1024
 OWNER_LIMIT = 1024 * 1024
 COUNT_LIMIT = 32
+IMAGE_EXTENSIONS = r"\.(png|jpe?g|webp|gif|avif|heic|heif|bmp|tiff?|svg|ico)$"
+PREVIEW_FORMATS = ("PNG", "JPEG", "WEBP", "GIF", "AVIF", "BMP", "TIFF", "ICO")
+
+
+def image_candidates(owner):
+    if owner is None:
+        return {}
+    result = {}
+    for event, digest in Receipt.objects.filter(
+        ledger__owner=owner, name__iregex=IMAGE_EXTENSIONS,
+    ).order_by("event", "pk").values_list("event", "digest"):
+        result.setdefault(event, digest)
+    return result
+
+
+def image_content(data):
+    try:
+        with Image.open(BytesIO(data)):
+            return True
+    except (Image.DecompressionBombError, Image.DecompressionBombWarning):
+        return True
+    except (UnidentifiedImageError, OSError, ValueError, SyntaxError):
+        return False
+
+
+def thumbnail(data):
+    try:
+        with Image.open(BytesIO(data), formats=PREVIEW_FORMATS) as image:
+            if image.width * image.height > 16_000_000:
+                return None
+            image.thumbnail((192, 192))
+            output = BytesIO()
+            ImageOps.exif_transpose(image).convert("RGBA").save(output, format="PNG")
+            return output.getvalue()
+    except (OSError, ValueError, SyntaxError, Image.DecompressionBombError, Image.DecompressionBombWarning):
+        return None
 
 
 def insert(ledger, event, name, encoded, expected=None):
@@ -33,6 +72,8 @@ def insert(ledger, event, name, encoded, expected=None):
     )
     data = base64.b64decode(encoded, validate=True)
     require(0 < len(data) <= FILE_LIMIT, "附件为空或过大")
+    if expected is None and ledger.state.get("settings", {}).get("billImagesEnabled") is False:
+        require(not (re.search(IMAGE_EXTENSIONS, name, re.IGNORECASE) or image_content(data)), "账单图片已关闭")
     digest = hashlib.sha256(data).hexdigest()
     require(expected is None or expected == digest, "附件校验失败")
     rows = Receipt.objects.filter(ledger=ledger)
@@ -85,10 +126,15 @@ def receipts(request, event, digest=None):
         row = rows.filter(digest=digest).first()
         if not row:
             return JsonResponse({"error": "附件不存在"}, status=404)
-        response = HttpResponse(
-            bytes(row.content), content_type="application/octet-stream"
-        )
-        response["Content-Disposition"] = 'attachment; filename="receipt.bin"'
+        data = bytes(row.content)
+        if request.GET.get("thumbnail") == "1":
+            preview = thumbnail(data)
+            if preview is None:
+                return JsonResponse({"error": "此附件无法预览"}, status=404)
+            response = HttpResponse(preview, content_type="image/png")
+        else:
+            response = HttpResponse(data, content_type="application/octet-stream")
+            response["Content-Disposition"] = 'attachment; filename="receipt.bin"'
         response["Content-Security-Policy"] = "default-src 'none'; sandbox"
         response["X-Content-Type-Options"] = "nosniff"
         return response
@@ -99,11 +145,13 @@ def receipts(request, event, digest=None):
         return JsonResponse({}, status=200 if deleted else 404)
     try:
         payload = json.loads(request.body)
+        require(isinstance(payload, dict), "附件格式无效")
         require(payload.get("owner", request.user.pk) == request.user.pk, "登录账户已切换")
         row = insert(ledger, event, payload["name"], payload["data"])
         return JsonResponse(metadata(row))
-    except (ValueError, TypeError, KeyError):
-        return JsonResponse({"error": "附件无效或超过容量限制"}, status=400)
+    except (ValueError, TypeError, KeyError) as error:
+        message = str(error) if str(error) == "账单图片已关闭" else "附件无效或超过容量限制"
+        return JsonResponse({"error": message}, status=400)
 
 
 @transaction.atomic

@@ -57,6 +57,16 @@ class ReferenceTest(unittest.TestCase):
             ("currencyPrefs", payload()),
         ]
 
+    def test_bill_images_settings_replay(self):
+        self.assertEqual(service.BILL_IMAGE_DEFAULTS, {"billImagesEnabled": True, "showBillImages": False})
+        commands = [("settings", {"billImagesEnabled": False, "showBillImages": True}),
+                    ("settings", {"showBillImages": False})]
+        result = replay(commands)["settings"]
+        self.assertIs(result["billImagesEnabled"], False)
+        self.assertIs(result["showBillImages"], False)
+        with self.assertRaises(ValueError):
+            service.mutate(service.initial(), "settings", {"showBillImages": "true"})
+
     def test_history_and_replay(self):
         other = replay(self.commands[:-1])
         state = json.loads(json.dumps(replay(self.commands)))

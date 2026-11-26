@@ -58,6 +58,9 @@ def posting_rows(state, rows, owner):
         for ordinal, term in enumerate(plan["rows"], 1)
         if term["posted"]
     }
+    from .attachments import image_candidates
+
+    images = image_candidates(owner) if state["settings"].get("showBillImages") is True else {}
     migrated = historical_terms(rows, owner)
     adjusted = latest_adjustments(state)
     linked = linked_events(state)
@@ -104,6 +107,8 @@ def posting_rows(state, rows, owner):
                 ],
             }
         row = {**row, **action_flags(row)}
+        if row["id"] in images:
+            row["imageReceipt"] = images[row["id"]]
         result.append({**row, "postingLabels": labels} if labels else row)
     return result
 

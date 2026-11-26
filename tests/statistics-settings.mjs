@@ -47,6 +47,10 @@ try {
       events: [],
       settings: { tags: [] },
     };
+    const sha = 'a'.repeat(64);
+    const bill = { id: 41, book: 1, kind: 'expense', currency: 'CNY', date: '2026-04-15', expense: 900, income: 0, postings: [], tags: [], category: '测试支出' };
+    let includeBill = false;
+    let thumbnailRequests = 0;
     let version = 0;
     await page.route("**/*", async (route) => {
       const url = new URL(route.request().url());
@@ -69,6 +73,12 @@ try {
         const { action, data } = route.request().postDataJSON();
         assert.equal(action, "settings");
         assert.equal(data.owner, 7);
+        if ("billImagesEnabled" in data || "showBillImages" in data) {
+          const { owner, ...changes } = data;
+          Object.assign(state.settings, changes);
+          version++;
+          return route.fulfill({ json: { id: 0 } });
+        }
         const prefs = (state.settings.statistics ??= {});
         Object.assign(prefs, {
           ...data.statistics,
@@ -77,10 +87,18 @@ try {
         version++;
         return route.fulfill({ json: { id: 0 } });
       }
-      if (endpoint === "month")
-        return route.fulfill({
-          json: { rows: [], days: {}, expense: 0, income: 0, received: 0 },
-        });
+      if (endpoint === sha) {
+        assert.equal(url.searchParams.get('owner'), '7');
+        assert.equal(url.searchParams.get('thumbnail'), '1');
+        thumbnailRequests++;
+        return route.fulfill({contentType: 'image/png', body: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aD9kAAAAASUVORK5CYII=', 'base64')});
+      }
+      if (['assetSummary','credit'].includes(endpoint)) return route.fulfill({json: {}});
+      if (endpoint === "month") return route.fulfill({json: {
+        rows: includeBill ? [{...bill, imageReceipt: sha}] : [],
+        days: includeBill ? {[bill.date]: {expense: 900, income: 0}} : {},
+        expense: includeBill ? 900 : 0, income: 0, received: 0,
+      }});
       const responses = {
         session: { user: "synthetic", profileId: 7 },
         state,
@@ -95,6 +113,41 @@ try {
     };
     const button = (name) => page.getByRole("button", { name, exact: true });
     const toggle = (name) => page.getByRole("switch", { name, exact: true });
+    if (width === 393 && inset === 47) {
+      await open("settings");
+      const labels = await page.locator(".settings-menu-group").filter({ hasText: "退款设置" });
+      await expect(labels.getByRole("button")).toHaveText(["资产设置","统计设置","模板设置","退款设置","记账位置","账单图片","时间设置"]);
+      await button("账单图片").click({ timeout: 2000 });
+      await expect(page.getByRole("heading", { name: "账单图片" })).toBeVisible();
+      await expect(page.getByText("图片保存位置")).toHaveCount(0);
+      await expect(toggle("账单图片")).toBeChecked();
+      await expect(toggle("账单列表展示图片")).not.toBeChecked();
+      await toggle("账单图片").click();
+      await expect(toggle("账单图片")).not.toBeChecked();
+      await toggle("账单列表展示图片").click();
+      await expect(toggle("账单列表展示图片")).toBeChecked();
+      await page.reload();
+      await expect(toggle("账单图片")).not.toBeChecked();
+      await expect(toggle("账单列表展示图片")).toBeChecked();
+      includeBill = true;
+      state.events = [{...bill, imageReceipt: sha}];
+      await open("books");
+      const row = page.locator('[data-event-id="41"]').first();
+      const preview = row.locator('img.bill-thumbnail');
+      await expect(preview).toBeVisible();
+      await expect.poll(() => thumbnailRequests).toBeGreaterThan(0);
+      await button('记一笔').click();
+      await expect(page.getByRole('navigation', { name: '交易选项' })).toBeVisible();
+      await expect(page.getByRole('navigation', { name: '交易选项' }).getByRole('button', { name: '图片', exact: true })).toHaveCount(0);
+      await open("billImageSettings");
+      await toggle("账单列表展示图片").click();
+      await expect(toggle("账单列表展示图片")).not.toBeChecked();
+      await open("books");
+      await expect(row).toBeVisible();
+      await expect(preview).toHaveCount(0);
+      includeBill = false;
+      state.events = [];
+    }
     const main = page.locator(".statistics-settings");
     async function rect(locator, x, y, w, h) {
       const box = await locator.boundingBox();
