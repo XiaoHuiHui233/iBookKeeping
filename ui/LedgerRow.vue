@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { tablet } from "./appearance";
 import LedgerCategory from "./LedgerCategory.vue";
-import { acct, fmt, type Row } from "./store";
+import { acct, fmt, locationPreferences, type Row } from "./store";
 import { computed, ref } from "vue";
 const props = defineProps<{
   event: Row;
@@ -102,6 +102,7 @@ const actions = [
             .filter(Boolean)
             .join(" · ")
         }}</small>
+        <small v-if="locationPreferences.enabled && locationPreferences.display && event.location">{{ event.location.label || "坐标位置" }}</small>
         <small v-if="showTags && event.tags?.length">{{ event.tags.join(" · ") }}</small>
         <small v-if="event.postingLabels?.length" class="posting-labels">
           <span

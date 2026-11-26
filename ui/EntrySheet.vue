@@ -13,7 +13,7 @@ import {
   ref,
   watch,
 } from "vue";
-import { api, reload, s, names, type Row } from "./store";
+import { api, reload, locationPreferences, profileId, s, names, type Row } from "./store";
 import { randomUUID } from "./uuid";
 import CategoryManager from './CategoryManager.vue'
 import { draftTransferTitle } from "./store";
@@ -137,7 +137,7 @@ const chips = computed(() => [
   ...(mode.value === "expense"
     ? [...(s.settings.claims ? ["报销"] : []), "优惠"]
     : []),
-  "位置",
+  ...(locationPreferences.value.enabled ? ["位置"] : []),
   "标签",
   ...(templateAction === "saveTemplate" ? [] : ["图片"]),
   ...(mode.value === "income"
@@ -151,6 +151,7 @@ function switchMode(m: Mode) {
   message.value = "";
 }
 async function openPanel(name: string) {
+  if (name === "位置") captureGeneration++;
   opener = document.activeElement as HTMLElement;
   if (["账户","转入账户","转出账户","标记","标签","位置","图片"].includes(name)) {
     panel.value = "";
@@ -265,11 +266,41 @@ function keyboard(e: KeyboardEvent) {
     save(false);
   }
 }
+let captureGeneration = 0;
+let draftOpen = false;
+function captureDraftLocation() {
+  const generation = ++captureGeneration;
+  const prefs = locationPreferences.value;
+  if (!draftOpen || templateAction !== "entry" || !owner || owner !== profileId.value ||
+      !prefs.enabled || !prefs.auto || f.location || !window.isSecureContext) return;
+  try {
+    navigator.geolocation?.getCurrentPosition(({coords}) => {
+      if (generation !== captureGeneration || owner !== profileId.value) return;
+      const {latitude: lat, longitude: lng} = coords;
+      if (Number.isFinite(lat) && Math.abs(lat) <= 90 &&
+          Number.isFinite(lng) && Math.abs(lng) <= 180)
+        f.location = {lat, lng, system: "WGS84"};
+    }, () => {}, {timeout: 10000, maximumAge: 0});
+  } catch {
+    // Some browser policies throw synchronously. Manual entry stays available.
+  }
+}
+watch(locationPreferences, prefs => {
+  if (!prefs.auto || !prefs.enabled) captureGeneration++;
+  if (!prefs.enabled) {
+    f.location = seed.location;
+    if (tool.value === "位置") tool.value = "";
+  }
+}, {flush: "sync"});
 onMounted(() => {
+  draftOpen = true;
+  captureDraftLocation();
   window.addEventListener("keydown", keyboard, true);
   sheet.value?.focus();
 });
 onBeforeUnmount(() => {
+  draftOpen = false;
+  captureGeneration++;
   window.removeEventListener("keydown", keyboard, true);
 });
 function draftAmount() {
@@ -356,6 +387,7 @@ function templateName() {
 }
 async function save(again: boolean) {
   if (busy.value) return;
+  captureGeneration++;
   busy.value = true;
   message.value = "";
   try {
@@ -435,6 +467,7 @@ async function save(again: boolean) {
     suggest();
     source.value=target.value=undefined;
     claim.value = false;
+    captureDraftLocation();
     panel.value = "";
     await nextTick();
     sheet.value?.focus();
