@@ -89,7 +89,7 @@ const tabs = {
     claims: "报销管理",
     claimSettings: "报销设置", currencySettings:"货币和汇率",
     accountTemplates: "模板设置", templateList: "选择模板",
-    refundSettings: "退款设置",
+    refundSettings: "退款设置", billImageSettings: "账单图片",
   };
 
 const visibleTabs = computed(() => Object.fromEntries(Object.entries(tabs).filter(([key]) => key !== "savings" || savingsEnabled.value)));
@@ -898,7 +898,7 @@ function fallbackParent() {
   if (ruleBillsPage.value) return "rules";
   if (route.value === "templateList") return "accountTemplates";
   if (["chartOrder", "chartVisibility"].includes(route.value)) return "statistics";
-  if (["accountTemplates", "profile", "password", "billImport", "billExport", "locationSettings", "statistics"].includes(route.value)) return "settings";
+  if (["accountTemplates", "profile", "password", "billImport", "billExport", "locationSettings", "billImageSettings", "statistics"].includes(route.value)) return "settings";
   return "books";
 }
 function back() {
@@ -1023,7 +1023,7 @@ window.addEventListener("keydown", (e) => {
           <button v-if="!tablet && ledgerPage" class="round" aria-label="更多" data-menu-trigger aria-haspopup="dialog" :aria-expanded="menu === 'ledger'" @click="toggleMenu('ledger', $event)"><Icon name="more"/></button>
           <button v-if="route==='savings' && (tablet || phoneSavingsWidth)" class="round" aria-label="更多" data-menu-trigger aria-haspopup="dialog" :aria-expanded="menu === 'context'" @click="toggleMenu('context', $event)"><Icon name="more"/></button>
           <button
-            v-if="!ruleBillsPage && !['settings','rules','currencySettings','refundSettings','accountTemplates','templateList'].includes(route)" class="round avatar"
+            v-if="!ruleBillsPage && !['settings','rules','currencySettings','refundSettings','billImageSettings','accountTemplates','templateList'].includes(route)" class="round avatar"
             aria-label="打开设置" data-menu-trigger @click="nav('settings')"
           >
             <img v-if="avatarUrl" :src="avatarUrl" alt="" /><Icon v-else name="user" />
@@ -1464,7 +1464,7 @@ window.addEventListener("keydown", (e) => {
       </section>
       <TransactionTemplates v-else-if="route==='templateList'" :key="profileId+'/'+book" :owner="profileId" @open="open"/>
       <ClaimSettings v-else-if="route === 'claimSettings'" :owner="profileId" @back="back" @manage="nav('claims')" />
-      <RefundSettings v-else-if="route === 'refundSettings'" :key="profileId" :owner="profileId" />
+      <RefundSettings v-else-if="['refundSettings', 'billImageSettings'].includes(route)" :key="profileId + route" :owner="profileId" :bill-images="route === 'billImageSettings'" />
       <Reimbursements v-else-if="route === 'claims'" @back="back" :owner="profileId" @detail="id => detail = s.events.find(e => e.id === id)" />
       <section v-else-if="route === 'theme'">
         <label>外观模式<select v-model="appearance"><option value="system">跟随系统</option><option value="light">浅色</option><option value="dark">深色</option></select></label>

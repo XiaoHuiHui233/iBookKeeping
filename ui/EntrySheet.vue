@@ -139,7 +139,7 @@ const chips = computed(() => [
     : []),
   ...(locationPreferences.value.enabled ? ["位置"] : []),
   "标签",
-  ...(templateAction === "saveTemplate" ? [] : ["图片"]),
+  ...(templateAction !== "saveTemplate" && (s.settings.billImagesEnabled !== false || editing || files.value.length || committed.value) ? ["图片"] : []),
   ...(mode.value === "income"
     ? []
     : ["手续费"]),
@@ -391,6 +391,7 @@ async function save(again: boolean) {
   busy.value = true;
   message.value = "";
   try {
+    if (files.value.length && s.settings.billImagesEnabled === false) throw Error("账单图片已关闭，请先移除待上传图片");
     if (!editing && !committed.value && mode.value!=="transfer" && f.account==null && !accountManual.value &&
         preferences(f.book).enabled && preferences(f.book).remind && bookAccounts(f.book,true).length) {
       await openPanel("账户");

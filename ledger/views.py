@@ -5,7 +5,7 @@ from django.http import FileResponse, JsonResponse, HttpResponseNotFound
 from django.views.decorators.csrf import ensure_csrf_cookie
 from django.views.decorators.cache import never_cache
 from .attachments import backup, restore
-from .service import FEATURE_DEFAULTS, TEMPLATE_DEFAULTS, OWNER_SETTING_FLAGS, REFUND_DEFAULTS, apply, snapshot, load_books, mutate, require
+from .service import BILL_IMAGE_DEFAULTS, FEATURE_DEFAULTS, TEMPLATE_DEFAULTS, OWNER_SETTING_FLAGS, REFUND_DEFAULTS, apply, snapshot, load_books, mutate, require
 from .reports import report
 from .profile import account_info
 
@@ -66,7 +66,7 @@ def api(request, path):
             return JsonResponse({
                 **state,
                 "transactionTemplates": state.get("transactionTemplates", []),
-                "settings": {"claims": True, "allClaims": True, "showReceipts": True, **FEATURE_DEFAULTS, **REFUND_DEFAULTS, **TEMPLATE_DEFAULTS, **state["settings"]},
+                "settings": {"claims": True, "allClaims": True, "showReceipts": True, **FEATURE_DEFAULTS, **REFUND_DEFAULTS, **TEMPLATE_DEFAULTS, **BILL_IMAGE_DEFAULTS, **state["settings"]},
                 "transferTitles": TRANSFER_TITLES,
                 "currencyPrefs": preferences(state),
                 "currencyUnits": {"quoteOnly": QUOTE_ONLY, "whole": WHOLE},

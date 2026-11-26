@@ -158,6 +158,7 @@ async function addAccount() {
 let accountKey = randomUUID();
 function selectFiles(e: Event) {
   const input = e.target as HTMLInputElement;
+  if (s.settings.billImagesEnabled === false) { input.value = ""; return; }
   const selected = Array.from(input.files || []);
   input.value = "";
   if (
@@ -335,7 +336,7 @@ function confirm() {
           </button></template
         >
         <template v-if="tool === '图片'"
-          ><div class="image-actions">
+          ><div v-if="s.settings.billImagesEnabled !== false" class="image-actions">
             <label
               ><Icon name="paperclip" />选择设备图片<input
                 type="file"
@@ -351,13 +352,14 @@ function confirm() {
                 @change="selectFiles"
             /></label>
           </div>
-          <small>每张最多 512 KiB</small>
+          <small v-if="s.settings.billImagesEnabled !== false">每张最多 512 KiB</small>
+           <small v-else>账单图片已关闭</small>
           <div class="photos">
             <figure v-for="r in existing" :key="r.sha256">
               <a :href="receiptUrl(r.sha256)" download
                 ><img
                   v-if="/\.(png|jpe?g|webp|gif|avif)$/i.test(r.name)"
-                  :src="receiptUrl(r.sha256)"
+                  :src="receiptUrl(r.sha256) + '&thumbnail=1'"
                   alt=""
                   loading="lazy"
                 />{{ r.name }}</a
