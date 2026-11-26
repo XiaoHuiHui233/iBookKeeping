@@ -61,8 +61,8 @@
 !/.gitignore
 !/AGENTS.md
 !/Dockerfile
-!/dist/assets/index-DJHxzx0z.js
-!/dist/assets/index-dmrDL37B.css
+!/dist/assets/index-CxZZZzol.js
+!/dist/assets/index-B5iT4WS_.css
 !/dist/assets/world-land-D8MPixL-.svg
 !/dist/category-art/color/三明治.png
 !/dist/category-art/color/元宵.png
@@ -6234,3 +6234,4 @@
 !/ui/uuid.ts
 !/ui/world-land.svg
 !/vite.config.ts
+!/tests/settings-back.mjs
