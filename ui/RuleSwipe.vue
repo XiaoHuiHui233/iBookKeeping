@@ -3,6 +3,11 @@ import { ref } from "vue";
 const props = defineProps<{
   compact?: boolean;
   installment?: boolean;
+  history?: boolean;
+  links?: boolean;
+  linksOnly?: boolean;
+  hideEditDelete?: boolean;
+  disableRemove?: boolean;
   finish?: boolean;
   readonly?: boolean;
   disableToggle?: boolean;
@@ -13,6 +18,7 @@ const props = defineProps<{
 }>();
 const emit = defineEmits<{
   select: [];
+  links: [];
   reveal: [boolean];
   edit: [];
   bills: [];
@@ -20,13 +26,14 @@ const emit = defineEmits<{
   remove: [];
 }>();
 const front = ref<HTMLButtonElement>();
-const distance = props.installment ? 168 : props.compact ? 112 : 224;
+const distance = props.installment ? 180 : props.compact ? 112 : 224;
 const offset = ref<number>();
 let gesture: { id: number; x: number; y: number; open: boolean } | undefined;
 let swallow = false;
 function down(e: PointerEvent) {
   if (props.readonly || !e.isPrimary || e.button !== 0) return;
   swallow = false;
+  if (props.installment) front.value?.setPointerCapture(e.pointerId);
   gesture = { id: e.pointerId, x: e.clientX, y: e.clientY, open: props.active };
 }
 function move(e: PointerEvent) {
@@ -36,16 +43,22 @@ function move(e: PointerEvent) {
   if (offset.value === undefined) {
     if (Math.max(Math.abs(dx), Math.abs(dy)) < 8) return;
     swallow = true;
-    if (Math.abs(dx) <= 1.25 * Math.abs(dy)) {
+    if (
+      Math.abs(dx) <= 1.25 * Math.abs(dy) ||
+      (props.installment && (gesture.open ? dx < 0 : dx > 0))
+    ) {
       gesture = undefined;
       return;
     }
-    front.value?.setPointerCapture(e.pointerId);
+    if (!props.installment) front.value?.setPointerCapture(e.pointerId);
     emit("reveal", true);
   }
   offset.value = Math.min(
     distance,
-    Math.max(0, gesture.open ? distance - dx : Math.abs(dx)),
+    Math.max(
+      0,
+      gesture.open ? distance - dx : props.installment ? -dx : Math.abs(dx),
+    ),
   );
 }
 function end(e: PointerEvent) {
@@ -60,20 +73,40 @@ function end(e: PointerEvent) {
   gesture = undefined;
   offset.value = undefined;
 }
+function click(e: MouseEvent) {
+  if (swallow && e.detail) return;
+  if (props.active) close();
+  else if (!props.installment) {
+    if (props.compact) emit("select");
+    else emit("edit");
+  }
+}
 function close() {
   emit("reveal", false);
   front.value?.focus();
 }
 </script>
 <template>
-  <div class="rule-shell" :class="{ installment: installment }" @keydown.esc.stop.prevent="close">
+  <div
+    class="rule-shell"
+    :class="{ installment: installment }"
+    @keydown.esc.stop.prevent="close"
+  >
     <button
       ref="front"
-      class="rule-item"
+      :class="[
+        history ? 'history-card' : 'rule-item',
+        { dragging: offset !== undefined },
+      ]"
       :aria-expanded="readonly ? undefined : active"
       :aria-keyshortcuts="readonly ? undefined : 'ArrowLeft ArrowRight Escape'"
-      :title="readonly ? undefined : '向左或向右滑动，或按方向键显示操作'"
-      :class="{ dragging: offset !== undefined }"
+      :title="
+        readonly
+          ? undefined
+          : installment
+            ? '向左滑动或按左方向键显示操作'
+            : '向左或向右滑动，或按方向键显示操作'
+      "
       :style="{
         transform: 'translateX(-' + (offset ?? (active ? distance : 0)) + 'px)',
       }"
@@ -82,26 +115,45 @@ function close() {
       @pointerup="end"
       @pointercancel="end"
       @lostpointercapture.self="end"
-      @pointerleave="offset === undefined && (gesture = undefined)"
+      @pointerleave="
+        !installment && offset === undefined && (gesture = undefined)
+      "
       @keydown.left.prevent="!readonly && emit('reveal', true)"
-      @keydown.right.prevent="!readonly && emit('reveal', !active)"
-      @click="!(swallow && $event.detail) && (active ? close() : compact || installment ? emit('select') : emit('edit'))"
+      @keydown.right.prevent="
+        !readonly && emit('reveal', installment ? false : !active)
+      "
+      @click="click"
     >
       <slot />
     </button>
     <div
-      v-if="!readonly" class="rule-tray" :style="{width:distance+'px'}"
+      v-if="!readonly"
+      class="rule-tray"
+      :style="{ width: distance + 'px' }"
       :inert="!active || offset !== undefined"
       :aria-hidden="!active || offset !== undefined"
     >
-      <button v-if="installment" :disabled="pending || disableToggle" @click="emit('toggle')"><span aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M3 4h18v5H3z M5 9v11h14V9 M9 13h6"/></svg></span>{{ finish ? "完结" : "归档" }}</button>
-      <button v-else-if="!compact" @click="emit('bills')">
+      <button
+        v-if="installment && !linksOnly"
+        :disabled="pending || disableToggle"
+        @click="emit('toggle')"
+      >
+        <span aria-hidden="true"
+          ><svg viewBox="0 0 24 24">
+            <path d="M3 4h18v5H3z M5 9v11h14V9 M9 13h6" /></svg></span
+        >{{ finish ? "完结" : "归档" }}
+      </button>
+      <button v-else-if="!compact && !installment" @click="emit('bills')">
         <span aria-hidden="true"
           ><svg viewBox="0 0 24 24">
             <path d="M5 3h14v18H5z M8 8h8 M8 12h8 M8 16h5" /></svg></span
         >查看账单
       </button>
-      <button v-if="!compact && !installment" :disabled="pending" @click="emit('toggle')">
+      <button
+        v-if="!compact && !installment"
+        :disabled="pending"
+        @click="emit('toggle')"
+      >
         <span aria-hidden="true"
           ><svg viewBox="0 0 24 24">
             <path
@@ -109,13 +161,28 @@ function close() {
             /></svg></span
         >{{ paused ? "继续执行" : "暂停执行" }}
       </button>
-      <button :disabled="disableEditDelete" @click="emit('edit')">
+      <button v-if="links" class="linked" @click="emit('links')">
+        <span aria-hidden="true"
+          ><svg viewBox="0 0 24 24">
+            <path d="M5 3h14v18H5z M8 8h8 M8 12h8 M8 16h5" /></svg
+        ></span>
+        查看关联流水
+      </button>
+      <button
+        v-if="!linksOnly && !hideEditDelete"
+        :disabled="disableEditDelete"
+        @click="emit('edit')"
+      >
         <span aria-hidden="true"
           ><svg viewBox="0 0 24 24">
             <path d="m4 16 12-12 4 4L8 20l-5 1z M14 6l4 4" /></svg></span
         >编辑
       </button>
-      <button :disabled="pending || disableEditDelete" @click="emit('remove')">
+      <button
+        v-if="!linksOnly && !hideEditDelete"
+        :disabled="pending || disableEditDelete || disableRemove"
+        @click="emit('remove')"
+      >
         <span aria-hidden="true"
           ><svg viewBox="0 0 24 24">
             <path
@@ -133,7 +200,8 @@ function close() {
   background: black;
   border-radius: 16px;
 }
-.rule-item {
+.rule-item,
+.history-card {
   position: relative;
   z-index: 1;
   background: var(--card);
@@ -142,7 +210,8 @@ function close() {
   user-select: none;
   transition: transform 0.16s ease-out;
 }
-.rule-item.dragging {
+.rule-item.dragging,
+.history-card.dragging {
   transition: none;
 }
 .rule-tray {
@@ -186,9 +255,15 @@ function close() {
   stroke: white;
   stroke-width: 2;
 }
-.installment .rule-tray button:nth-child(2) span{background:#555}.installment .rule-tray button:last-child span{background:#ef3843}
+.installment .rule-tray button:nth-child(2) span {
+  background: #555;
+}
+.installment .rule-tray button:last-child span {
+  background: #ef3843;
+}
 @media (prefers-reduced-motion: reduce) {
-  .rule-item {
+  .rule-item,
+  .history-card {
     transition: none;
   }
 }
