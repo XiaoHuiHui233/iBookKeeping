@@ -164,9 +164,9 @@ export async function write(
   await reload(false, (action === "settings" && data.location) || data.multiBookEnabled !== undefined || data.savingsEnabled !== undefined || data.statistics || ["assetPreferences","deleteTemplate","saveTemplate","postTemplate"].includes(action) || action==="currencyPrefs" || action==="exchangeRate" || action==="manageBudget" || action==="tag" || data.tagVersion ? data.owner : undefined);
   return result;
 }
-export function download(data: unknown, name: string) {
+export function download(data: unknown, name: string, indent = 2) {
   const url = URL.createObjectURL(
-    new Blob([JSON.stringify(data, null, 2)], { type: "application/json" }),
+    new Blob([JSON.stringify(data, null, indent)], { type: "application/json" }),
   );
   const a = document.createElement("a");
   a.href = url;
