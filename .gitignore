@@ -61,8 +61,8 @@
 !/.gitignore
 !/AGENTS.md
 !/Dockerfile
-!/dist/assets/index-BZhMVI7w.css
-!/dist/assets/index-D7SUAtWO.js
+!/dist/assets/index-7eCe3W2T.js
+!/dist/assets/index-IpAGaJPV.css
 !/dist/assets/world-land-D8MPixL-.svg
 !/dist/category-art/color/三明治.png
 !/dist/category-art/color/元宵.png
@@ -6133,6 +6133,7 @@
 !/tests/asset-settings.mjs
 !/tests/settings-switches.mjs
 !/tests/statistics-settings.mjs
+!/tests/template-settings.mjs
 !/tests/test_currency_reference.py
 !/tests/test_dev_workflow.py
 !/tools/integrate-dev
@@ -6191,6 +6192,7 @@
 !/ui/SystemSymbol.vue
 !/ui/TagManagement.vue
 !/ui/TransactionTemplates.vue
+!/ui/template-settings.css
 !/ui/accountTemplates.ts
 !/ui/amount.ts
 !/ui/appBase.ts

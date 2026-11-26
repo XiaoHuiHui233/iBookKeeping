@@ -55,9 +55,9 @@ const f = reactive<Row>({
   release: true,
   backfill: true,
   time:
-    ["entry", "refund", "postTemplate"].includes(props.action)
+    ["entry", "refund", "postTemplate", "saveTemplate"].includes(props.action)
       ? new Intl.DateTimeFormat("en-GB", {
-          timeZone: "Asia/Shanghai",
+          timeZone: props.action === "saveTemplate" ? undefined : "Asia/Shanghai",
           hour: "2-digit",
           minute: "2-digit",
         }).format(new Date())

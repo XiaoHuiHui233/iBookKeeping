@@ -6,6 +6,7 @@ import { appBase } from "./appBase";
 import { appearance as systemAppearance, defaultAppearance } from "./systemAppearance";
 import CurrencySettings from "./CurrencySettings.vue";
 import StatisticsSettings from "./StatisticsSettings.vue";
+import "./template-settings.css";
 import TransactionTemplates from "./TransactionTemplates.vue";
 import ClaimSettings from "./ClaimSettings.vue";
 import RefundSettings from './RefundSettings.vue';
@@ -1357,15 +1358,15 @@ window.addEventListener("keydown", (e) => {
         </div><div v-if="route==='rules' || tablet" class="ipad-pane"><RuleList :owner="profileId" @bills="nav('rule-bills/'+$event)" @edit="open('editRule',$event)" @toggle="act('settings',{owner:profileId,recurring:!s.settings.recurring})"/>
         <dialog ref="ruleHelp" aria-modal="true" aria-label="周期帮助"><p>服务端按规则时区执行周期记账。修改仅影响后续入账。</p><button @click="ruleHelp?.close()">关闭</button></dialog></div></div></template
       >
-      <section v-else-if="route==='accountTemplates'" class="settings-menu-group">
+      <section v-else-if="route==='accountTemplates'" class="template-preferences">
         <label v-for="[flag,label,description] in [
           ['templatesEnabled','开启模板','开启后，可以使用模板功能进行快捷记账'],
           ['templateReturnHome','记账后返回首页','模板记账成功后可直接返回首页']
         ]" :key="flag" class="row">
           <span>{{label}}<small>{{description}}</small></span>
-          <input type="checkbox" :aria-label="label" :checked="s.settings[flag]" @click.prevent="act('settings',{owner:profileId,[flag]:!s.settings[flag]})"/>
+          <input type="checkbox" role="switch" :aria-label="label" :checked="s.settings[flag]" @click.prevent="act('settings',{owner:profileId,[flag]:!s.settings[flag]})"/>
         </label>
-        <button @click="push('templateList')">模板管理</button>
+        <button @click="push('templateList')">模板管理<Icon name="right" :size="14"/></button>
         <dialog ref="templateHelp"><p>在模板管理中保存常用记账信息。选择模板后可修改本次账单，点击完成即可记账。</p><button @click="templateHelp?.close()">关闭</button></dialog>
       </section>
       <TransactionTemplates v-else-if="route==='templateList'" :key="profileId+'/'+book" :owner="profileId" @open="open"/>

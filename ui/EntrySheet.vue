@@ -17,7 +17,7 @@ import { api, reload, s, names, type Row } from "./store";
 import { randomUUID } from "./uuid";
 import CategoryManager from './CategoryManager.vue'
 import { draftTransferTitle } from "./store";
-import {available} from './categoryCatalog'
+import {available, catalog, categoryLabel} from './categoryCatalog'
 import EntryCategories from "./EntryCategories.vue";
 import Icon from "./Icon.vue";
 import EntryPicker from "./EntryPicker.vue";
@@ -26,6 +26,7 @@ import "./entry.css";
 const { seed, owner, templateAction, editing = false } = defineProps<{ seed: Row; owner: number; templateAction?: string; editing?: boolean }>();
 const emit = defineEmits(["close", "fresh", "templateSaved"]);
 const template = templateAction === "saveTemplate" || templateAction === "postTemplate";
+const savingTemplate = templateAction === "saveTemplate";
 const prefilled = editing || (template && !!seed.id);
 type Mode = "expense" | "income" | "transfer";
 const modes: Mode[] = ["expense", "income", "transfer"];
@@ -346,6 +347,13 @@ function moneyField(value: string, positive = false) {
     throw Error("请填写有效金额（最多两位小数）");
   return value;
 }
+function templateName() {
+  if (f.name?.trim()) return f.name.trim();
+  if (seed.id) return seed.name;
+  const category = mode.value === "transfer" ? names.transfer :
+    categoryLabel(catalog(f.book,mode.value),categories[mode.value]);
+  return (f.note?.trim() || category).slice(0,120);
+}
 async function save(again: boolean) {
   if (busy.value) return;
   busy.value = true;
@@ -363,7 +371,7 @@ async function save(again: boolean) {
           if (Object.keys(tagChanges || {}).length) throw Error("请在标签管理中修改收藏");
           const fields = {...values, operation: mode.value, reimbursable: mode.value === "expense" && claim.value};
           const reference = seed.id ? {id: seed.id, version: seed.version} : {};
-          const command = templateAction === "saveTemplate" ? {name: f.name} : {date, time, timezone};
+          const command = templateAction === "saveTemplate" ? {name: templateName()} : {date, time, timezone};
           pendingTemplate.value = {action: templateAction, key, data: {owner, book, ...reference, ...command, fields}};
         }
         try {
@@ -441,7 +449,7 @@ async function save(again: boolean) {
 }
 </script>
 <template>
-  <div class="entry-backdrop">
+  <div class="entry-backdrop" :class="{'template-editor':savingTemplate}">
     <EntryPicker v-if="tool" :tool="tool" :draft="{...f, account:tool==='转出账户'?source:tool==='转入账户'?target:f.account}" :files="files" :owner="owner" :existing="committed || (editing?seed.id:undefined)" :other="tool==='转出账户'?target:tool==='转入账户'?source:undefined" @close="closeTool()" @apply="closeTool"/>
     <CategoryManager v-if="managing" :book="f.book" :owner="owner" :initial="mode" @close="managing=false"/>
     <section
@@ -478,7 +486,6 @@ async function save(again: boolean) {
         </button>
       </header>
       <main class="entry-scroll" :inert="locked">
-        <label v-if="templateAction==='saveTemplate'">模板名称<input v-model="f.name" maxlength="120" /></label>
         <section v-if="panel" class="entry-options" :aria-label="panel">
           <header>
             <strong>{{ panel }}</strong><button @click="hidePanel">收起</button>
@@ -492,7 +499,8 @@ async function save(again: boolean) {
           <label v-if="panel === '手续费'"
             >手续费<input inputmode="decimal" v-model="fees[mode]"
           /></label>
-          <template v-if="panel === '设置' || panel === '交易时间'"
+          <label v-if="savingTemplate && panel === '设置'">模板名称<input v-model="f.name" maxlength="120"/></label>
+          <template v-else-if="panel === '设置' || panel === '交易时间'"
             ><label>日期<input type="date" v-model="f.date" /></label
             ><label>交易时间<input type="time" :step="editing ? 1 : 60" v-model="f.time" /></label
             ><label
@@ -514,7 +522,7 @@ async function save(again: boolean) {
         </section>
         <EntryCategories
           v-else-if="mode !== 'transfer'"
-          :operation="mode" :book="f.book" :allow-manage="!editing"
+          :operation="mode" :book="f.book" :allow-manage="savingTemplate || !editing"
           :category="categories[mode]"
           :retained="prefilled && seed.book === f.book && seed.operation === mode ? seed.category : undefined"
           @manage="managing=true"
@@ -544,7 +552,7 @@ async function save(again: boolean) {
       <div v-if="mode!=='transfer' && !f.account" class="entry-fx"><label>记账币种<select v-model="f.currency"><option disabled value="">请选择货币</option><option v-for="c in [...new Set([...currencies,...(editing?[seed.currency]:[])])]" :key="c" :value="c">{{ currencyLabel(c) }}</option></select></label></div>
       <div v-if="hasPair" class="entry-fx"><label>本笔汇率（{{sourceCode}} → {{targetCode}}）<input v-model="rate" maxlength="23" @input="manual=true" inputmode="decimal" placeholder="未设置"/></label><small>{{quoteError || (rate ? '保存即确认本笔汇率' : '未确认汇率')}} {{!manual ? quotes[sourceCode]?.date : ''}}</small></div>
       <p v-if="message" class="entry-error" role="alert">{{ message }}</p>
-      <nav class="entry-chips" aria-label="交易选项">
+      <div class="entry-toolstrip"><nav class="entry-chips" aria-label="交易选项">
         <button
           v-for="chip in chips"
           :disabled="(chip==='标签' && !tagCatalog(f.book).enabled) || busy || (!!committed && chip!=='图片') || (editing && (chip === '报销' || (chip === '手续费' && seed.operation === 'repayment')))"
@@ -568,7 +576,7 @@ async function save(again: boolean) {
             >•</span
           >
         </button>
-      </nav>
+      </nav><button v-if="savingTemplate" :disabled="locked" aria-label="模板设置" @click="openPanel('设置')"><Icon name="settings"/></button></div>
       <div class="entry-card">
         <div class="entry-money"><span>{{ moneySymbol }}</span>
           <input
@@ -576,7 +584,7 @@ async function save(again: boolean) {
             v-model="expression"
             inputmode="none"
             maxlength="96"
-            placeholder="0."
+            :placeholder="savingTemplate ? '0.00' : '0.'"
             :disabled="locked"
             @input="
               expression = expression
@@ -587,7 +595,7 @@ async function save(again: boolean) {
             @keydown.enter.prevent="save(false)"
           />
         </div>
-        <div><button
+        <div><span v-if="savingTemplate" class="template-clock"><Icon name="clock" :size="15"/>{{f.time}}</span><button v-else
             aria-label="交易时间"
             :disabled="locked"
             @click="openPanel('交易时间')"
@@ -635,11 +643,11 @@ async function save(again: boolean) {
           </div>
           <button
             v-if="i === 2"
-            class="entry-done"
+            class="entry-done" :aria-label="savingTemplate ? '保存模板' : '完成'"
             :disabled="busy"
             @click="save(false)"
           >
-            {{ templateAction === "saveTemplate" ? "保存模板" : "完成" }}
+            <template v-if="savingTemplate">保存<br/>模板</template><template v-else>完成</template>
           </button></template
         >
       </div>

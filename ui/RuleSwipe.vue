@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import { ref } from "vue";
+import { computed, ref } from "vue";
 const props = defineProps<{
   compact?: boolean;
   installment?: boolean;
+  templateRow?: boolean;
   history?: boolean;
   links?: boolean;
   linksOnly?: boolean;
@@ -26,14 +27,15 @@ const emit = defineEmits<{
   remove: [];
 }>();
 const front = ref<HTMLButtonElement>();
-const distance = props.installment ? 180 : props.compact ? 112 : 224;
+const directional = computed(() => props.installment || props.templateRow);
+const distance = props.templateRow ? 132 : props.installment ? 180 : props.compact ? 112 : 224;
 const offset = ref<number>();
 let gesture: { id: number; x: number; y: number; open: boolean } | undefined;
 let swallow = false;
 function down(e: PointerEvent) {
   if (props.readonly || !e.isPrimary || e.button !== 0) return;
   swallow = false;
-  if (props.installment) front.value?.setPointerCapture(e.pointerId);
+  if (directional.value) front.value?.setPointerCapture(e.pointerId);
   gesture = { id: e.pointerId, x: e.clientX, y: e.clientY, open: props.active };
 }
 function move(e: PointerEvent) {
@@ -45,25 +47,28 @@ function move(e: PointerEvent) {
     swallow = true;
     if (
       Math.abs(dx) <= 1.25 * Math.abs(dy) ||
-      (props.installment && (gesture.open ? dx < 0 : dx > 0))
+      (directional.value && (gesture.open ? dx < 0 : dx > 0))
     ) {
       gesture = undefined;
       return;
     }
-    if (!props.installment) front.value?.setPointerCapture(e.pointerId);
+    if (!directional.value) front.value?.setPointerCapture(e.pointerId);
     emit("reveal", true);
   }
   offset.value = Math.min(
     distance,
     Math.max(
       0,
-      gesture.open ? distance - dx : props.installment ? -dx : Math.abs(dx),
+      gesture.open ? distance - dx : directional.value ? -dx : Math.abs(dx),
     ),
   );
 }
 function end(e: PointerEvent) {
   if (!gesture || gesture.id !== e.pointerId) return;
-  if (offset.value !== undefined)
+  if (props.templateRow && gesture.open && offset.value === undefined && e.type === "pointerup") {
+    swallow = true;
+    close();
+  } else if (offset.value !== undefined)
     emit(
       "reveal",
       e.type !== "pointerup"
@@ -89,7 +94,7 @@ function close() {
 <template>
   <div
     class="rule-shell"
-    :class="{ installment: installment }"
+    :class="{ installment, 'template-swipe': templateRow }"
     @keydown.esc.stop.prevent="close"
   >
     <button
@@ -103,7 +108,7 @@ function close() {
       :title="
         readonly
           ? undefined
-          : installment
+          : directional
             ? '向左滑动或按左方向键显示操作'
             : '向左或向右滑动，或按方向键显示操作'
       "
@@ -116,11 +121,11 @@ function close() {
       @pointercancel="end"
       @lostpointercapture.self="end"
       @pointerleave="
-        !installment && offset === undefined && (gesture = undefined)
+        !directional && offset === undefined && (gesture = undefined)
       "
       @keydown.left.prevent="!readonly && emit('reveal', true)"
       @keydown.right.prevent="
-        !readonly && emit('reveal', installment ? false : !active)
+        !readonly && emit('reveal', directional ? false : !active)
       "
       @click="click"
     >
