@@ -866,3 +866,91 @@ td {
     height: 52px;
   }
 }
+
+.ipad-pane.settings .language-group {
+  padding-inline: 18px;
+  margin-bottom: 0;
+  border-radius: 26px;
+}
+.settings .language-group > button svg {
+  width: 16px;
+  height: 16px;
+  background: #36b9b0;
+}
+.language-group > button span {
+  margin-left: auto;
+  font-size: 14px;
+  color: var(--muted);
+}
+.settings .language-group > button::after {
+  width: 9px;
+  height: 9px;
+  border-width: 2px 2px 0 0;
+  margin-left: -8px;
+  margin-right: 0;
+}
+.language-group > button, .language-dialog, .language-dialog > button {
+  -webkit-tap-highlight-color: transparent;
+}
+@media (max-width: 959px), (orientation: portrait) {
+  main.page.settings { padding-bottom: calc(45px + env(safe-area-inset-bottom)); }
+}
+
+.language-dialog {
+  --shell: rgb(51 51 51 / 77%);
+  --pill: rgb(255 255 255 / 14%);
+  --highlight: rgb(255 255 255 / 18%);
+  --safe-top: env(safe-area-inset-top, 0px);
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+  position: fixed;
+  inset: var(--safe-top) env(safe-area-inset-right) var(--safe-bottom) env(safe-area-inset-left);
+  margin: auto;
+  width: min(320px, calc(100% - 32px - env(safe-area-inset-left) - env(safe-area-inset-right)));
+  max-height: calc(100dvh - var(--safe-top) - var(--safe-bottom) - 16px);
+  padding: 16px;
+  border: 0;
+  border-radius: 38px;
+  background: var(--shell);
+  color: #fafafa;
+  box-shadow: inset 0 0 0 1px var(--highlight), 0 6px 24px rgb(0 0 0 / 15%);
+  -webkit-backdrop-filter: blur(20px);
+  backdrop-filter: blur(20px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.language-dialog[open] { display: grid; gap: 8px; }
+.language-dialog::backdrop { background: rgb(0 0 0 / 50%); }
+.language-dialog > button {
+  width: 100%;
+  height: 48px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: 24px;
+  background: radial-gradient(ellipse 94px 65px at 15% 12%, rgb(255 255 255 / 6%), transparent), var(--pill);
+  box-shadow: inset 0 1px rgb(255 255 255 / 2%), inset 0 -1px rgb(0 0 0 / 4%);
+  color: inherit;
+  font: inherit;
+  font-size: 17px;
+  font-weight: 500;
+}
+.language-dialog button:focus-visible, .language-group button:focus-visible {
+  outline: 2px solid var(--blue);
+  outline-offset: -3px;
+}
+:root[data-theme="light"] .language-dialog {
+  --shell: rgb(243 243 246 / 78%);
+  --pill: rgb(255 255 255 / 72%);
+  --highlight: rgb(255 255 255 / 85%);
+  color: #191919;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .language-dialog {
+    opacity: 0;
+    transform: scale(.97);
+    transition: opacity 140ms ease, transform 140ms ease, display 140ms allow-discrete, overlay 140ms allow-discrete;
+  }
+  .language-dialog[open] { opacity: 1; transform: scale(1); }
+  @starting-style {
+    .language-dialog[open] { opacity: 0; transform: scale(.97); }
+  }
+}

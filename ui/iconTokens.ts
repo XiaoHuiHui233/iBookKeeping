@@ -1,5 +1,6 @@
 // Paths use a common 24 × 24 viewBox and inherit the surrounding text color.
 const paths = {
+  globe: 'M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20z M12 2c-6 5-6 15 0 20 6-5 6-15 0-20z M2 12h20 M4 6.5q8 3 16 0 M4 17.5q8-3 16 0',
   ledgerBook: 'M5 2h14a1 1 0 0 1 1 1v18H6a2 2 0 0 1-2-2V4a2 2 0 0 1 1-2z M8 6h8 M8 9h6 M7 14h10v4H7z',
   assetStack: 'M1 7l11-6 11 6-11 6z M1 11l11 6 11-6v2l-11 6-11-6z M1 16l11 6 11-6v2l-11 6-11-6z',
   savingsDrop: 'M12 1a11 11 0 1 0 0 22 11 11 0 0 0 0-22z M12 5c-1 3-4 6-4 9a4 4 0 0 0 8 0c0-3-3-6-4-9z',

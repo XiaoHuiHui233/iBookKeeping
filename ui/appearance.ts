@@ -1,11 +1,28 @@
 import { ref, watchEffect } from "vue";
 
+// These preferences remain usable in memory when the browser blocks persistence.
+export function readPreference(key: string) {
+  try {
+    return localStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+
+export function writePreference(key: string, value: string) {
+  try {
+    localStorage.setItem(key, value);
+  } catch {
+    // The caller already holds the current value.
+  }
+}
+
 const system = matchMedia("(prefers-color-scheme: dark)");
 const dark = ref(system.matches);
 system.addEventListener("change", (e) => (dark.value = e.matches));
-export const appearance = ref(localStorage.getItem("appearance") || "system");
+export const appearance = ref(readPreference("appearance") || "system");
 watchEffect(() => {
-  localStorage.setItem("appearance", appearance.value);
+  writePreference("appearance", appearance.value);
   document.documentElement.dataset.theme =
     appearance.value === "system"
       ? dark.value
