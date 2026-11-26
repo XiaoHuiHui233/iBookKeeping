@@ -22,6 +22,21 @@ OWNER_SETTING_FLAGS = ("claims", "allClaims", "showReceipts", *REFUND_DEFAULTS,
 SETTING_FLAGS = ("recurring", *OWNER_SETTING_FLAGS)
 
 
+def validate_time_preferences(data, user=None):
+    if user is not None:
+        require(type(data.get("owner")) is int and data["owner"] == user.pk, "登录账户已切换")
+    prefs = data["timePreferences"]
+    require(data.keys() <= {"owner", "timePreferences"} and type(prefs) is dict and prefs
+            and prefs.keys() <= {"billTime", "hour24", "weekStart", "monthStart"}, "时间设置无效")
+    for key, value in prefs.items():
+        if key in ("billTime", "hour24"):
+            require(type(value) is bool, "账单时间开关无效")
+        elif key == "weekStart":
+            require(type(value) is int and value in (0, 1), "周开始日无效")
+        else:
+            require(type(value) is int and 1 <= value <= 31, "月开始日无效")
+
+
 def validate_location_settings(data, user=None):
     if user is not None:
         require(type(data.get("owner")) is int and data["owner"] == user.pk, "登录账户已切换")
@@ -453,6 +468,8 @@ def apply(user, action, p, key, *, executed_at=None, replay=False, manual_claim=
             require(type(p.get("owner")) is int and p["owner"] == user.pk, "登录账户已切换")
         if p.get("account") is not None and "currency" in p:
             require(lookup(s["accounts"], p["account"])["currency"] == p["currency"], "币种不符")
+    if action == "settings" and "timePreferences" in p:
+        validate_time_preferences(p, None if replay else user)
     if action == "settings" and "location" in p:
         validate_location_settings(p, None if replay else user)
     if action == "settings" and not replay:

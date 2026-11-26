@@ -15,16 +15,23 @@ export function moveDate(date: string, days: number) {
   d.setUTCDate(d.getUTCDate() + days);
   return d.toISOString().slice(0, 10);
 }
-export function bounds(date: string, range: Range) {
+export function monthAnchor(month: string, start = 1, offset = 0) {
+  const d = new Date(month + "-01T00:00:00Z");
+  d.setUTCMonth(d.getUTCMonth() + offset + 1, 0);
+  d.setUTCDate(Math.min(start, d.getUTCDate()));
+  return d.toISOString().slice(0, 10);
+}
+export function bounds(date: string, range: Range, prefs: {weekStart?: number; monthStart?: number} = {}) {
   const d = new Date(date + "T00:00:00Z");
   if (range === "按周查看") {
-    const start = moveDate(date, -(d.getUTCDay() + 6) % 7);
+    const start = moveDate(date, -(d.getUTCDay() + 7 - (prefs.weekStart ?? 1)) % 7);
     return [start, moveDate(start, 6)];
   }
   const year = date.slice(0, 4);
   if (range === "按年查看") return [year + "-01-01", year + "-12-31"];
-  d.setUTCMonth(d.getUTCMonth() + 1, 0);
-  return [date.slice(0, 7) + "-01", d.toISOString().slice(0, 10)];
+  const month = date.slice(0, 7);
+  const offset = date < monthAnchor(month, prefs.monthStart) ? -1 : 0;
+  return [monthAnchor(month, prefs.monthStart, offset), moveDate(monthAnchor(month, prefs.monthStart, offset + 1), -1)];
 }
 export function includesType(e: Row, type: DataType) {
   if (type === "显示全部") return true;

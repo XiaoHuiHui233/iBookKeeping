@@ -86,11 +86,13 @@ def reimbursement_list(s, book, p):
         if e.get("original"):
             refunds[e["original"]] += e.get("refunded", 0)
     rows = []
+    from .reports import bounds
+    prefs = s["settings"].get("timePreferences", {})
     months = {}
     query = p.get("q", "").strip().casefold()
     for c in s["claims"]:
         e = events[c["event"]]
-        period = e["date"][:7]
+        period = bounds(date.fromisoformat(e["date"]), "month", prefs)[0].isoformat()[:7]
         current = "pending" if c["remaining"] else "settled"
         if e["book"] != book or e["currency"] != currency or month and period != month or status not in ("all", current):
             continue

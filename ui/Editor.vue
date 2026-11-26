@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { billClock } from "./store";
 import { currencyLabel } from "./currencyCatalog";
 import {available} from './categoryCatalog'
 import LedgerCategory from "./LedgerCategory.vue";
@@ -297,7 +298,7 @@ async function submit() {
         <form v-else-if="action === 'refund'" id="ledger-editor-form" class="refund-form" @submit.prevent="submit">
           <section class="refund-source editor-group">
             <LedgerCategory :event="seed.original">
-              <small>{{ seed.original.date }} {{ seed.original.time }} · {{ seed.original.note }}</small>
+              <small>{{ seed.original.date }} {{ billClock(seed.original.time) }} · {{ seed.original.note }}</small>
               <small v-if="seed.original.postingLabels?.includes('自动')"><span class="posting-label">自动</span></small>
             </LedgerCategory>
             <span>{{ fmt(-seed.original.expense) }} {{ f.currency }}

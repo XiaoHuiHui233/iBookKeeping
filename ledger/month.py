@@ -14,6 +14,7 @@ from .entries import (
 from .budgets import enabled, spending, total
 from .categories import display_event
 from .extras.models import HistoryItem
+from .reports import month_bounds
 from .service import lookup, snapshot, require, supported_currency
 
 
@@ -116,12 +117,16 @@ def posting_rows(state, rows, owner):
 def month_page(s, book, p, owner=None):
     lookup(s["books"], book)
     month = p["month"]
-    date.fromisoformat(month + "-01")
+    first = date.fromisoformat(month + "-01")
+    anchor = s["settings"].get("timePreferences", {}).get("monthStart", 1)
+    start, end = map(str, month_bounds(first, anchor))
     currency = supported_currency(p.get("currency", "CNY"))
     scope = [e for e in visible_events(s) if e["book"] == book and e["currency"] == currency]
-    events = [e for e in scope if e["date"].startswith(month)]
+    events = [e for e in scope if start <= e["date"] <= end]
+    day_filter = p.get("day")
+    grid_events = [e for e in scope if e["date"].startswith(month)] if day_filter else events
     days = {}
-    for e in events:
+    for e in grid_events:
         day = days.setdefault(e["date"], dict(expense=0, income=0))
         if e.get("excludeStats"):
             continue
@@ -132,13 +137,13 @@ def month_page(s, book, p, owner=None):
         day["expense"] += e["expense"]
         day["income"] += e["income"]
     journal = [e for e in s["events"] if e["book"] == book and e["currency"] == currency]
-    monthly = [e for e in journal if e["date"].startswith(month)]
+    monthly = [e for e in journal if start <= e["date"] <= end]
     receipts = [e for e in monthly if e["kind"] == "receipt"]
-    day_filter = p.get("day")
-    selected = (e for e in events if not day_filter or e["date"] == day_filter)
-    claim_scope = journal if s["settings"].get("allClaims", True) else (
-        e for e in monthly if not day_filter or e["date"] == day_filter
-    )
+    selected = (e for e in grid_events if not day_filter or e["date"] == day_filter)
+    calendar_month = [e for e in journal if e["date"].startswith(month)]
+    claim_scope = journal
+    if not s["settings"].get("allClaims", True):
+        claim_scope = (e for e in calendar_month if e["date"] == day_filter) if day_filter else monthly
     claim_ids = {e["id"] for e in claim_scope}
     rows = sorted(
         visible_bill_rows(s, selected),
@@ -157,9 +162,9 @@ def month_page(s, book, p, owner=None):
         after=rows[limit - 1]["id"] if len(rows) > limit else None,
         days=days,
         expense=sum(e["expense"] for e in events if not e.get("excludeStats")),
-        budgetExpense=sum(n for _, n in spending(monthly, journal)),
+        budgetExpense=sum(n for _, n in spending(calendar_month, journal)),
         income=sum(e["income"] for e in events if not e.get("excludeStats")),
-        budget=total(s["settings"], book, "month", date.fromisoformat(month + "-01"), currency) if enabled(s["settings"], book) else None,
+        budget=total(s["settings"], book, "month", first, currency) if enabled(s["settings"], book) else None,
         pending=sum(c["remaining"] for c in s["claims"] if c["event"] in claim_ids) if s["settings"].get("claims", True) else 0,
         received=sum(e["postings"][0][1] for e in receipts),
         allocated=sum(e["allocated"] for e in receipts),
