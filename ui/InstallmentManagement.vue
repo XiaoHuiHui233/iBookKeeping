@@ -10,7 +10,7 @@ const emit = defineEmits<{ back: []; transaction: [event: Row] }>();
 const owner = profileId.value,
   mode = ref("purchase"),
   archived = ref(false),
-  active = ref(0),
+  active = ref<number | string>(0),
   editing = ref<Row>(),
   showForm = ref(false);
 const detail = ref<Row>(),
@@ -101,14 +101,12 @@ function deletionBlocked(p: Row) {
     s.events.some((e) => e.plan === p.id)
   );
 }
-// RuleSwipe exposes one shared edit/delete flag. Apply the stricter delete rule separately.
-function disableRemove(shell: HTMLElement, binding: { value: boolean }) {
-  const button = shell.querySelector<HTMLButtonElement>(
-    ".rule-tray button:last-child",
-  );
-  if (button) button.disabled = binding.value;
+const eventIds = computed(() => new Set(s.events.map(event => event.id)));
+function linkedRows(p: Row): Row[] {
+  return p.continuationVersion
+    ? p.rows.filter((row: Row) => row.posted && eventIds.value.has(row.posted))
+    : [];
 }
-const vDisableRemove = { mounted: disableRemove, updated: disableRemove };
 function openForm(p?: Row) {
   message.value = "";
   if (p && (p.format !== 2 || p.continuationVersion || p.archived)) {
@@ -124,7 +122,7 @@ function openForm(p?: Row) {
   showForm.value = true;
   active.value = 0;
 }
-async function inspect(p: Row, action = "") {
+async function inspect(p: Row, action: "完结" | "删除" | "查看关联流水") {
   detail.value = p;
   confirmation.value = action;
   message.value = "";
@@ -214,10 +212,13 @@ async function change(action: string, p: Row) {
         <Swipe
           v-for="p in plans"
           :key="p.id"
-          v-disable-remove="busy || deletionBlocked(p)"
+          :disable-remove="busy || deletionBlocked(p)"
           :class="{ revealed: active === p.id }"
           installment
-          :readonly="archived"
+          :readonly="archived && !linkedRows(p).length"
+          :links-only="archived"
+          :hide-edit-delete="!!p.continuationVersion"
+          :links="!!linkedRows(p).length"
           :disable-edit-delete="
             busy || p.format !== 2 || !!p.continuationVersion
           "
@@ -227,7 +228,7 @@ async function change(action: string, p: Row) {
           :pending="busy"
           :active="active === p.id"
           @reveal="active = $event ? p.id : 0"
-          @select="inspect(p)"
+          @links="inspect(p, '查看关联流水')"
           @edit="openForm(p)"
           @remove="!deletionBlocked(p) && inspect(p, '删除')"
           @toggle="
@@ -289,6 +290,8 @@ async function change(action: string, p: Row) {
           v-for="card in historical"
           :key="card.key"
           :card="card"
+          :active="active === 'history-' + card.key"
+          @reveal="active = $event ? 'history-' + card.key : 0"
           @transaction="$emit('transaction', $event)"
         />
       </div>
@@ -302,16 +305,10 @@ async function change(action: string, p: Row) {
     <dialog
       v-if="detail"
       ref="panel"
-      :aria-label="confirmation ? confirmation + '分期' : '逐期明细'"
-      @close="detail = undefined"
+      :aria-label="confirmation === '查看关联流水' ? confirmation : confirmation + '分期'"
+      @close="detail = undefined; active = 0"
     >
-      <h2>
-        {{
-          confirmation
-            ? confirmation + "分期？"
-            : detail.params.name || "逐期明细"
-        }}
-      </h2>
+      <h2>{{ confirmation === '查看关联流水' ? detail.params.name : confirmation + '分期？' }}</h2>
       <p v-if="confirmation === '删除'">
         确认删除此分期计划？已产生流水的计划须保留。
       </p>
@@ -320,38 +317,15 @@ async function change(action: string, p: Row) {
         {{ terms(detail, false).length }}
         期停止执行。不会发生资金变动或生成新账单，已有流水不会删除，已产生的欠款和已占用额度保持不变。
       </p>
-      <p v-if="!confirmation">
-        已入账 {{ terms(detail, true).length }} 期 ·
-        {{ amount(detail, sum(terms(detail, true))) }}　剩余待入账本金
-        {{ amount(detail, sum(terms(detail, false), true)) }}
-      </p>
-      <template v-if="!confirmation"
-        ><p v-for="(r, i) in detail.rows">
-          第 {{ Number(i) + 1 }} 期 · {{ r.date
-          }}<small
-            >本金 {{ amount(detail, r.principal) }}　利息
-            {{ amount(detail, r.interest) }}　{{
-              r.stopped
-                ? "已停止"
-                : r.skipped
-                  ? "跳过"
-                  : r.posted
-                    ? "已入账"
-                    : "未入账"
-            }}</small
-          >
-          <button
-            v-if="detail.continuationVersion && r.posted"
-            @click="openPosted(r.posted)"
-          >
-            查看流水 #{{ r.posted }}
-          </button>
-        </p>
+      <template v-if="confirmation === '查看关联流水'">
+        <button v-for="r in linkedRows(detail)" :key="r.posted" @click="openPosted(r.posted)">
+          查看流水 #{{ r.posted }}
+        </button>
       </template>
       <p v-if="message" role="alert">{{ message }}</p>
       <button autofocus @click="panel?.close()">
-        {{ confirmation ? "取消" : "关闭" }}</button><button
-        v-if="confirmation"
+        {{ confirmation === "查看关联流水" ? "关闭" : "取消" }}</button><button
+        v-if="confirmation !== '查看关联流水'"
         :disabled="busy"
         @click="
           change(
@@ -570,11 +544,14 @@ dialog small {
   color: #aaa;
 }
 .inst-page :deep(.rule-tray) {
-  width: 190px !important;
   justify-content: center;
 }
-.revealed :deep(.rule-item:not(.dragging)) {
-  transform: translateX(-190px) !important;
+.inst-page :deep(.rule-tray button.linked) {
+  width: auto;
+  min-width: 80px;
+}
+.inst-page :deep(.rule-tray button.linked span) {
+  background: #4682b4;
 }
 .inst-page :deep(.rule-tray button) {
   width: 60px;

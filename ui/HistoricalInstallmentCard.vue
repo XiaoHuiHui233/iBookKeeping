@@ -3,8 +3,10 @@ import { computed, ref } from "vue";
 import { paramsCategoryLabel } from "./categoryCatalog";
 import { book, acct, fmt, s, type Row } from "./store";
 
-const props = defineProps<{ card: Row }>();
-const emit = defineEmits<{ transaction: [event: Row] }>();
+import Swipe from "./RuleSwipe.vue";
+
+const props = defineProps<{ card: Row; active: boolean }>();
+const emit = defineEmits<{ transaction: [event: Row]; reveal: [boolean] }>();
 const panel = ref<HTMLDialogElement>();
 const money = (value: number) =>
   props.card.currency + " " + fmt(value, props.card.currency);
@@ -37,7 +39,18 @@ const groups = computed(() => {
 </script>
 
 <template>
-  <button class="history-card" @click="panel?.showModal()">
+  <Swipe
+    installment
+    history
+    links-only
+    :links="!!groups.length"
+    :readonly="!groups.length"
+    :active="active"
+    :paused="false"
+    :pending="false"
+    @reveal="emit('reveal', $event)"
+    @links="panel?.showModal()"
+  >
     <span class="title"
       ><strong>{{ card.name }}</strong
       ><small>历史记录</small></span
@@ -64,29 +77,35 @@ const groups = computed(() => {
       ><small>利息 {{ money(card.interest) }}</small></span
     >
     <span class="chevron" aria-hidden="true">›</span>
-  </button>
-  <dialog ref="panel" :aria-label="card.name + '历史流水'">
-    <h2>{{ card.name }}</h2>
-    <p v-if="!groups.length">暂无已关联流水</p>
-    <section v-for="[label, rows] in groups" :key="label">
-      <h3>{{ label }}</h3>
-      <button
-        v-for="row in rows"
-        :key="row.event.id"
-        class="transaction"
-        @click="
-          panel?.close();
-          emit('transaction', row.event);
-        "
-      >
-        #{{ row.event.id }} · {{ row.role }} · {{ row.event.date }}
-        <template v-if="row.amount != null">
-          · {{ money(row.amount) }}</template
+  </Swipe>
+  <Teleport to="body">
+    <dialog
+      ref="panel"
+      @close="emit('reveal', false)"
+      :aria-label="card.name + '历史流水'"
+    >
+      <h2>{{ card.name }}</h2>
+
+      <section v-for="[label, rows] in groups" :key="label">
+        <h3>{{ label }}</h3>
+        <button
+          v-for="row in rows"
+          :key="row.event.id"
+          class="transaction"
+          @click="
+            panel?.close();
+            emit('transaction', row.event);
+          "
         >
-      </button>
-    </section>
-    <button @click="panel?.close()">关闭</button>
-  </dialog>
+          #{{ row.event.id }} · {{ row.role }} · {{ row.event.date }}
+          <template v-if="row.amount != null">
+            · {{ money(row.amount) }}</template
+          >
+        </button>
+      </section>
+      <button @click="panel?.close()">关闭</button>
+    </dialog>
+  </Teleport>
 </template>
 
 <style scoped>
