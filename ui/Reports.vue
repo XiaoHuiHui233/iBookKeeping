@@ -9,6 +9,7 @@ import LedgerCategory from "./LedgerCategory.vue";
 import Icon from "./Icon.vue";
 import { ref, computed, watch } from "vue";
 import {
+  selectableBooks,
   s,
   api,
   today, month, book,
@@ -275,7 +276,7 @@ function choices(k: string) {
     const books=draft.value?.books ?? [];
     return s.accounts.filter(a=>!a.placeholder && (a.assetBook==null || !books.length || books.includes(a.assetBook)));
   }
-  return k === "tags" ? Array.from(filterTags.value.keys(),name=>({id:name,name})) : k === "books" ? s.books : s.accounts;
+  return k === "tags" ? Array.from(filterTags.value.keys(),name=>({id:name,name})) : k === "books" ? selectableBooks.value : s.accounts;
 }
 const bars = computed(() => {
   const values: number[] = (r.value?.days || []).map(

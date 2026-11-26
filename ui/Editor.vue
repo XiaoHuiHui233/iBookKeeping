@@ -20,6 +20,7 @@ import {
   nextTick,
 } from "vue";
 import {
+  selectableBooks,
   s,
   book,
   day,
@@ -356,7 +357,7 @@ async function submit() {
                 </option>
               </select></label
             >
-            <label v-if="accountEditor && preferences(f.book).enabled && preferences(f.book).assignBook">归属账本<select v-model="f.assetBook"><option :value="null">所有账本</option><option v-for="b in s.books.filter(b=>action==='account' || b.id===f.book)" :key="b.id" :value="b.id">{{ b.name }}</option></select></label>
+            <label v-if="accountEditor && preferences(f.book).enabled && preferences(f.book).assignBook">归属账本<select v-model="f.assetBook"><option :value="null">所有账本</option><option v-for="b in selectableBooks.filter(b=>action==='account' || b.id===f.book)" :key="b.id" :value="b.id">{{ b.name }}</option></select></label>
             <label v-if="action === 'account' && f.kind === '信贷'"
               >信用额度<input v-model="f.limit" inputmode="decimal" /></label
             >

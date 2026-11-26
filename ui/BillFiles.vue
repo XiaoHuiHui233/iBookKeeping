@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, ref, watch } from "vue";
-import { api, download, fmt, names, reload, s, today, type Row } from "./store";
+import { selectableBooks, api, download, fmt, names, reload, s, today, type Row } from "./store";
 import Icon from "./Icon.vue";
 const heading = ref<HTMLElement>(),
   summary = ref<HTMLElement>();
@@ -217,7 +217,7 @@ async function action(confirm = false) {
               <option :value="0">
                 {{ importing ? "请选择目标账本" : "全部账本" }}
               </option>
-              <option v-for="b in s.books" :value="b.id">
+              <option v-for="b in selectableBooks" :value="b.id">
                 {{ b.name }} · #{{ b.id }}
               </option>
             </select></label

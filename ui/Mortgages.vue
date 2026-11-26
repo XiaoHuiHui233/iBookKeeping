@@ -3,6 +3,7 @@ import Icon from "./Icon.vue";
 import { randomUUID } from "./uuid";
 import { computed, nextTick, onMounted, reactive, ref, watch } from "vue";
 import {
+  multiBookEnabled,
   acct,
   api,
   book,
@@ -149,7 +150,7 @@ async function save() {
     <p v-if="!loaded" role="status">{{ message || "正在读取房贷…" }}</p>
     <template v-else>
       <div class="toolbar">
-        <label
+        <label v-if="multiBookEnabled"
           >账本<select v-model="book">
             <option v-for="b in s.books" :value="b.id">{{ b.name }}</option>
           </select></label

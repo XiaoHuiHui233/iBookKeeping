@@ -2,7 +2,7 @@
 import { computed, nextTick, reactive, ref } from "vue";
 import {
   api,
-  book,
+  book, multiBookEnabled,
   currency,
   fmt,
   fractionDigits,
@@ -250,7 +250,7 @@ async function submit(save: boolean) {
   try {
     if (save) {
       await write(action, data, requestKey);
-      book.value = f.book;
+      if (multiBookEnabled.value) book.value = f.book;
       currency.value = f.currency;
       dismiss();
     } else preview.value = await api("preview", { action, data });
@@ -309,7 +309,7 @@ async function submit(save: boolean) {
               class="line"
               :disabled="
                 (hasEntries && !['name', 'note'].includes(k)) ||
-                (k === 'book' && !!plan)
+                (k === 'book' && (!!plan || !multiBookEnabled))
               "
               :aria-label="labels[k] + '，' + display(k)"
               @click="openField(k, $event)"

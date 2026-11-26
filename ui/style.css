@@ -842,6 +842,18 @@ td {
   gap: 12px;
   font-size: 16px;
 }
+.settings .settings-menu-group > button[role="switch"]::after {
+  box-sizing: border-box;
+  width: 48px;
+  height: 28px;
+  border: 0;
+  border-radius: 20px;
+  transform: none;
+  background: radial-gradient(circle at 14px center, white 10px, transparent 11px), var(--muted);
+}
+.settings .settings-menu-group > button[aria-checked="true"]::after {
+  background: radial-gradient(circle at 34px center, white 10px, transparent 11px), #34a853;
+}
 .settings-menu-group button:nth-child(even) svg { background: #34896f }
 .ipad-pane.settings .settings-menu-group button.refund-menu-link svg { background: #604396; fill: white; color: white; }
 .host-tools-title { font-size: 14px; color: var(--muted); margin: 26px 15px 8px }

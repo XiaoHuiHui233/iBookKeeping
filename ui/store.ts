@@ -112,6 +112,9 @@ export async function api(path: string, data?: unknown, method = data === undefi
     csrfCookieName = result.csrfCookieName;
   return result;
 }
+export const multiBookEnabled = computed(() => s.settings.multiBookEnabled === true);
+export const savingsEnabled = computed(() => s.settings.savingsEnabled ?? true);
+export const selectableBooks = computed(() => multiBookEnabled.value ? s.books : s.books.slice(0, 1));
 let refreshVersion = 0;
 export const usesBookState = (route:string) => ["","books","assets","valuation","calendar","settings","bookSettings"].includes(route) || route.startsWith("valuation/");
 let loadedOwner = "", loadedVersion = "", loadedScope = "";
@@ -122,15 +125,21 @@ watch(book, (id) => {
 export async function reload(checkVersion = false, expectedOwner?: number) {
   const request = ++refreshVersion,
     owner = user.value;
-  const selected = loadedOwner === owner ? book.value : Number(sessionStorage.getItem("active-book:" + owner));
+  let selected = loadedOwner === owner ? book.value : Number(sessionStorage.getItem("active-book:" + owner));
   const scoped = usesBookState(location.hash.slice(1));
   const scope = scoped ? String(selected || 0) : "";
   const guard = "?owner=" + (expectedOwner ?? profileId.value);
   const { version } = await api("state-version"+guard);
   if (owner !== user.value || request !== refreshVersion) return;
   if (checkVersion && loadedOwner === owner && loadedVersion === version && loadedScope === scope) return;
-  const state = await api("state"+guard+(scoped ? "&book="+scope+"&fallback=first" : ""));
+  let state = await api("state"+guard+(scoped ? "&book="+scope+"&fallback=first" : ""));
   if (owner !== user.value || request !== refreshVersion) return;
+  const first = state.books[0]?.id;
+  if (scoped && selected && first && selected !== first && !state.settings.multiBookEnabled) {
+    selected = first;
+    state = await api("state"+guard+"&book="+first+"&fallback=first");
+    if (owner !== user.value || request !== refreshVersion) return;
+  }
   const base = state.currencyPrefs?.base;
   if (base && (owner !== loadedOwner || base !== fxPrefs.value.base)) {
     currency.value = state.currencyUnits?.quoteOnly.includes(base) ? "CNY" : base;
@@ -138,7 +147,7 @@ export async function reload(checkVersion = false, expectedOwner?: number) {
   loadedOwner = owner;
   loadedVersion = version;
   Object.assign(s, { mortgages: [], historicalInstallments: undefined, currencyPrefs: undefined }, state);
-  book.value = s.books.some((b) => b.id === selected) ? selected : s.books[0]?.id || 0;
+  book.value = selectableBooks.value.some((b) => b.id === selected) ? selected : s.books[0]?.id || 0;
   loadedScope = scoped ? String(book.value) : "";
 }
 export async function write(
@@ -147,7 +156,7 @@ export async function write(
   key: string = randomUUID(),
 ) {
   const result = await api("write", { action, data, key });
-  await reload(false, data.statistics || ["assetPreferences","deleteTemplate","saveTemplate","postTemplate"].includes(action) || action==="currencyPrefs" || action==="exchangeRate" || action==="manageBudget" || action==="tag" || data.tagVersion ? data.owner : undefined);
+  await reload(false, data.multiBookEnabled !== undefined || data.savingsEnabled !== undefined || data.statistics || ["assetPreferences","deleteTemplate","saveTemplate","postTemplate"].includes(action) || action==="currencyPrefs" || action==="exchangeRate" || action==="manageBudget" || action==="tag" || data.tagVersion ? data.owner : undefined);
   return result;
 }
 export function download(data: unknown, name: string) {
