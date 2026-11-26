@@ -1,0 +1,283 @@
+.page:is(.accountTemplates, .templateList) {
+  padding: env(safe-area-inset-top) 16px
+    calc(24px + env(safe-area-inset-bottom));
+  background: light-dark(var(--bg), #111);
+  color: light-dark(var(--text), #fafafa);
+}
+.page:is(.accountTemplates, .templateList) > .topline {
+  height: 68px;
+  margin: 0;
+}
+.page:is(.accountTemplates, .templateList) .round {
+  width: 44px;
+  height: 44px;
+  background: light-dark(var(--cell), #303030);
+}
+.page:is(.accountTemplates, .templateList) .page-title {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+.page:is(.accountTemplates, .templateList) h2 {
+  font-size: 16px;
+  font-weight: 600;
+}
+.accountTemplates button[aria-label="模板帮助"] {
+  pointer-events: auto;
+  padding: 0;
+  min-height: 0;
+  width: 17px;
+  height: 17px;
+  border-radius: 50%;
+  background: #3c77f9;
+  color: white;
+  font: bold 12px sans-serif;
+}
+.accountTemplates .template-preferences {
+  display: grid;
+  gap: 22px;
+  margin: 15px 0 0;
+  padding: 0;
+  background: none;
+}
+.template-preferences > :is(label, button) {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin: 0;
+  border: 0;
+  border-radius: 17px;
+  padding: 0 18px 0 20px;
+  height: 65px;
+  background: light-dark(var(--card), #1c1c1c);
+  font-size: 16px;
+}
+.template-preferences > button {
+  height: 52px;
+}
+.template-preferences small {
+  font-size: 11px;
+}
+.template-preferences input {
+  appearance: none;
+  flex: none;
+  position: relative;
+  width: 63px;
+  height: 28px;
+  min-height: 0;
+  padding: 0;
+  margin: 0;
+  background: light-dark(var(--muted), #444);
+  border-radius: 20px;
+}
+.template-preferences input:checked {
+  background: #2fd159;
+}
+.template-preferences input::before {
+  content: "";
+  position: absolute;
+  inset: 2px auto auto 2px;
+  width: 39px;
+  height: 24px;
+  border-radius: 20px;
+  background: white;
+}
+.template-preferences input:checked::before {
+  left: 22px;
+}
+.templateList .template-group {
+  padding: 0;
+  margin: 0 0 16px;
+  background: transparent;
+}
+.template-group > button {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  height: 50px;
+  padding: 0;
+  background: none;
+  font-weight: 600;
+}
+.template-group > button[aria-expanded="true"] svg {
+  transform: rotate(90deg);
+}
+.template-records {
+  border-radius: 25px;
+  overflow: hidden;
+}
+.templateList .template-records .template-swipe {
+  border-radius: 0;
+  background: light-dark(var(--bg), #111);
+}
+.templateList .template-records .rule-item {
+  min-height: 132px;
+  padding: 14px 18px;
+  gap: 9px;
+  border-radius: 0;
+  background: light-dark(var(--card), #1c1c1c);
+}
+.template-swipe + .template-swipe .rule-item {
+  border-top: 1px solid #292929;
+}
+.template-swipe .category-symbol,
+.template-fallback {
+  align-self: flex-start;
+  margin-top: 1px;
+}
+.template-fallback {
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  background: light-dark(var(--muted), #444);
+}
+.template-copy {
+  display: grid;
+  justify-items: start;
+  flex: 1;
+  gap: 3px;
+  min-width: 0;
+}
+.template-copy strong,
+.template-copy small {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.template-copy strong {
+  font-size: 15px;
+  margin-bottom: 2px;
+}
+.template-copy small {
+  border-radius: 5px;
+  padding: 1px 5px;
+  background: light-dark(var(--cell), #282828);
+  font-size: 11px;
+  color: light-dark(var(--muted), #aaa);
+}
+.template-swipe .rule-tray {
+  justify-content: center;
+  gap: 4px;
+}
+.template-swipe .rule-tray button {
+  color: #999;
+  font-size: 11px;
+}
+.template-swipe .rule-tray button span {
+  width: 50px;
+  height: 50px;
+  background: light-dark(var(--muted), #444);
+}
+.template-records .template-swipe .rule-tray button:last-child span {
+  background: #ff4246;
+}
+.template-editor.entry-backdrop {
+  background: light-dark(var(--bg), #090909);
+}
+.templateList .template-swipe:first-child .rule-item {
+  border-top-right-radius: 25px;
+}
+.templateList .rule-item > b {
+  font-size: 15px;
+  font-weight: 400;
+}
+.template-group > button svg,
+.templateList .rule-item > svg:last-child {
+  color: var(--muted);
+}
+.template-editor .entry-card .entry-money {
+  font-family: system-ui, sans-serif;
+  font-weight: 500;
+}
+.template-editor .entry-money input[aria-label="金额"] {
+  font-family: inherit;
+  transform: scaleX(.94);
+  transform-origin: left;
+}
+.template-editor .entry-sheet {
+  background: light-dark(var(--bg), #111);
+}
+.template-editor .entry-sheet {
+  --accent: #f16554;
+  height: calc(100% - max(min(6.8dvh, 58px), env(safe-area-inset-top)));
+}
+.template-editor .entry-head .entry-close {
+  background: light-dark(var(--cell), #303030);
+  border: 0;
+}
+.template-editor .entry-modes {
+  background: light-dark(var(--cell), #292929);
+}
+.template-editor .entry-scroll .category-grid {
+  --symbol-size: 46px;
+  grid-auto-rows: 80px;
+  row-gap: 0;
+}
+.template-editor .category-grid button {
+  padding: 1px 0;
+  translate: 0 -2px;
+}
+.template-editor .category-grid button[aria-label="设置"] > svg {
+  box-sizing: border-box;
+  width: 46px;
+  height: 46px;
+  padding: 12px;
+  border-radius: 50%;
+  background: light-dark(var(--card), #202020);
+}
+.template-editor .category-grid .category-symbol {
+  background: #202020 !important;
+}
+.template-editor .category-grid .active .category-symbol {
+  background: #f16554 !important;
+  outline: none;
+}
+.template-editor .active .category-symbol::before {
+  display: none;
+}
+.template-editor .entry-toolstrip {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.template-editor .entry-chips {
+  min-width: 0;
+  flex: 1;
+}
+.template-editor .entry-toolstrip > button {
+  background: transparent;
+  padding: 4px;
+  display: grid;
+  place-items: center;
+}
+.template-editor .entry-card,
+.template-editor .entry-pad button,
+.template-editor .entry-ops {
+  background: light-dark(var(--card), #1c1c1c);
+}
+.template-editor .entry-pad .entry-done {
+  background: #f16554;
+}
+.template-clock {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  color: light-dark(var(--muted), #aaa);
+  font-size: 12px;
+}
+.page:is(.accountTemplates, .templateList) > [role="status"] {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
+.entry-backdrop:not(.template-editor) .entry-toolstrip {
+  display: contents;
+}
