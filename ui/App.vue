@@ -36,7 +36,7 @@ import LedgerCategory from "./LedgerCategory.vue";
 import LedgerMenu from "./LedgerMenu.vue";
 import { bounds, includesType, moveDate, type Range, type DataType } from "./ledgerRange";
 import LedgerRow from "./LedgerRow.vue";
-import { computed, provide, nextTick, onMounted, ref, watch } from "vue";
+import { computed, provide, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import {
   s,
   profileId,
@@ -711,6 +711,102 @@ function addTransaction() {
     ? day.value : month.value === today().slice(0, 7) ? today() : month.value + "-01";
   open("entry", { date });
 }
+// Pointer Events cover mouse, pen and touch. Keep the release guard on the
+// window because opening the template list removes the original button.
+const templateButton = ref<HTMLButtonElement>();
+const templateShortcut = computed(() => ledgerPage.value && !!s.settings.templatesEnabled);
+let press: { id: number, x: number, y: number, timer: number } | undefined;
+let blockedPointer: number | undefined;
+let releaseTimer: number | undefined;
+
+function clearClickGuard() {
+  window.clearTimeout(releaseTimer);
+  blockedPointer = undefined;
+}
+function cancelTemplatePress() {
+  if (!press) return;
+  window.clearTimeout(press.timer);
+  blockedPointer = press.id;
+  press = undefined;
+}
+function startTemplatePress(event: PointerEvent) {
+  if (!event.isPrimary || event.button !== 0) return;
+  const button = event.currentTarget as HTMLButtonElement;
+  // Releases and movement are also observed on window when capture is unavailable.
+  if (event.isTrusted) button.setPointerCapture?.(event.pointerId);
+  press = {
+    id: event.pointerId, x: event.clientX, y: event.clientY,
+    timer: window.setTimeout(() => {
+      cancelTemplatePress();
+      if (templateShortcut.value && button.isConnected) nav("templateList");
+    }, 550),
+  };
+}
+function moveTemplatePress(event: PointerEvent) {
+  if (press?.id === event.pointerId &&
+      Math.hypot(event.clientX - press.x, event.clientY - press.y) > 10)
+    cancelTemplatePress();
+}
+function endTemplatePress(event: PointerEvent) {
+  if (press?.id === event.pointerId) {
+    moveTemplatePress(event);
+    if (event.type === "pointercancel") cancelTemplatePress();
+    if (press) window.clearTimeout(press.timer);
+    press = undefined;
+  }
+  if (blockedPointer === event.pointerId)
+    releaseTimer = window.setTimeout(clearClickGuard, 800);
+}
+function guardTemplateClick(event: MouseEvent) {
+  if (blockedPointer === undefined || !event.detail) return;
+  if ("pointerId" in event && event.pointerId !== blockedPointer) return;
+  event.preventDefault();
+  event.stopImmediatePropagation();
+  clearClickGuard();
+}
+function templateKey(event: KeyboardEvent) {
+  if (event.key !== "Enter" || !event.shiftKey) return;
+  event.preventDefault();
+  if (!event.repeat) {
+    cancelTemplatePress();
+    nav("templateList");
+  }
+}
+function templateContextMenu(event: MouseEvent) {
+  if (press) event.preventDefault();
+}
+const templateButtonBindings = computed(() => templateShortcut.value ? {
+  title: "长按或按 Shift+Enter 选择模板",
+  "aria-keyshortcuts": "Shift+Enter",
+  style: { WebkitTouchCallout: "none", userSelect: "none" } as const,
+  onPointerdown: startTemplatePress,
+  onContextmenu: templateContextMenu,
+  onLostpointercapture: (event: PointerEvent) => {
+    if (press?.id === event.pointerId) cancelTemplatePress();
+  },
+  onBlur: cancelTemplatePress,
+  onKeydown: templateKey,
+} : {});
+watch([templateButton, templateShortcut, route, calendar], cancelTemplatePress, { flush: "sync" });
+const pressListeners = new AbortController();
+onMounted(() => {
+  const options = { capture: true, signal: pressListeners.signal };
+  window.addEventListener("pointerdown", (event) => {
+    if (press) cancelTemplatePress();
+    if (event.isPrimary) clearClickGuard();
+  }, options);
+  window.addEventListener("pointermove", moveTemplatePress, options);
+  window.addEventListener("pointerup", endTemplatePress, options);
+  window.addEventListener("pointercancel", endTemplatePress, options);
+  window.addEventListener("scroll", cancelTemplatePress, options);
+  window.addEventListener("blur", cancelTemplatePress, { signal: pressListeners.signal });
+  window.addEventListener("click", guardTemplateClick, options);
+});
+onBeforeUnmount(() => {
+  pressListeners.abort();
+  cancelTemplatePress();
+  clearClickGuard();
+});
 const lunar = new Intl.DateTimeFormat("zh-CN-u-ca-chinese-nu-latn", {
   day: "numeric", timeZone: "Asia/Shanghai",
 });
@@ -919,7 +1015,6 @@ window.addEventListener("keydown", (e) => {
         </div>
         <button v-if="calendar" class="round" aria-label="记一笔" @click="addTransaction"><Icon name="plus" /></button>
         <div class="tools">
-          <button v-if="route==='books' && s.settings.templatesEnabled" @click="nav('templateList')">快捷模板</button>
           <button v-if="route==='templateList'" class="round" aria-label="添加模板" @click="open('saveTemplate')"><Icon name="plus"/></button>
           <span v-if="ruleBillsPage" id="rule-bills-tools"></span>
           <button v-if="tablet && route === 'books' && monthList && !calendar" @click="keyword=''; monthList=false">账本首页</button><template v-if="home"><button @click="receiptDialog?.showModal()">记账小票</button><button @click="monthList=true; nextTick(() => searchField?.focus())">搜索账单</button><button @click="nav('reports')">按月统计</button></template>
@@ -1023,7 +1118,7 @@ window.addEventListener("keydown", (e) => {
             <section v-if="list.length" class="transaction-list"><LedgerRow v-for="e in list" :key="e.id" :event="e" :active="openRow===e.id" @reveal="openRow=$event ? e.id : undefined" @details="detail=e" @action="rowAction($event,e)"/></section>
             <p v-else class="empty">{{ loadingMonth ? '读取流水中…' : '暂无数据' }}</p>
             <button v-if="after" @click="fetchMonth(true)">加载更多流水</button>
-            <button class="ipad-fab" aria-label="记一笔" @click="addTransaction"><Icon name="plus"/></button>
+            <button ref="templateButton" v-bind="templateButtonBindings" class="ipad-fab" aria-label="记一笔" @click="addTransaction"><Icon name="plus"/></button>
           </div>
         </div>
         <template v-else>
@@ -1132,6 +1227,8 @@ window.addEventListener("keydown", (e) => {
           <div class="toolbar">
             <button
               aria-label="记一笔"
+              ref="templateButton"
+              v-bind="templateButtonBindings"
               class="add-entry"
               @click="addTransaction"
             >
