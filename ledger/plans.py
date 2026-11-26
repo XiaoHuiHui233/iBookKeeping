@@ -392,6 +392,10 @@ def workflow(s, action, p, stamp=None):
         plan["archived"] = True
         return plan
     if action == "settings":
+        if "timePreferences" in p:
+            from .service import validate_time_preferences
+            validate_time_preferences(p)
+            s["settings"].setdefault("timePreferences", {}).update(p["timePreferences"])
         if "location" in p:
             from .service import validate_location_settings
             validate_location_settings(p)

@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { bounds } from "./ledgerRange";
+import { timePrefs } from "./store";
 import { currencyLabel } from "./currencyCatalog";
 import Icon from "./Icon.vue";
 import { computed, ref, watch } from "vue";
@@ -42,7 +44,7 @@ const visible=computed(()=>rows.value.filter(r=>matchesClaim(r,query.value)).sor
 const groups=computed(()=>{
   const byMonth=new Map<string,Row[]>();
   for(const r of visible.value){
-    const month=r.date.slice(0,7);
+    const month=bounds(r.date,"按月查看",timePrefs.value)[0].slice(0,7);
     if(!byMonth.has(month))byMonth.set(month,[]);
     byMonth.get(month)!.push(r);
   }

@@ -2,7 +2,7 @@
 import { computed, nextTick, onMounted, ref, watch } from "vue";
 import CategorySymbol from "./CategorySymbol.vue";
 import Icon from "./Icon.vue";
-import { currency, fmt, names, type Row } from "./store";
+import { timePrefs, currency, fmt, names, type Row } from "./store";
 import { eventCategoryLabel, categoryOperation, catalog } from "./categoryCatalog";
 import {
   bounds,
@@ -67,7 +67,7 @@ async function receipt() {
 }
 const receiptRows = computed(() => {
   if (!ticketDate.value) return [];
-  const [start, end] = bounds(ticketDate.value, range.value);
+  const [start, end] = bounds(ticketDate.value, range.value, timePrefs.value);
   return props.events.filter(
     (e) =>
       e.date >= start &&

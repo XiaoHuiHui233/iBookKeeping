@@ -156,7 +156,7 @@ def api(request, path):
             if p["action"] == "settings":
                 require("categories" not in p["data"], "请在当前账本的分类管理中修改分类")
             scoped = p["action"] in ("category", "claim", "settleBatch") or (
-                p["action"] == "settings" and any(k in p["data"] for k in OWNER_SETTING_FLAGS)
+                p["action"] == "settings" and any(k in p["data"] for k in (*OWNER_SETTING_FLAGS, "timePreferences"))
             )
             if scoped or "owner" in p["data"]:
                 require(type(p["data"].get("owner")) is int and p["data"]["owner"] == user.pk, "登录账户已切换")

@@ -7,14 +7,26 @@ from .service import require, supported_currency
 from .valuation import value_accounts
 
 
-def bounds(day, period):
+def month_anchor(day, start):
+    return day.replace(day=min(start, monthrange(day.year, day.month)[1]))
+
+
+def month_bounds(month, start):
+    next_month = month.replace(day=28) + timedelta(days=4)
+    return month_anchor(month, start), month_anchor(next_month, start) - timedelta(days=1)
+
+
+def bounds(day, period, prefs=None):
+    prefs = prefs or {}
     if period == "week":
-        start = day - timedelta(days=day.weekday())
+        start = day - timedelta(days=(day.weekday() + 1 - prefs.get("weekStart", 1)) % 7)
         return start, start + timedelta(days=6)
     if period == "year":
         return date(day.year, 1, 1), date(day.year, 12, 31)
     require(period == "month", "统计期间无效")
-    return day.replace(day=1), day.replace(day=monthrange(day.year, day.month)[1])
+    anchor = prefs.get("monthStart", 1)
+    month = day if day >= month_anchor(day, anchor) else day.replace(day=1) - timedelta(days=1)
+    return month_bounds(month, anchor)
 
 
 def report(s, p, compare=True):
@@ -24,7 +36,7 @@ def report(s, p, compare=True):
         require(all(p[key] == value.isoformat() for key, value in (("start", start), ("end", end)))
                 and 0 <= (end - start).days < 366, "请选择连续 1 至 366 天")
     else:
-        start, end = bounds(date.fromisoformat(p["date"]), period)
+        start, end = bounds(date.fromisoformat(p["date"]), period, s["settings"].get("timePreferences"))
     currency = supported_currency(p.get("currency", "CNY"))
     accounts = {
         a["id"]: 0

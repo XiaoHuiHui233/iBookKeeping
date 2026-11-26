@@ -1,3 +1,4 @@
+import { formatBillTime, type TimePreferences } from "./timePreferences";
 import { appBase } from "./appBase";
 import { randomUUID } from "./uuid";
 import { computed, reactive, ref, watch } from "vue";
@@ -33,6 +34,13 @@ export const s = reactive<State>({
   savings: [],
   settings: {},
 });
+export const timePrefs = computed<Required<TimePreferences>>(() => ({
+  billTime: s.settings.timePreferences?.billTime ?? true,
+  hour24: s.settings.timePreferences?.hour24 ?? true,
+  weekStart: s.settings.timePreferences?.weekStart ?? 1,
+  monthStart: s.settings.timePreferences?.monthStart ?? 1,
+}));
+export const billClock = (time?: string) => formatBillTime(time, timePrefs.value);
 export const locationPreferences = computed(() => ({
   enabled: s.settings.location?.enabled !== false,
   auto: s.settings.location?.auto === true,
@@ -161,7 +169,7 @@ export async function write(
   key: string = randomUUID(),
 ) {
   const result = await api("write", { action, data, key });
-  await reload(false, (action === "settings" && data.location) || data.multiBookEnabled !== undefined || data.savingsEnabled !== undefined || data.statistics || ["assetPreferences","deleteTemplate","saveTemplate","postTemplate"].includes(action) || action==="currencyPrefs" || action==="exchangeRate" || action==="manageBudget" || action==="tag" || data.tagVersion ? data.owner : undefined);
+  await reload(false, (action === "settings" && (data.location || data.timePreferences)) || data.multiBookEnabled !== undefined || data.savingsEnabled !== undefined || data.statistics || ["assetPreferences","deleteTemplate","saveTemplate","postTemplate"].includes(action) || action==="currencyPrefs" || action==="exchangeRate" || action==="manageBudget" || action==="tag" || data.tagVersion ? data.owner : undefined);
   return result;
 }
 export function download(data: unknown, name: string, indent = 2) {

@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { monthAnchor } from "./ledgerRange";
+import { billClock, timePrefs } from "./store";
 import { billVisible } from "./assetPreferences";
 import { catalog as tagCatalog, sections as tagSections, tagColor } from "./tagCatalog";
 import { eventsInReport, metricTotal, reportMetrics, claimLabels, flowLabels } from "./reportMetrics";
@@ -22,7 +24,8 @@ import {
 import { charts, statistics, chartOrder, type Chart } from "./statistics";
 import { tablet } from "./appearance";
 const props = defineProps<{home?: boolean}>();
-const date = ref(month.value === today().slice(0,7) ? today() : month.value+"-01"),
+const selectedAnchor = monthAnchor(month.value, timePrefs.value.monthStart);
+const date = ref(month.value === today().slice(0,7) && today() >= selectedAnchor ? today() : selectedAnchor),
   period = ref("month"),
   filters = ref<Record<string, any[]>>({ books: book.value ? [book.value] : [], accounts: [], tags: [] }),
   draft = ref<typeof filters.value | null>(null),
@@ -72,14 +75,14 @@ const detailDays = computed(() => (r.value?.days ?? []).filter((d:Row) =>
   statistics.value.showEmpty || d.activity || d.expense || d.income));
 let version = 0;
 watch(
-  [period, range, date, () => props.home && month.value, () => props.home && book.value, currency, filters, convert, () => s.events],
+  [period, range, date, () => props.home && month.value, () => props.home && book.value, currency, filters, convert, timePrefs, () => s.events],
   async () => {
     const id = ++version;
     try {
       r.value = undefined;
       if (!book.value) return;
       const data = await api("report", {
-        date: props.home ? month.value + "-01" : date.value,
+        date: props.home ? monthAnchor(month.value,timePrefs.value.monthStart) : date.value,
         period: period.value,
         ...(period.value === "custom" ? range.value : {}),
         convert: convert.value,
@@ -100,7 +103,7 @@ watch(
 );
 function selectMonth(event: Event) {
   const value = (event.target as HTMLInputElement).value;
-  if (value) date.value = value + "-01";
+  if (value) date.value = monthAnchor(value,timePrefs.value.monthStart);
 }
 function move(direction: number) {
   if (!r.value) return;
@@ -343,7 +346,7 @@ const area = computed(() =>
         
         <button v-if="period!=='custom'" aria-label="上期" @click="move(-1)">
           <Icon name="back" :size="16" /></button
-        ><b>{{ tablet && period==="month" ? date.slice(0,4)+"年"+Number(date.slice(5,7))+"月" : r.start+" 至 "+r.end }}</b
+        ><b>{{ tablet && period==="month" ? r.start.slice(0,4)+"年"+Number(r.start.slice(5,7))+"月" : r.start+" 至 "+r.end }}</b
         ><button v-if="period!=='custom'" aria-label="下期" @click="move(1)">
           <Icon name="back" style="transform: rotate(180deg)" :size="16" />
         </button>
@@ -560,7 +563,7 @@ const area = computed(() =>
     <dialog class="metric-drill" ref="drill" :aria-label="drillLabel">
       <div class="heading"><h2>{{ drillLabel }}</h2><button @click="drill?.close()">关闭</button></div>
       <div class="row" v-for="row in metricRows[drillLabel]" :key="row.event.id">
-        <LedgerCategory :event="row.event"><small>{{ row.event.date }} {{ row.event.time }}</small></LedgerCategory><b>{{ money(row.amount) }}</b>
+        <LedgerCategory :event="row.event"><small>{{ row.event.date }} {{ billClock(row.event.time) }}</small></LedgerCategory><b>{{ money(row.amount) }}</b>
       </div>
     </dialog>
     <dialog
@@ -605,7 +608,7 @@ const area = computed(() =>
           <p v-for="k in ['books', 'accounts', 'tags']" :key="k">
             {{ labels[k] }} · {{ scopeNames(k) }}
           </p>
-          <p>{{ tablet && period==="month" ? date.slice(0,4)+"年"+Number(date.slice(5,7))+"月" : r.start+" 至 "+r.end }} · {{ currency }}</p>
+          <p>{{ tablet && period==="month" ? r.start.slice(0,4)+"年"+Number(r.start.slice(5,7))+"月" : r.start+" 至 "+r.end }} · {{ currency }}</p>
           <p>支出 {{ fmt(r.expense) }}　收入 {{ fmt(r.income) }}</p>
           <p>导出内容含当前筛选的每日汇总、资产趋势及分类排行。</p>
           <button

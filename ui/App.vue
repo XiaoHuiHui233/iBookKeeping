@@ -37,12 +37,14 @@ import SystemSymbol from "./SystemSymbol.vue";
 import { eventSystemIcon } from "./eventSystemIcon";
 import LedgerCategory from "./LedgerCategory.vue";
 import LedgerMenu from "./LedgerMenu.vue";
-import { bounds, includesType, moveDate, type Range, type DataType } from "./ledgerRange";
+import { bounds, includesType, monthAnchor, moveDate, type Range, type DataType } from "./ledgerRange";
+import TimeSettings from "./TimeSettings.vue";
 import LedgerRow from "./LedgerRow.vue";
 import { computed, provide, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import {
   s,
   profileId,
+  timePrefs, billClock,
   usesBookState, multiBookEnabled, savingsEnabled,
   book,
   day,
@@ -176,7 +178,7 @@ const accountFlows = computed(() => {
     .sort((a,b) => b.date.localeCompare(a.date) || (b.time || "00:00").localeCompare(a.time || "00:00") || b.id-a.id);
   for (const event of events) {
     const delta = event.postings.reduce((sum: number, [id, amount]: number[]) => sum + (id === account.id ? amount : 0), 0);
-    if (visibleReceipt(event)) (groups[event.date.slice(0,7)] ||= []).push({event,delta,balance});
+    if (visibleReceipt(event)) (groups[bounds(event.date,"按月查看",timePrefs.value)[0].slice(0,7)] ||= []).push({event,delta,balance});
     balance -= delta;
   }
   return groups;
@@ -461,7 +463,9 @@ function showFilteredLedger() {
   if (tablet.value) monthList.value = true;
 }
 const anchorDate = computed(() => !month.value || day.value.startsWith(month.value + "-") ? day.value : month.value + "-01");
-const interval = computed(() => bounds(anchorDate.value, range.value));
+const interval = computed(() => bounds(range.value === "按月查看" ? monthAnchor(month.value, timePrefs.value.monthStart) : anchorDate.value, range.value, timePrefs.value));
+const receiptDate = computed(() => range.value === "按月查看" &&
+  (anchorDate.value < interval.value[0] || anchorDate.value > interval.value[1]) ? interval.value[0] : anchorDate.value);
 const scopedEvents = computed(() => s.events.filter(e => e.book === book.value && e.currency === currency.value && billVisible(e)));
 const periodEvents = computed(() => {
   const [start, end] = interval.value;
@@ -522,7 +526,7 @@ async function fetchMonth(more = false) {
     if (request === monthRequest) loadingMonth.value = false;
   }
 }
-watch([() => s.events, route, book, month, currency, calendar, home, day], () =>
+watch([() => s.events, route, book, month, currency, calendar, home, day, () => timePrefs.value.monthStart], () =>
   fetchMonth(),
 );
 const credit = ref<Row>({}),
@@ -617,9 +621,22 @@ const orderedGroups=computed(()=>{
 });
 const phoneSavingsWidth = usePhoneSavingsWidth();
 const savingMethods: Record<string,string> = {fixed:"定额存钱法", flexible:"灵活存钱法", "52-week":"52周存钱法", "365-day":"365存钱法"};
+function selectMonth(e: Event) {
+  const input = e.target as HTMLInputElement;
+  if (!input.value) {
+    input.value = month.value;
+    return;
+  }
+  month.value = input.value;
+  selectDay(1);
+}
 function selectDay(n: number) {
   day.value = month.value + "-" + String(n).padStart(2, "0");
 }
+const weekdays = computed(() => {
+  const labels = ["周日", "周一", "周二", "周三", "周四", "周五", "周六"];
+  return [...labels.slice(timePrefs.value.weekStart), ...labels.slice(0, timePrefs.value.weekStart)];
+});
 const calendarDays = computed(() => Array.from({ length: lastDay.value }, (_, index) => {
   const n = index + 1;
   const date = month.value + "-" + String(n).padStart(2, "0");
@@ -894,7 +911,7 @@ function fallbackParent() {
   if (ruleBillsPage.value) return "rules";
   if (route.value === "templateList") return "accountTemplates";
   if (["chartOrder", "chartVisibility"].includes(route.value)) return "statistics";
-  if (["accountTemplates", "profile", "password", "billImport", "billExport", "backup", "billMap", "locationSettings", "billImageSettings", "statistics"].includes(route.value)) return "settings";
+  if (["accountTemplates", "profile", "password", "billImport", "billExport", "backup", "billMap", "locationSettings", "billImageSettings", "timeSettings", "statistics"].includes(route.value)) return "settings";
   return "books";
 }
 function back() {
@@ -962,6 +979,7 @@ window.addEventListener("keydown", (e) => {
     </form>
   </main>
   <BillMap v-else-if="route === 'billMap'" :key="profileId+'/'+book" :rows="mapEvents" @back="back" />
+  <TimeSettings v-else-if="route === 'timeSettings'" :key="profileId" :owner="profileId" @back="back" />
   <LocationSettings v-else-if="route === 'locationSettings'" :key="profileId" :owner="profileId" @back="back" />
   <StatisticsSettings v-else-if="['statistics','chartOrder','chartVisibility'].includes(route)" :key="profileId" :owner="profileId" :route="route" @navigate="nav" @back="back" />
   <AssetSettings v-else-if="route === 'valuation' || route.startsWith('valuation/')" :panel="route.split('/')[1] || ''" :masked="hidden" :key="profileId+'/'+book" :owner="profileId" @open="nav('valuation/'+$event)" @back="back"/>
@@ -1038,7 +1056,7 @@ window.addEventListener("keydown", (e) => {
         <button @click="receiptDialog?.close(); monthList=true">查看账单</button>
       </dialog>
       <LedgerMenu v-if="menu === 'ledger' && menuTrigger" :anchor="menuTrigger" v-model:range="range" v-model:data-type="dataType"
-        :date="anchorDate" :events="scopedEvents" @choose="showFilteredLedger" @close="dismissMenu" />
+        :date="receiptDate" :events="scopedEvents" @choose="showFilteredLedger" @close="dismissMenu" />
       <template v-else-if="menu">
         <div ref="popover" class="popover" role="dialog" :aria-label="t('更多')" :style="menuPosition">
             <template v-if="route === 'assets'">
@@ -1090,12 +1108,12 @@ window.addEventListener("keydown", (e) => {
             <Reports home/>
           </div>
           <div class="ipad-pane day-pane">
-            <section><div class="period"><button aria-label="上个月" @click="shiftMonth(-1)">‹</button><label class="month-picker">{{ Number(month.slice(0,4)) }}年{{ Number(month.slice(5)) }}月<input type="month" aria-label="月份" v-model="month" @change="selectDay(1)"/></label><button aria-label="下个月" @click="shiftMonth(1)">›</button></div>
+            <section><div class="period"><button aria-label="上个月" @click="shiftMonth(-1)">‹</button><label class="month-picker">{{ Number(month.slice(0,4)) }}年{{ Number(month.slice(5)) }}月<input type="month" aria-label="月份" :value="month" @change="selectMonth"/></label><button aria-label="下个月" @click="shiftMonth(1)">›</button></div>
             </section><section class="month-card"><div class="grid week-strip">
-              <span v-for="w in ['周一', '周二', '周三', '周四', '周五', '周六', '周日']">{{
+              <span v-for="w in weekdays">{{
                 w
               }}</span><span
-                v-for="i in (new Date(month + '-01T00:00:00Z').getUTCDay() + 6) % 7"
+                v-for="i in (new Date(month + '-01T00:00:00Z').getUTCDay() + 7 - timePrefs.weekStart) % 7"
               ></span
               ><button
                 v-for="cell in calendarDays" :key="cell.date"
@@ -1130,14 +1148,15 @@ window.addEventListener("keydown", (e) => {
             ><input
               aria-label="月份"
               type="month"
-              v-model="month"
-              @change="selectDay(1)"
+              :value="month"
+              @change="selectMonth"
             /><button aria-label="下个月" @click="shiftMonth(1)">
               <Icon name="right" :size="16" /></button></template
             ><button v-if="!calendar" class="calendar-link" @click="openCalendar">
               <Icon name="calendar" :size="16" />收支日历
             </button>
           </div>
+          <small v-if="!calendar && range==='按月查看' && timePrefs.monthStart!==1">{{ interval.join(" 至 ") }}</small>
           <article
             v-if="!calendar"
             class="hero ledger-summary"
@@ -1203,10 +1222,10 @@ window.addEventListener("keydown", (e) => {
           </article>
           <section v-if="calendar">
             <div class="grid">
-              <span v-for="w in ['周一', '周二', '周三', '周四', '周五', '周六', '周日']">{{
+              <span v-for="w in weekdays">{{
                 w
               }}</span><span
-                v-for="i in (new Date(month + '-01T00:00:00Z').getUTCDay() + 6) % 7"
+                v-for="i in (new Date(month + '-01T00:00:00Z').getUTCDay() + 7 - timePrefs.weekStart) % 7"
               ></span
               ><button
                 v-for="cell in calendarDays" :key="cell.date"
@@ -1359,7 +1378,7 @@ window.addEventListener("keydown", (e) => {
             <small>流入 {{ display(rows.reduce((n,row)=>n+Math.max(row.delta,0),0)) }} · 流出 {{ display(rows.reduce((n,row)=>n-Math.min(row.delta,0),0)) }}</small></summary>
             <template v-for="(row,i) in rows" :key="row.event.id">
               <h3 v-if="!i || rows[i-1].event.date!==row.event.date">{{ row.event.date }}</h3>
-              <div class="row"><LedgerCategory :event="row.event"><small>{{ row.event.time || '—' }}</small></LedgerCategory><b>{{ row.delta>0 ? '+' : '' }}{{ display(row.delta, selectedAccount.currency) }}<small>余额 {{ display(row.balance, selectedAccount.currency) }} {{ selectedAccount.currency }}</small></b></div>
+              <div class="row"><LedgerCategory :event="row.event"><small>{{ billClock(row.event.time) || (timePrefs.billTime ? "—" : "") }}</small></LedgerCategory><b>{{ row.delta>0 ? '+' : '' }}{{ display(row.delta, selectedAccount.currency) }}<small>余额 {{ display(row.balance, selectedAccount.currency) }} {{ selectedAccount.currency }}</small></b></div>
             </template></details></section></template>
           <p v-else class="choose-empty">请选择资产账户</p>
         </div></div></template
@@ -1501,7 +1520,7 @@ window.addEventListener("keydown", (e) => {
       <p>
         <SystemSymbol v-if="detailSystemIcon" :name="detailSystemIcon" />
         <CategorySymbol v-else-if="categoryOperation(detail.kind)" :row="catalog(detail.book,categoryOperation(detail.kind))[detail.categoryPath ?? detail.category]" :path="detail.categoryPath ?? detail.category ?? ''" />
-        {{ detail.date }} {{ detail.time }} {{ detail.timezone }} ·
+        {{ detail.date }} {{ billClock(detail.time) }} {{ billClock(detail.time) ? detail.timezone : "" }} ·
         {{ detail.operationLabel ? detail.operationLabel : [names[detail.kind], eventCategoryLabel(detail)].filter(Boolean).join(" · ") }}
       </p>
       <small v-if="detail.postingLabels?.length" class="posting-labels">

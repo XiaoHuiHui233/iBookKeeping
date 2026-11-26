@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { tablet } from "./appearance";
 import LedgerCategory from "./LedgerCategory.vue";
-import { acct, fmt, locationPreferences, profileId, s, type Row } from "./store";
+import { acct, billClock, fmt, locationPreferences, profileId, s, type Row } from "./store";
 import { appBase } from "./appBase";
 import { computed, ref } from "vue";
 const props = defineProps<{
@@ -99,7 +99,7 @@ const actions = [
     >
       <LedgerCategory :event="event">
         <small>{{
-          [showDateAndCurrency && event.date, event.time, event.note]
+          [showDateAndCurrency && event.date, billClock(event.time), event.note]
             .filter(Boolean)
             .join(" · ")
         }}</small>
