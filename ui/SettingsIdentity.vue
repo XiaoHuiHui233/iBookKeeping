@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { ref } from "vue";
+import { translate as t } from "./settingsMenu";
 import Icon from "./Icon.vue";
 import { uploadAvatar } from "./store";
 
@@ -35,7 +36,7 @@ async function change() {
     await uploadAvatar(owner, file);
     emit("uploaded", owner);
   } catch (error) {
-    failure.value = error instanceof Error ? error.message : "操作失败";
+    failure.value = error instanceof Error ? error.message : t("操作失败");
   } finally {
     pending.value = false;
   }
@@ -44,7 +45,7 @@ async function change() {
 
 <template>
   <div class="settings-identity">
-    <button ref="trigger" class="avatar" aria-label="头像选项" aria-haspopup="dialog" @click="dialog?.showModal()">
+    <button ref="trigger" class="avatar" :aria-label="t('头像选项')" aria-haspopup="dialog" @click="dialog?.showModal()">
       <img v-if="avatarUrl" :src="avatarUrl" alt="" />
       <Icon v-else name="user" :size="36" />
     </button>
@@ -52,10 +53,10 @@ async function change() {
     <input ref="picker" hidden type="file" accept="image/jpeg,image/png" @change="change" />
     <p v-if="failure" role="alert">{{ failure }}</p>
   </div>
-  <dialog ref="dialog" class="avatar-actions" aria-label="头像选项" @cancel.prevent="close" @keydown.esc.stop @click="outside">
-    <button autofocus :disabled="pending" @click="choose">更换头像</button>
-    <button @click="close(); emit('profile')">查看个人信息</button>
-    <button @click="close">取消</button>
+  <dialog ref="dialog" class="avatar-actions" :aria-label="t('头像选项')" @cancel.prevent="close" @keydown.esc.stop @click="outside">
+    <button autofocus :disabled="pending" @click="choose">{{ t("更换头像") }}</button>
+    <button @click="close(); emit('profile')">{{ t("查看个人信息") }}</button>
+    <button @click="close">{{ t("取消") }}</button>
   </dialog>
 </template>
 

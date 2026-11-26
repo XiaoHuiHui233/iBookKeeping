@@ -13,7 +13,7 @@ import "./template-settings.css";
 import TransactionTemplates from "./TransactionTemplates.vue";
 import ClaimSettings from "./ClaimSettings.vue";
 import RefundSettings from './RefundSettings.vue';
-import { settingsGroups } from './settingsMenu';
+import { language, languageNames, selectLanguage, settingsGroups, translate as t } from './settingsMenu';
 import Reimbursements from "./Reimbursements.vue";
 import { pendingTotal } from "./reimbursement";
 import BudgetPage from "./BudgetPage.vue";
@@ -27,7 +27,7 @@ import DatabaseFiles from "./DatabaseFiles.vue";
 import BillFiles from "./BillFiles.vue";
 import { iconForAccount, iconForPlan } from "./iconTokens";
 import { phoneSavingTitles, usePhoneSavingsWidth } from "./savingTitles";
-import { appearance, tablet } from "./appearance";
+import { appearance, readPreference, tablet, writePreference } from "./appearance";
 import { randomUUID } from "./uuid";
 import CategoryManager from "./CategoryManager.vue";
 import { paramsCategoryLabel, eventCategoryLabel } from "./categoryCatalog";
@@ -109,7 +109,7 @@ async function toggleFeature(key: string) {
   featurePending.value = true;
   featureError.value = "";
   try { await write("settings", {owner, [key]: !featureValue(key)}); }
-  catch (e) { if (profileId.value === owner) featureError.value = e instanceof Error ? e.message : "保存失败"; }
+  catch (e) { if (profileId.value === owner) featureError.value = e instanceof Error ? e.message : t("保存失败"); }
   finally { featurePending.value = false; }
 }
 const hostTools = computed(() => [["账本管理", "bookSettings", "book"], ["房贷管理", "mortgages", "bank"], ["迁移历史", "history", "clock"]].filter(([, route]) => route !== "bookSettings" || multiBookEnabled.value || !s.books.length));
@@ -117,6 +117,18 @@ function chooseSetting(destination: string) {
   if (isFeature(destination)) void toggleFeature(destination);
   else if (destination === "categories") manageCategories.value = true;
   else nav(destination);
+}
+const languageDialog = ref<HTMLDialogElement>();
+const languageTrigger = ref<HTMLButtonElement>();
+function closeLanguage() {
+  languageDialog.value?.close();
+  languageTrigger.value?.focus({ preventScroll: true });
+}
+function outsideLanguage(event: MouseEvent) {
+  if (event.target !== languageDialog.value) return;
+  const bounds = languageDialog.value.getBoundingClientRect();
+  if (event.clientX < bounds.left || event.clientX >= bounds.right ||
+      event.clientY < bounds.top || event.clientY >= bounds.bottom) closeLanguage();
 }
 const templateHelp=ref<HTMLDialogElement>();
 const ruleHelp=ref<HTMLDialogElement>();
@@ -179,10 +191,10 @@ const home = computed(() => tablet.value && route.value === "books" && !calendar
 const settingsSplit = computed(() => tablet.value && ["rules","settings"].includes(route.value));
 const hasAvatar = ref(false), avatarRevision = ref(0);
 const displayName = ref("");
-watch(profileId, id => { displayName.value = localStorage.getItem("display-name:" + id) || ""; });
+watch(profileId, id => { displayName.value = readPreference("display-name:" + id) || ""; });
 function rename(name: string) {
-  localStorage.setItem("display-name:" + profileId.value, name);
   displayName.value = name;
+  writePreference("display-name:" + profileId.value, name);
 }
 const avatarUrl = computed(() => hasAvatar.value
   ? appBase + "api/v1/profile/avatar?owner=" + profileId.value + "&v=" + avatarRevision.value
@@ -958,15 +970,15 @@ window.addEventListener("keydown", (e) => {
   <TagManagement v-else-if="route === 'taxonomy'" :key="profileId + '/' + book" :owner="profileId" :book="book" @back="back" />
   <PersonalProfile v-else-if="route === 'profile' || route === 'password'" :key="route + profileId" :focus-password="focusProfilePassword" :display-name="displayName" @rename="rename" :owner="profileId" :avatar-url="avatarUrl" @avatar="setAvatar" @back="back" @logout="user = ''; detail = undefined; editor = ''; nav('books')" />
   <template v-else
-    ><nav v-if="tablet" class="ipad-rail" aria-label="侧栏导航" :inert="!!editor || !!detail">
-      <button class="avatar" aria-label="打开设置" data-menu-trigger @click="nav('settings')"><img v-if="avatarUrl" :src="avatarUrl" alt=""/><Icon v-else name="user"/></button>
+    ><nav v-if="tablet" class="ipad-rail" :aria-label="t('侧栏导航')" :inert="!!editor || !!detail">
+      <button class="avatar" :aria-label="t('打开设置')" data-menu-trigger @click="nav('settings')"><img v-if="avatarUrl" :src="avatarUrl" alt=""/><Icon v-else name="user"/></button>
       <button v-for="(label,k) in {...visibleTabs,settings:'设置'}" :aria-current="(route in tabs ? route : 'settings') === k ? 'page' : undefined" @click="nav(k)">
-        <Icon :name="({books:'ledgerBook',assets:'assetStack',savings:'savingsDrop',reports:'bars',settings:'settings'})[k]"/>{{ label }}
+        <Icon :name="({books:'ledgerBook',assets:'assetStack',savings:'savingsDrop',reports:'bars',settings:'settings'})[k]"/>{{ t(label) }}
       </button>
-      <div class="rail-actions"><button aria-label="刷新数据" @click="refreshVisible">↻</button><button v-if="ledgerPage" aria-label="更多" data-menu-trigger aria-haspopup="dialog" :aria-expanded="menu === 'ledger'" @click="toggleMenu('ledger', $event)"><Icon name="more"/></button></div>
+      <div class="rail-actions"><button :aria-label="t('刷新数据')" @click="refreshVisible">↻</button><button v-if="ledgerPage" :aria-label="t('更多')" data-menu-trigger aria-haspopup="dialog" :aria-expanded="menu === 'ledger'" @click="toggleMenu('ledger', $event)"><Icon name="more"/></button></div>
     </nav><nav v-else-if="rootTab && !editor && !detail" class="tabs bottom-tabs"
       :style="{ '--tab-index': Object.keys(visibleTabs).indexOf(route), '--tab-count': Object.keys(visibleTabs).length }"
-      aria-label="主导航">
+      :aria-label="t('主导航')">
       <span class="tab-track" aria-hidden="true"><i /></span>
       <button
         v-for="(name, k) in visibleTabs"
@@ -975,12 +987,12 @@ window.addEventListener("keydown", (e) => {
         :aria-current="route === k ? 'page' : undefined"
         @click="nav(k)"
       >
-        <Icon :name="symbols[k]" />{{ name }}
+        <Icon :name="symbols[k]" />{{ t(name) }}
       </button>
     </nav>
     <main :key="bookReset" :class="['page', route]" :inert="!!editor || !!detail">
       <header v-if="!route.startsWith('budget') && !['billImport','billExport','claims','claimSettings'].includes(route)" class="topline">
-        <button v-if="!rootTab" class="round" aria-label="返回" @click="back">
+        <button v-if="!rootTab" class="round" :aria-label="t('返回')" @click="back">
           <Icon name="back" />
         </button>
         <button
@@ -993,23 +1005,23 @@ window.addEventListener("keydown", (e) => {
         </button>
         <div v-if="tablet || !rootTab" class="page-title">
           <h2 tabindex="-1" ref="pageTitle">
-            {{ ruleBillsPage ? (billsRule?.params.name || paramsCategoryLabel(billsRule?.params) || names[billsRule?.params.operation] || "周期账单") : calendar ? "收支日历" : titles[route] }}
+            {{ ruleBillsPage ? (billsRule?.params.name || paramsCategoryLabel(billsRule?.params) || names[billsRule?.params.operation] || t("周期账单")) : calendar ? t("收支日历") : t(titles[route]) }}
           </h2>
           <button v-if="route==='accountTemplates'" aria-label="模板帮助" @click="templateHelp?.showModal()">?</button>
-          <button v-if="settingsSplit || route==='rules'" class="rule-help" aria-label="周期帮助" @click="ruleHelp?.showModal()">?</button>
+          <button v-if="settingsSplit || route==='rules'" class="rule-help" :aria-label="t('周期帮助')" @click="ruleHelp?.showModal()">?</button>
         </div>
         <button v-if="calendar" class="round" aria-label="记一笔" @click="addTransaction"><Icon name="plus" /></button>
         <div class="tools">
           <button v-if="route==='templateList'" class="round" aria-label="添加模板" @click="open('saveTemplate')"><Icon name="plus"/></button>
           <span v-if="ruleBillsPage" id="rule-bills-tools"></span>
           <button v-if="tablet && route === 'books' && monthList && !calendar" @click="keyword=''; monthList=false">账本首页</button><template v-if="home"><button @click="receiptDialog?.showModal()">记账小票</button><button @click="monthList=true; nextTick(() => searchField?.focus())">搜索账单</button><button @click="nav('reports')">按月统计</button></template>
-          <template v-if="settingsSplit || route==='rules'"><button class="round" aria-label="新增周期" @click="open('rule')"><Icon name="plus"/></button></template>
+          <template v-if="settingsSplit || route==='rules'"><button class="round" :aria-label="t('新增周期')" @click="open('rule')"><Icon name="plus"/></button></template>
           <button v-if="tablet && route==='assets' && selectedAccount" @click="open('entry',{account:selectedAccount.id})">记一笔</button>
-          <button v-if="!tablet && ledgerPage" class="round" aria-label="更多" data-menu-trigger aria-haspopup="dialog" :aria-expanded="menu === 'ledger'" @click="toggleMenu('ledger', $event)"><Icon name="more"/></button>
-          <button v-if="route==='savings' && (tablet || phoneSavingsWidth)" class="round" aria-label="更多" data-menu-trigger aria-haspopup="dialog" :aria-expanded="menu === 'context'" @click="toggleMenu('context', $event)"><Icon name="more"/></button>
+          <button v-if="!tablet && ledgerPage" class="round" :aria-label="t('更多')" data-menu-trigger aria-haspopup="dialog" :aria-expanded="menu === 'ledger'" @click="toggleMenu('ledger', $event)"><Icon name="more"/></button>
+          <button v-if="route==='savings' && (tablet || phoneSavingsWidth)" class="round" :aria-label="t('更多')" data-menu-trigger aria-haspopup="dialog" :aria-expanded="menu === 'context'" @click="toggleMenu('context', $event)"><Icon name="more"/></button>
           <button
             v-if="!ruleBillsPage && !['settings','rules','currencySettings','refundSettings','billImageSettings','accountTemplates','templateList'].includes(route)" class="round avatar"
-            aria-label="打开设置" data-menu-trigger @click="nav('settings')"
+            :aria-label="t('打开设置')" data-menu-trigger @click="nav('settings')"
           >
             <img v-if="avatarUrl" :src="avatarUrl" alt="" /><Icon v-else name="user" />
           </button>
@@ -1028,7 +1040,7 @@ window.addEventListener("keydown", (e) => {
       <LedgerMenu v-if="menu === 'ledger' && menuTrigger" :anchor="menuTrigger" v-model:range="range" v-model:data-type="dataType"
         :date="anchorDate" :events="scopedEvents" @choose="showFilteredLedger" @close="dismissMenu" />
       <template v-else-if="menu">
-        <div ref="popover" class="popover" role="dialog" aria-label="更多" :style="menuPosition">
+        <div ref="popover" class="popover" role="dialog" :aria-label="t('更多')" :style="menuPosition">
             <template v-if="route === 'assets'">
               <button @click="hidden=!hidden">{{ hidden ? "显示" : "遮蔽" }}金额</button>
               <button @click="showHidden=!showHidden">{{ showHidden ? "收起" : "查看" }}隐藏账户</button>
@@ -1037,7 +1049,7 @@ window.addEventListener("keydown", (e) => {
 
         </div>
       </template>
-      <h1 v-if="rootTab && !tablet" tabindex="-1" ref="pageTitle">{{ titles[route] }}</h1>
+      <h1 v-if="rootTab && !tablet" tabindex="-1" ref="pageTitle">{{ t(titles[route]) }}</h1>
       <p role="status" v-if="feedback && route !== 'billImport' && route !== 'billExport'">{{ feedback }}</p>
       <template
         v-if="
@@ -1417,24 +1429,36 @@ window.addEventListener("keydown", (e) => {
             <SettingsIdentity :key="profileId" :owner="profileId" :avatar-url="avatarUrl" :name="displayName || user"
               @profile="nav('profile')" @uploaded="owner => owner === profileId && setAvatar(true)" />
             <section v-for="items in settingsGroups" :key="items[0][0]" class="settings-menu-group">
-              <button v-for="[label, destination, icon] in items" :key="label" :title="destination ? undefined : '此设置暂未开放'"
+              <button v-for="[label, destination, icon] in items" :key="label" :title="destination ? undefined : t('此设置暂未开放')"
                 :class="{ 'refund-menu-link': destination === 'refundSettings' }"
                 :role="isFeature(destination) ? 'switch' : undefined"
                 :aria-checked="isFeature(destination) ? featureValue(destination) : undefined"
                 :disabled="!destination || (isFeature(destination) && featurePending) || (!book && ['categories','budget'].includes(destination))" @click="chooseSetting(destination)">
-                <Icon :name="icon"/>{{ label }}
+                <Icon :name="icon"/>{{ t(label) }}
               </button>
             </section>
             <p v-if="featureError" role="alert">{{ featureError }}</p>
-            <h3 class="host-tools-title" id="host-tools-title">自托管工具</h3>
+            <h3 class="host-tools-title" id="host-tools-title">{{ t("自托管工具") }}</h3>
             <section class="settings-menu-group" aria-labelledby="host-tools-title">
               <button v-for="[label, destination, icon] in hostTools" :key="destination" @click="nav(destination)">
-                <Icon :name="icon"/>{{ label }}
+                <Icon :name="icon"/>{{ t(label) }}
               </button>
             </section>
+            <section class="settings-menu-group language-group">
+              <button ref="languageTrigger" aria-haspopup="dialog" @click="languageDialog?.showModal()">
+                <Icon name="globe"/>{{ t('语言设置') }}
+                <span>{{ t(languageNames[language]) }}</span>
+              </button>
+            </section>
+            <dialog ref="languageDialog" class="language-dialog" :aria-label="t('语言设置')"
+              @cancel.prevent="closeLanguage" @keydown.esc.stop @click.stop="outsideLanguage">
+              <button v-for="(name, choice) in languageNames" :key="choice"
+                @click="selectLanguage(choice); closeLanguage()">{{ t(name) }}</button>
+              <button @click="closeLanguage">{{ t('取消') }}</button>
+            </dialog>
             <CategoryManager :key="profileId" v-if="manageCategories" :owner="profileId" :book="book" @close="manageCategories=false"/>
         </div><div v-if="route==='rules' || tablet" class="ipad-pane"><RuleList :owner="profileId" @bills="nav('rule-bills/'+$event)" @edit="open('editRule',$event)" @toggle="act('settings',{owner:profileId,recurring:!s.settings.recurring})"/>
-        <dialog ref="ruleHelp" aria-modal="true" aria-label="周期帮助"><p>服务端按规则时区执行周期记账。修改仅影响后续入账。</p><button @click="ruleHelp?.close()">关闭</button></dialog></div></div></template
+        <dialog ref="ruleHelp" aria-modal="true" :aria-label="t('周期帮助')"><p>服务端按规则时区执行周期记账。修改仅影响后续入账。</p><button @click="ruleHelp?.close()">关闭</button></dialog></div></div></template
       >
       <section v-else-if="route==='accountTemplates'" class="template-preferences">
         <label v-for="[flag,label,description] in [
