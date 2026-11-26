@@ -114,7 +114,7 @@ const hostTools = computed(() => [["账本管理", "bookSettings", "book"], ["�
 function chooseSetting(destination: string) {
   if (isFeature(destination)) void toggleFeature(destination);
   else if (destination === "categories") manageCategories.value = true;
-  else push(destination);
+  else nav(destination);
 }
 const templateHelp=ref<HTMLDialogElement>();
 const ruleHelp=ref<HTMLDialogElement>();
@@ -223,7 +223,7 @@ window.setInterval(refreshVisible, 30000);
 function nav(k: string) {
   if (k === "savings" && !savingsEnabled.value) k = "books";
   if (k === "settings" && route.value === k) return;
-  if (k in tabs) {
+  if (k in tabs && k !== route.value) {
     keyword.value = "";
     monthList.value = false;
     accountId.value = undefined;
@@ -739,11 +739,6 @@ function shiftMonth(delta: number) {
     next.getFullYear() + "-" + String(next.getMonth() + 1).padStart(2, "0");
   selectDay(1);
 }
-const parentRoute = ref("books");
-function push(k: string) {
-  parentRoute.value = route.value;
-  nav(k);
-}
 const focusProfilePassword = ref(route.value === "password" || Boolean(history.state?.focusPassword));
 
 const pageTitle = ref<HTMLElement>();
@@ -802,27 +797,24 @@ watch(detail, async (value) => {
   await nextTick();
   if (value && !detailDialog.value?.open) detailDialog.value?.showModal();
 });
-function historyBackStatistics() {
-  if (history.state?.from) history.back();
-  else nav(route.value === "statistics" ? "settings" : "statistics");
+function fallbackParent() {
+  if (route.value.startsWith("valuation/")) return "valuation";
+  if (ruleBillsPage.value) return "rules";
+  if (route.value === "templateList") return "accountTemplates";
+  if (["chartOrder", "chartVisibility"].includes(route.value)) return "statistics";
+  if (["accountTemplates", "profile", "password", "billImport", "billExport", "locationSettings", "statistics"].includes(route.value)) return "settings";
+  return "books";
 }
 function back() {
-  if (route.value.startsWith("valuation/") && !history.state?.from) {
-    history.replaceState(null, "", "#valuation");
-    route.value = "valuation";
-    return;
-  }
   if (editor.value) editor.value = "";
   else if (detail.value) detail.value = undefined;
   else if (menu.value) menu.value = false;
-  else if (calendar.value) {
-    if (history.state?.from) history.back();
-    else nav("books");
-  } else if (["profile", "password", "billImport", "billExport", "locationSettings"].includes(route.value) && history.state?.from !== "settings") nav("settings");
-  else if (ruleBillsPage.value && !history.state?.from) nav("rules");
   else if (!rootTab.value) {
     if (history.state?.from) history.back();
-    else nav(parentRoute.value === route.value ? "books" : parentRoute.value);
+    else {
+      history.replaceState(null, "", "#" + fallbackParent());
+      syncLocation();
+    }
   }
 }
 window.addEventListener("keydown", (e) => {
@@ -878,15 +870,15 @@ window.addEventListener("keydown", (e) => {
     </form>
   </main>
   <LocationSettings v-else-if="route === 'locationSettings'" :key="profileId" :owner="profileId" @back="back" />
-  <StatisticsSettings v-else-if="['statistics','chartOrder','chartVisibility'].includes(route)" :key="profileId" :owner="profileId" :route="route" @navigate="push" @back="historyBackStatistics" />
-  <AssetSettings v-else-if="route === 'valuation' || route.startsWith('valuation/')" :panel="route.split('/')[1] || ''" :masked="hidden" :key="profileId+'/'+book" :owner="profileId" @open="push('valuation/'+$event)" @back="back"/>
+  <StatisticsSettings v-else-if="['statistics','chartOrder','chartVisibility'].includes(route)" :key="profileId" :owner="profileId" :route="route" @navigate="nav" @back="back" />
+  <AssetSettings v-else-if="route === 'valuation' || route.startsWith('valuation/')" :panel="route.split('/')[1] || ''" :masked="hidden" :key="profileId+'/'+book" :owner="profileId" @open="nav('valuation/'+$event)" @back="back"/>
   <CurrencySettings v-else-if="route === 'currencySettings'" :key="profileId" :owner="profileId" @back="back" />
   <InstallmentManagement v-else-if="route === 'installments'" :key="[profileId,bookReset].join('/')" @back="back" @transaction="detail = $event"/>
   <TagManagement v-else-if="route === 'taxonomy'" :key="profileId + '/' + book" :owner="profileId" :book="book" @back="back" />
   <PersonalProfile v-else-if="route === 'profile' || route === 'password'" :key="route + profileId" :focus-password="focusProfilePassword" :display-name="displayName" @rename="rename" :owner="profileId" :avatar-url="avatarUrl" @avatar="setAvatar" @back="back" @logout="user = ''; detail = undefined; editor = ''; nav('books')" />
   <template v-else
     ><nav v-if="tablet" class="ipad-rail" aria-label="侧栏导航" :inert="!!editor || !!detail">
-      <button class="avatar" aria-label="打开设置" data-menu-trigger @click="push('settings')"><img v-if="avatarUrl" :src="avatarUrl" alt=""/><Icon v-else name="user"/></button>
+      <button class="avatar" aria-label="打开设置" data-menu-trigger @click="nav('settings')"><img v-if="avatarUrl" :src="avatarUrl" alt=""/><Icon v-else name="user"/></button>
       <button v-for="(label,k) in {...visibleTabs,settings:'设置'}" :aria-current="(route in tabs ? route : 'settings') === k ? 'page' : undefined" @click="nav(k)">
         <Icon :name="({books:'ledgerBook',assets:'assetStack',savings:'savingsDrop',reports:'bars',settings:'settings'})[k]"/>{{ label }}
       </button>
@@ -927,7 +919,7 @@ window.addEventListener("keydown", (e) => {
         </div>
         <button v-if="calendar" class="round" aria-label="记一笔" @click="addTransaction"><Icon name="plus" /></button>
         <div class="tools">
-          <button v-if="route==='books' && s.settings.templatesEnabled" @click="push('templateList')">快捷模板</button>
+          <button v-if="route==='books' && s.settings.templatesEnabled" @click="nav('templateList')">快捷模板</button>
           <button v-if="route==='templateList'" class="round" aria-label="添加模板" @click="open('saveTemplate')"><Icon name="plus"/></button>
           <span v-if="ruleBillsPage" id="rule-bills-tools"></span>
           <button v-if="tablet && route === 'books' && monthList && !calendar" @click="keyword=''; monthList=false">账本首页</button><template v-if="home"><button @click="receiptDialog?.showModal()">记账小票</button><button @click="monthList=true; nextTick(() => searchField?.focus())">搜索账单</button><button @click="nav('reports')">按月统计</button></template>
@@ -937,13 +929,13 @@ window.addEventListener("keydown", (e) => {
           <button v-if="route==='savings' && (tablet || phoneSavingsWidth)" class="round" aria-label="更多" data-menu-trigger aria-haspopup="dialog" :aria-expanded="menu === 'context'" @click="toggleMenu('context', $event)"><Icon name="more"/></button>
           <button
             v-if="!ruleBillsPage && !['settings','rules','currencySettings','refundSettings','accountTemplates','templateList'].includes(route)" class="round avatar"
-            aria-label="打开设置" data-menu-trigger @click="push('settings')"
+            aria-label="打开设置" data-menu-trigger @click="nav('settings')"
           >
             <img v-if="avatarUrl" :src="avatarUrl" alt="" /><Icon v-else name="user" />
           </button>
         </div>
       </header>
-      <BudgetPage v-if="route.startsWith('budget') && book && profileId" :key="[profileId,book,currency].join('/')" :owner="profileId" :route="route" @navigate="push" @back="back"/>
+      <BudgetPage v-if="route.startsWith('budget') && book && profileId" :key="[profileId,book,currency].join('/')" :owner="profileId" :route="route" @navigate="nav" @back="back"/>
       <dialog v-if="home" ref="receiptDialog" class="day-receipt" aria-label="记账小票">
         <header><h2>记账小票</h2><button @click="receiptDialog?.close()">关闭</button></header>
         <p>{{ s.books.find(b=>b.id===book)?.name }} · {{ day }} · {{ currency }}</p>
@@ -975,7 +967,7 @@ window.addEventListener("keydown", (e) => {
         ><section>
           <h2>创建第一本账册</h2>
           <button class="primary" @click="open('book')">新建账本</button
-          ><button @click="push('backup')">从备份恢复</button>
+          ><button @click="nav('backup')">从备份恢复</button>
         </section></template
       >
       <template v-else-if="route === 'books'">
@@ -998,7 +990,7 @@ window.addEventListener("keydown", (e) => {
             <div v-if="summaryData.days" class="metric-cards">
               <article v-for="item in homeMetrics" :key="item.label">
                 <small><Icon :name="item.icon" :size="16"/> {{ item.label }}</small>
-                <button v-if="item.label!=='总支出'" class="metric-link" :aria-label="item.label" @click="item.label==='剩余预算' ? push('budgetManage') : nav(item.label==='待报销'?'claims':'assets')"><Icon name="right" :size="14"/></button>
+                <button v-if="item.label!=='总支出'" class="metric-link" :aria-label="item.label" @click="item.label==='剩余预算' ? nav('budgetManage') : nav(item.label==='待报销'?'claims':'assets')"><Icon name="right" :size="14"/></button>
                 <strong>{{ item.value == null ? '未设置' : fmt(item.value, currency) }}</strong>
                 <small>{{ currency }}</small><div class="metric-secondary"><span v-for="[label,value] in item.rows">{{ label }}<b>{{ value==null ? "—" : fmt(Number(value), currency) }}</b></span></div>
               </article>
@@ -1103,7 +1095,7 @@ window.addEventListener("keydown", (e) => {
                   ><small
                     >待报销 ·
                     {{ s.settings.allClaims ? "全部时段" : "本" + periodName }}</small
-                  ><strong>{{ heroMoney.format(pending / 100) }}</strong><button @pointerdown.stop @click.stop="push('claims')">报销管理</button>
+                  ><strong>{{ heroMoney.format(pending / 100) }}</strong><button @pointerdown.stop @click.stop="nav('claims')">报销管理</button>
                   <div class="submetrics">
                     <span
                       >本月已核销<b>{{ fmt(summaryData.allocated) }}</b></span
@@ -1180,9 +1172,9 @@ window.addEventListener("keydown", (e) => {
             >
           </div>
         </article>
-        <button @click="push('valuation')">资产设置</button>
+        <button @click="nav('valuation')">资产设置</button>
         <label>展示币种<select v-model="currency"><option v-for="c in currencies" :key="c" :value="c">{{ currencyLabel(c) }}</option></select></label>
-        <button @click="push('currencySettings')">货币和汇率</button>
+        <button @click="nav('currencySettings')">货币和汇率</button>
 
         <div v-if="prefs.enabled && prefs.loans" class="loans">
           <button v-for="k in ['借入', '借出']" :aria-label="k+'管理'" :aria-expanded="loanKind===k" @click="loanKind=loanKind===k?'':k">
@@ -1341,7 +1333,7 @@ window.addEventListener("keydown", (e) => {
         <div class="ipad-split">
           <div v-if="route === 'settings' || tablet" class="ipad-pane settings">
             <SettingsIdentity :key="profileId" :owner="profileId" :avatar-url="avatarUrl" :name="displayName || user"
-              @profile="push('profile')" @uploaded="owner => owner === profileId && setAvatar(true)" />
+              @profile="nav('profile')" @uploaded="owner => owner === profileId && setAvatar(true)" />
             <section v-for="items in settingsGroups" :key="items[0][0]" class="settings-menu-group">
               <button v-for="[label, destination, icon] in items" :key="label" :title="destination ? undefined : '此设置暂未开放'"
                 :class="{ 'refund-menu-link': destination === 'refundSettings' }"
@@ -1354,7 +1346,7 @@ window.addEventListener("keydown", (e) => {
             <p v-if="featureError" role="alert">{{ featureError }}</p>
             <h3 class="host-tools-title" id="host-tools-title">自托管工具</h3>
             <section class="settings-menu-group" aria-labelledby="host-tools-title">
-              <button v-for="[label, destination, icon] in hostTools" :key="destination" @click="push(destination)">
+              <button v-for="[label, destination, icon] in hostTools" :key="destination" @click="nav(destination)">
                 <Icon :name="icon"/>{{ label }}
               </button>
             </section>
@@ -1370,11 +1362,11 @@ window.addEventListener("keydown", (e) => {
           <span>{{label}}<small>{{description}}</small></span>
           <input type="checkbox" role="switch" :aria-label="label" :checked="s.settings[flag]" @click.prevent="act('settings',{owner:profileId,[flag]:!s.settings[flag]})"/>
         </label>
-        <button @click="push('templateList')">模板管理<Icon name="right" :size="14"/></button>
+        <button @click="nav('templateList')">模板管理<Icon name="right" :size="14"/></button>
         <dialog ref="templateHelp"><p>在模板管理中保存常用记账信息。选择模板后可修改本次账单，点击完成即可记账。</p><button @click="templateHelp?.close()">关闭</button></dialog>
       </section>
       <TransactionTemplates v-else-if="route==='templateList'" :key="profileId+'/'+book" :owner="profileId" @open="open"/>
-      <ClaimSettings v-else-if="route === 'claimSettings'" :owner="profileId" @back="back" @manage="push('claims')" />
+      <ClaimSettings v-else-if="route === 'claimSettings'" :owner="profileId" @back="back" @manage="nav('claims')" />
       <RefundSettings v-else-if="route === 'refundSettings'" :key="profileId" :owner="profileId" />
       <Reimbursements v-else-if="route === 'claims'" @back="back" :owner="profileId" @detail="id => detail = s.events.find(e => e.id === id)" />
       <section v-else-if="route === 'theme'">
