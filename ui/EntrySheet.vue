@@ -1,8 +1,10 @@
 <script setup lang="ts">
+import AmountCalculator from "./AmountCalculator.vue";
 import { catalog as tagCatalog } from "./tagCatalog";
 import { currencyLabel, converted, entryCurrency, useQuotes } from "./currencyCatalog";
 import { currencies, fractionDigits, fxPrefs } from "./store";
 import {bookAccounts,preferences,recommended} from "./assetPreferences";
+import { padRows, operators } from "./deviceAppearance";
 import {amount} from "./amount";
 import {
   computed,
@@ -205,6 +207,7 @@ function press(k: string) {
   expression.value += k;
 }
 function keyboard(e: KeyboardEvent) {
+  if (document.querySelector("dialog.amount-sheet[open]")) return;
   if (tool.value || managing.value || pickingCategory.value) return;
   if (e.defaultPrevented || e.isComposing) return;
   if (e.key === "Tab") {
@@ -306,7 +309,7 @@ onBeforeUnmount(() => {
 function draftAmount() {
   if (editing && expression.value === seed.amount) return seed.amount;
   if (editing && Number(seed.amount) < 0 && /^[-−]/.test(expression.value))
-    return "-" + amount(expression.value.slice(1));
+    return amount(expression.value, false, 2, true);
   return amount(expression.value);
 }
 const tagVersion = ref(tagCatalog(f.book).version);
@@ -529,10 +532,10 @@ async function save(again: boolean) {
           >
           <label v-if="panel === '优惠'"
             >优惠金额<input inputmode="decimal" v-model="f.discount"
-          /></label>
+          /><AmountCalculator v-model="f.discount"/></label>
           <label v-if="panel === '手续费'"
             >手续费<input inputmode="decimal" v-model="fees[mode]"
-          /></label>
+          /><AmountCalculator v-model="fees[mode]"/></label>
           <label v-if="savingTemplate && panel === '设置'">模板名称<input v-model="f.name" maxlength="120"/></label>
           <template v-else-if="panel === '设置' || panel === '交易时间'"
             ><label>日期<input type="date" v-model="f.date" /></label
@@ -580,11 +583,11 @@ async function save(again: boolean) {
           <label v-if="cross" class="entry-received"
             >对方实收（{{
               s.accounts.find((a) => a.id === target)?.currency
-            }}）<input v-model="f.received" @input="changeReceived" inputmode="decimal" /></label
+            }}）<input v-model="f.received" @input="changeReceived" inputmode="decimal" /><AmountCalculator v-model="f.received" :signed="editing && Number(seed.received)<0" @update:modelValue="changeReceived"/></label
         ></template>
       </main>
       <div v-if="mode!=='transfer' && !f.account" class="entry-fx"><label>记账币种<select v-model="f.currency"><option disabled value="">请选择货币</option><option v-for="c in [...new Set([...currencies,...(editing?[seed.currency]:[])])]" :key="c" :value="c">{{ currencyLabel(c) }}</option></select></label></div>
-      <div v-if="hasPair" class="entry-fx"><label>本笔汇率（{{sourceCode}} → {{targetCode}}）<input v-model="rate" maxlength="23" @input="manual=true" inputmode="decimal" placeholder="未设置"/></label><small>{{quoteError || (rate ? '保存即确认本笔汇率' : '未确认汇率')}} {{!manual ? quotes[sourceCode]?.date : ''}}</small></div>
+      <div v-if="hasPair" class="entry-fx"><label>本笔汇率（{{sourceCode}} → {{targetCode}}）<input v-model="rate" maxlength="23" @input="manual=true" inputmode="decimal" placeholder="未设置"/><AmountCalculator v-model="rate" rate="fx" @update:modelValue="manual=true"/></label><small>{{quoteError || (rate ? '保存即确认本笔汇率' : '未确认汇率')}} {{!manual ? quotes[sourceCode]?.date : ''}}</small></div>
       <p v-if="message" class="entry-error" role="alert">{{ message }}</p>
       <div class="entry-toolstrip"><nav class="entry-chips" aria-label="交易选项">
         <button
@@ -652,12 +655,7 @@ async function save(again: boolean) {
       </div>
       <div class="entry-pad">
         <template
-          v-for="(row, i) in [
-            ['1', '2', '3'],
-            ['4', '5', '6'],
-            ['7', '8', '9'],
-            ['.', '0', '删除'],
-          ]"
+          v-for="(row, i) in padRows" :key="i"
           ><button
             v-for="k in row"
             :disabled="locked"
@@ -668,7 +666,7 @@ async function save(again: boolean) {
           </button>
           <div v-if="i < 2" class="entry-ops">
             <button
-              v-for="k in i === 0 ? ['+', '×'] : ['−', '÷']"
+              v-for="k in operators[i]"
               :disabled="locked"
               @click="press(k)"
             >

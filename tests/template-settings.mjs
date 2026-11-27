@@ -21,7 +21,7 @@ const browser = await chromium.launch({
 });
 try {
   for (const top of [47, 0]) {
-    const page = await browser.newPage({
+    const page = await browser.newPage({locale:"zh-CN",
       viewport: { width: 393, height: 852 },
       deviceScaleFactor: 3,
       colorScheme: "dark",

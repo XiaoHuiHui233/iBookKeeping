@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import AmountCalculator from "./AmountCalculator.vue";
 import { billClock } from "./store";
 import { currencyLabel } from "./currencyCatalog";
 import {available} from './categoryCatalog'
@@ -172,6 +173,7 @@ watch(preview, async (value) => {
   }
 });
 function keyboard(event: KeyboardEvent) {
+  if (document.querySelector("dialog.amount-sheet[open]")) return;
   if (event.key === "Escape") {
     event.preventDefault();
     event.stopImmediatePropagation();
@@ -306,7 +308,7 @@ async function submit() {
             </span>
           </section>
           <div class="refund-fields editor-group">
-            <label>退款金额<input aria-label="金额" v-model="f.amount" type="number" min="0.01" step="0.01" inputmode="decimal" required :disabled="saving" /></label>
+            <label>退款金额<input aria-label="金额" v-model="f.amount" type="number" min="0.01" step="0.01" inputmode="decimal" required :disabled="saving" /><AmountCalculator v-model="f.amount" :disabled="saving"/></label>
             <label>退款时间<input v-model="refundTime" type="datetime-local" :min="seed.original.date + 'T00:00'" required :disabled="saving" /></label>
             <label>存入账户<select v-model="f.account" required :disabled="saving">
               <option v-for="a in bookAccounts(f.book,true).filter(a => a.currency === f.currency)" :key="a.id" :value="a.id">{{ a.name }}</option>
@@ -360,7 +362,7 @@ async function submit() {
             >
             <label v-if="accountEditor && preferences(f.book).enabled && preferences(f.book).assignBook">归属账本<select v-model="f.assetBook"><option :value="null">所有账本</option><option v-for="b in selectableBooks.filter(b=>action==='account' || b.id===f.book)" :key="b.id" :value="b.id">{{ b.name }}</option></select></label>
             <label v-if="action === 'account' && f.kind === '信贷'"
-              >信用额度<input v-model="f.limit" inputmode="decimal" /></label
+              >信用额度<input v-model="f.limit" inputmode="decimal" /><AmountCalculator v-model="f.limit"/></label
             >
             <label
               v-if="
@@ -385,7 +387,7 @@ async function submit() {
                 required
                 inputmode="decimal"
                 placeholder="0.00"
-            /></label>
+            /><AmountCalculator v-model="f.amount" :signed="['adjust','account'].includes(action)" :disabled="saving"/></label>
             <label
               v-if="
                 ['account', 'saving', 'budget'].includes(action)
@@ -420,9 +422,9 @@ async function submit() {
               >期数<input type="number" v-model.number="f.count" required
             /></label>
             <template v-if="action === 'saving'">
-              <label>已有积累<input v-model="f.initial" required /></label
+              <label>已有积累<input inputmode="decimal" v-model="f.initial" required /><AmountCalculator v-model="f.initial"/></label
               ><template v-if="f.kind === 'flexible'"
-                ><label>目标金额<input v-model="f.target" required /></label
+                ><label>目标金额<input inputmode="decimal" v-model="f.target" required /><AmountCalculator v-model="f.target"/></label
                 ><label
                   >结束日期<input type="date" v-model="f.end" required /></label
               ></template>

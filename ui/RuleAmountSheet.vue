@@ -1,17 +1,25 @@
 <script setup lang="ts">
 import { nextTick, onMounted, ref } from "vue";
-import { amount } from "./amount";
+import { padRows, operators } from "./deviceAppearance";
+import { amount, rateResult, type RateKind } from "./amount";
 import { useRulePicker } from "./useRulePicker";
 const props = defineProps<{
   value: string;
   saveBudget?: (value: string | null) => Promise<void>;
   digits?: number;
+  rate?: RateKind;
+  signed?: boolean;
+  inline?: boolean;
   allowZero?: boolean;
   title?: string;
   hint?: string;
 }>();
 const emit = defineEmits<{ confirm: [value: string]; close: [] }>();
-const { panel, dismiss, backdrop } = useRulePicker(() => emit("close"));
+const { panel, dismiss, backdrop } = useRulePicker(
+  () => emit("close"),
+  undefined,
+  !props.inline,
+);
 const expression = ref(String(props.value)),
   error = ref("");
 const input = ref<HTMLInputElement>();
@@ -67,19 +75,25 @@ const saving = ref(false);
 async function finish() {
   if (saving.value) return;
   try {
+    const text = expression.value
+      .replace(/^\+/, "")
+      .replaceAll("*", "×")
+      .replaceAll("/", "÷")
+      .replaceAll("-", "−")
+      .replace(/(^|[+×−÷])\./g, (_, prefix) => prefix + "0.");
     const value =
       props.saveBudget && !expression.value
         ? ""
-        : amount(
-            expression.value
-              .replace(/^\+/, "")
-              .replaceAll("*", "×")
-              .replaceAll("/", "÷")
-              .replaceAll("-", "−")
-              .replace(/(^|[+×−÷])\./g, (_, prefix) => prefix + "0."),
-            Boolean(props.saveBudget || props.allowZero),
-          );
-    if (value.split(".")[0].length > 12) throw Error("金额最多支持十二位整数");
+        : props.rate
+          ? rateResult(text, props.rate)
+          : amount(
+              text,
+              Boolean(props.saveBudget || props.allowZero),
+              2,
+              props.signed,
+            );
+    if (value.replace(/^-/, "").split(".")[0].length > 12)
+      throw Error("金额最多支持十二位整数");
     if (props.digits === 0 && value && !value.endsWith(".00"))
       throw Error("该币种金额须为整数");
     if (props.saveBudget) {
@@ -103,9 +117,9 @@ async function finish() {
     @click="backdrop"
   >
     <div class="field-bar">
-      <button aria-label="关闭" @click="dismiss">×</button
+      <button type="button" aria-label="关闭" @click="dismiss">×</button
       ><strong>{{ title || (saveBudget ? "设置预算" : "请输入金额") }}</strong
-      ><button @click="finish">完成</button>
+      ><button type="button" @click="finish">完成</button>
     </div>
     <div class="amount-display">
       <input
@@ -121,6 +135,7 @@ async function finish() {
         @input="error = ''"
         @keydown.enter.prevent="finish"
       /><button
+        type="button"
         aria-label="清空"
         @click="
           expression = '';
@@ -132,36 +147,23 @@ async function finish() {
     </div>
     <small v-if="error" role="alert">{{ error }}</small>
     <div class="rule-pad">
-      <template
-        v-for="key in [
-          '1',
-          '2',
-          '3',
-          '+×',
-          '4',
-          '5',
-          '6',
-          '−÷',
-          '7',
-          '8',
-          '9',
-          '完成',
-          '.',
-          '0',
-          '删除',
-        ]"
-        :key="key"
-      >
-        <div v-if="key === '+×' || key === '−÷'" class="operators">
-          <button v-for="op in key" @click="press(op)">{{ op }}</button>
-        </div>
+      <template v-for="(row, i) in padRows" :key="i">
         <button
-          v-else
-          :class="{ equals: key === '完成' }"
+          type="button"
+          v-for="key in row"
+          :key="key"
           :aria-label="key"
-          @click="key === '完成' ? finish() : press(key)"
+          @click="press(key)"
         >
           {{ key === "删除" ? "⌫" : key }}
+        </button>
+        <div v-if="i < 2" class="operators">
+          <button type="button" v-for="op in operators[i]" @click="press(op)">
+            {{ op }}
+          </button>
+        </div>
+        <button type="button" v-if="i === 2" class="equals" @click="finish">
+          完成
         </button>
       </template>
     </div>

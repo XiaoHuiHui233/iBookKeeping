@@ -27,7 +27,7 @@ import DatabaseFiles from "./DatabaseFiles.vue";
 import BillFiles from "./BillFiles.vue";
 import { iconForAccount, iconForPlan } from "./iconTokens";
 import { phoneSavingTitles, usePhoneSavingsWidth } from "./savingTitles";
-import { appearance, readPreference, tablet, writePreference } from "./appearance";
+import { readPreference, tablet, writePreference } from "./appearance";
 import { randomUUID } from "./uuid";
 import CategoryManager from "./CategoryManager.vue";
 import { paramsCategoryLabel, eventCategoryLabel } from "./categoryCatalog";
@@ -38,6 +38,9 @@ import { eventSystemIcon } from "./eventSystemIcon";
 import LedgerCategory from "./LedgerCategory.vue";
 import LedgerMenu from "./LedgerMenu.vue";
 import { bounds, includesType, monthAnchor, moveDate, type Range, type DataType } from "./ledgerRange";
+import AppearanceSettings from "./AppearanceSettings.vue";
+import { prefs as devicePrefs } from "./deviceAppearance";
+import { billFlow, heatLevel } from "./appearanceOptions";
 import TimeSettings from "./TimeSettings.vue";
 import LedgerRow from "./LedgerRow.vue";
 import { computed, provide, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
@@ -650,6 +653,8 @@ const calendarDays = computed(() => Array.from({ length: lastDay.value }, (_, in
     lunar: summaryData.value.days && !hasExpense && !hasIncome ? lunarDay(n) : "",
   };
 }));
+const heatMaximum = computed(()=>Math.max(0,...calendarDays.value.map(c=>Math.abs(c.expense ?? 0)+Math.abs(c.income ?? 0))));
+const heatmap = computed(()=>devicePrefs.value.calendar === '热力图');
 function display(n: number, code = currency.value) {
   return hidden.value ? "••••" : fmt(n, code);
 }
@@ -907,6 +912,8 @@ watch(detail, async (value) => {
   if (value && !detailDialog.value?.open) detailDialog.value?.showModal();
 });
 function fallbackParent() {
+  if (route.value === "theme/keyboard") return "theme";
+  if (route.value === "theme") return "settings";
   if (route.value.startsWith("valuation/")) return "valuation";
   if (ruleBillsPage.value) return "rules";
   if (route.value === "templateList") return "accountTemplates";
@@ -1009,7 +1016,7 @@ window.addEventListener("keydown", (e) => {
       </button>
     </nav>
     <main :key="bookReset" :class="['page', route]" :inert="!!editor || !!detail">
-      <header v-if="!route.startsWith('budget') && !['billImport','billExport','claims','claimSettings'].includes(route)" class="topline">
+      <header v-if="!['theme','theme/keyboard'].includes(route) && !route.startsWith('budget') && !['billImport','billExport','claims','claimSettings'].includes(route)" class="topline">
         <button v-if="!rootTab" class="round" :aria-label="t('返回')" @click="back">
           <Icon name="back" />
         </button>
@@ -1049,7 +1056,7 @@ window.addEventListener("keydown", (e) => {
       <dialog v-if="home" ref="receiptDialog" class="day-receipt" aria-label="记账小票">
         <header><h2>记账小票</h2><button @click="receiptDialog?.close()">关闭</button></header>
         <p>{{ s.books.find(b=>b.id===book)?.name }} · {{ day }} · {{ currency }}</p>
-        <div v-for="event in list" :key="event.id" class="row"><CategorySymbol v-if="categoryOperation(event.kind)" :row="catalog(event.book,categoryOperation(event.kind))[event.categoryPath ?? event.category]" :path="event.categoryPath ?? event.category ?? ''" /><span>{{ event.operationLabel || names[event.kind] }}<small>{{ eventCategoryLabel(event) }}</small></span><span v-for="[id,delta] in event.postings">{{ acct(id) }}<small>{{ fmt(delta) }} {{ s.accounts.find(a=>a.id===id)?.currency }}</small></span></div>
+        <div v-for="event in list" :key="event.id" class="row"><CategorySymbol v-if="categoryOperation(event.kind)" :row="catalog(event.book,categoryOperation(event.kind))[event.categoryPath ?? event.category]" :path="event.categoryPath ?? event.category ?? ''" /><span>{{ event.operationLabel || names[event.kind] }}<small>{{ eventCategoryLabel(event) }}</small></span><span v-for="[id,delta] in event.postings">{{ acct(id) }}<small class="bookkeeping-number" :data-flow="billFlow(event,devicePrefs.bills)">{{ fmt(delta) }} {{ s.accounts.find(a=>a.id===id)?.currency }}</small></span></div>
         <button v-if="after" @click="fetchMonth(true)">加载更多流水</button>
         <p v-if="!list.length">暂无数据</p>
         <p>支出 {{ fmt(summaryData.days?.[day]?.expense) }} · 收入 {{ fmt(summaryData.days?.[day]?.income) }}</p>
@@ -1072,7 +1079,7 @@ window.addEventListener("keydown", (e) => {
       <template
         v-if="
           !s.books.length &&
-          !['profile', 'settings', 'password', 'billImport', 'billExport', 'backup', 'theme', 'currencySettings', 'valuation', 'bookSettings', 'taxonomy'].includes(route)
+          !['profile', 'settings', 'password', 'billImport', 'billExport', 'backup', 'theme', 'theme/keyboard', 'currencySettings', 'valuation', 'bookSettings', 'taxonomy'].includes(route)
         "
         ><section>
           <h2>创建第一本账册</h2>
@@ -1101,15 +1108,15 @@ window.addEventListener("keydown", (e) => {
               <article v-for="item in homeMetrics" :key="item.label">
                 <small><Icon :name="item.icon" :size="16"/> {{ item.label }}</small>
                 <button v-if="item.label!=='总支出'" class="metric-link" :aria-label="item.label" @click="item.label==='剩余预算' ? nav('budgetManage') : nav(item.label==='待报销'?'claims':'assets')"><Icon name="right" :size="14"/></button>
-                <strong>{{ item.value == null ? '未设置' : fmt(item.value, currency) }}</strong>
-                <small>{{ currency }}</small><div class="metric-secondary"><span v-for="[label,value] in item.rows">{{ label }}<b>{{ value==null ? "—" : fmt(Number(value), currency) }}</b></span></div>
+                <strong :data-flow="item.label==='总支出'?'expense':undefined">{{ item.value == null ? '未设置' : fmt(item.value, currency) }}</strong>
+                <small>{{ currency }}</small><div class="metric-secondary"><span v-for="[label,value] in item.rows">{{ label }}<b :data-flow="label==='收入'?'income':undefined">{{ value==null ? "—" : fmt(Number(value), currency) }}</b></span></div>
               </article>
             </div>
             <Reports home/>
           </div>
           <div class="ipad-pane day-pane">
             <section><div class="period"><button aria-label="上个月" @click="shiftMonth(-1)">‹</button><label class="month-picker">{{ Number(month.slice(0,4)) }}年{{ Number(month.slice(5)) }}月<input type="month" aria-label="月份" :value="month" @change="selectMonth"/></label><button aria-label="下个月" @click="shiftMonth(1)">›</button></div>
-            </section><section class="month-card"><div class="grid week-strip">
+            </section><section class="month-card"><small v-if="heatmap">{{t('活动金额：点数越多，金额越高')}}</small><div class="grid week-strip">
               <span v-for="w in weekdays">{{
                 w
               }}</span><span
@@ -1117,13 +1124,15 @@ window.addEventListener("keydown", (e) => {
               ></span
               ><button
                 v-for="cell in calendarDays" :key="cell.date"
+                :data-heat="heatmap ? heatLevel(cell.expense,cell.income,heatMaximum) : undefined"
+                :aria-label="heatmap ? cell.date+' '+t('支出')+' '+fmt(cell.expense ?? 0,currency)+' '+t('收入')+' '+fmt(cell.income ?? 0,currency) : undefined"
                 @click="selectDay(cell.n)"
                 :aria-pressed="day === cell.date"
                 :class="{ active: day === cell.date }"
               >
                 {{ cell.n }}
-                <small v-if="cell.expense !== null"><span class="sr-only">支出</span>{{ cell.expense < 0 ? "+" : "" }}{{ fmt(-cell.expense) }}</small>
-                <small v-if="cell.income !== null"><span class="sr-only">收入</span><span class="calendar-income">{{ cell.income > 0 ? "+" : "" }}{{ fmt(cell.income) }}</span></small>
+                <small v-if="cell.expense !== null" class="calendar-expense"><span class="sr-only">支出</span>{{ cell.expense < 0 ? "+" : "" }}{{ fmt(-cell.expense,currency) }}</small>
+                <small v-if="cell.income !== null"><span class="sr-only">收入</span><span class="calendar-income">{{ cell.income > 0 ? "+" : "" }}{{ fmt(cell.income,currency) }}</span></small>
                 <small v-if="cell.lunar" class="lunar">{{ cell.lunar }}</small>
               </button>
             </div>
@@ -1178,9 +1187,9 @@ window.addEventListener("keydown", (e) => {
                     <button class="amount-switch" type="button" :aria-label="'切换至' + amounts[(amountMode + 1) % 3].label"
                       @click="amountMode = (amountMode + 1) % 3">⇄</button>
                   </small>
-                  <strong>{{ heroMoney.format(amounts[amountMode].value / 100) }}</strong>
+                  <strong :data-flow="amounts[amountMode].key">{{ heroMoney.format(amounts[amountMode].value / 100) }}</strong>
                   <div class="submetrics">
-                    <span v-for="item in amounts.filter((_, i) => i !== amountMode)" :key="item.key">{{ item.short }}<b>{{ fmt(item.value) }}</b></span>
+                    <span v-for="item in amounts.filter((_, i) => i !== amountMode)" :key="item.key">{{ item.short }}<b :data-flow="item.key">{{ fmt(item.value) }}</b></span>
                   </div>
                 </template>
                 <template v-if="k === '预算'"
@@ -1220,7 +1229,7 @@ window.addEventListener("keydown", (e) => {
             <div class="dots" aria-hidden="true"><span v-for="k in metrics" :class="{ active: summary === k }"></span></div>
             <span class="sr-only" aria-live="polite">{{ summary }}汇总</span>
           </article>
-          <section v-if="calendar">
+          <section v-if="calendar"><small v-if="heatmap">{{t('活动金额：点数越多，金额越高')}}</small>
             <div class="grid">
               <span v-for="w in weekdays">{{
                 w
@@ -1229,13 +1238,15 @@ window.addEventListener("keydown", (e) => {
               ></span
               ><button
                 v-for="cell in calendarDays" :key="cell.date"
+                :data-heat="heatmap ? heatLevel(cell.expense,cell.income,heatMaximum) : undefined"
+                :aria-label="heatmap ? cell.date+' '+t('支出')+' '+fmt(cell.expense ?? 0,currency)+' '+t('收入')+' '+fmt(cell.income ?? 0,currency) : undefined"
                 @click="selectDay(cell.n)"
                 :aria-pressed="day === cell.date"
                 :class="{ active: day === cell.date }"
               >
                 {{ cell.n }}
-                <small v-if="cell.expense !== null"><span class="sr-only">支出</span>{{ cell.expense < 0 ? "+" : "" }}{{ fmt(-cell.expense) }}</small>
-                <small v-if="cell.income !== null"><span class="sr-only">收入</span><span class="calendar-income">{{ cell.income > 0 ? "+" : "" }}{{ fmt(cell.income) }}</span></small>
+                <small v-if="cell.expense !== null" class="calendar-expense"><span class="sr-only">支出</span>{{ cell.expense < 0 ? "+" : "" }}{{ fmt(-cell.expense,currency) }}</small>
+                <small v-if="cell.income !== null"><span class="sr-only">收入</span><span class="calendar-income">{{ cell.income > 0 ? "+" : "" }}{{ fmt(cell.income,currency) }}</span></small>
                 <small v-if="cell.lunar" class="lunar">{{ cell.lunar }}</small>
               </button>
             </div>
@@ -1494,9 +1505,7 @@ window.addEventListener("keydown", (e) => {
       <ClaimSettings v-else-if="route === 'claimSettings'" :owner="profileId" @back="back" @manage="nav('claims')" />
       <RefundSettings v-else-if="['refundSettings', 'billImageSettings'].includes(route)" :key="profileId + route" :owner="profileId" :bill-images="route === 'billImageSettings'" />
       <Reimbursements v-else-if="route === 'claims'" @back="back" :owner="profileId" @detail="id => detail = s.events.find(e => e.id === id)" />
-      <section v-else-if="route === 'theme'">
-        <label>外观模式<select v-model="appearance"><option value="system">跟随系统</option><option value="light">浅色</option><option value="dark">深色</option></select></label>
-      </section>
+      <AppearanceSettings v-else-if="route==='theme'||route==='theme/keyboard'" :key="route+profileId" :keyboard="route==='theme/keyboard'" @keyboard="nav('theme/keyboard')" @back="back"/>
 
       <section v-else-if="route === 'bookSettings'">
         <button v-if="multiBookEnabled || !s.books.length" @click="open('book')">新建账本</button>
@@ -1531,7 +1540,7 @@ window.addEventListener("keydown", (e) => {
       </p>
       <p v-if="detail.confirmedRate">本笔确认汇率 · 1 {{detail.currency}} = {{detail.confirmedRate}} {{detail.rateTarget}}</p>
       <p v-for="[id, n] in detail.postings">
-        {{ acct(id) }}　{{ fmt(n,s.accounts.find(a=>a.id===id)?.currency) }}
+        {{ acct(id) }}　<span class="bookkeeping-number" :data-flow="billFlow(detail,devicePrefs.bills)">{{ fmt(n,s.accounts.find(a=>a.id===id)?.currency) }}</span>
         {{ s.accounts.find((a) => a.id === id)?.currency }}
       </p>
       <p>{{ detail.note }} {{ detail.tags.join("、") }}</p>

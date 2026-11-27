@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import AmountCalculator from "./AmountCalculator.vue";
 import { catalog as tagCatalog, type TagChange } from "./tagCatalog";
 import { computed, nextTick, onMounted, reactive, ref, watch } from "vue";
 import { multiBookEnabled, book, fractionDigits, draftTransferTitle, names, s, today, write, reload, type Row } from "./store";
@@ -252,7 +253,7 @@ function toggle(key: string, n: number) {
             </button>
             <button v-if="transfer" type="button" class="rule-date-row" aria-label="转入账户" @click="openPicker('to',$event)">转入账户 <span>{{ s.accounts.find(a => a.id === f.to)?.name || '请选择' }} ›</span></button>
             <div v-if="transfer && f.account && f.to" class="rule-direction">{{ draftTransferTitle(f.account,f.to) }}</div>
-            <button type="button" class="rule-date-row" aria-label="账单金额" aria-haspopup="dialog" @click="openPicker('amount',$event)">账单金额 <span class="rule-field-summary">{{ f.amount || '未填写' }} ›</span></button>
+            <button type="button" class="rule-date-row" aria-label="账单金额" aria-haspopup="dialog" @click="openPicker('amount',$event)">账单金额 <span class="rule-field-summary bookkeeping-number">{{ f.amount || '未填写' }} ›</span></button>
             <label
               v-if="
                 transfer &&
@@ -260,7 +261,7 @@ function toggle(key: string, n: number) {
                 s.accounts.find((a) => a.id === f.to)?.currency !== unit
               "
               >到账金额<input required inputmode="decimal" @input="manualReceived=true" v-model="f.received"
-            /></label>
+            /><AmountCalculator v-model="f.received" @update:modelValue="manualReceived=true"/></label>
             <button type="button" class="rule-date-row" aria-label="账单币种" aria-haspopup="dialog" @click="openPicker('currency',$event)">账单币种 <span class="rule-field-summary">{{ unit || '未填写' }} ›</span></button>
           </div>
           <div class="rule-group">

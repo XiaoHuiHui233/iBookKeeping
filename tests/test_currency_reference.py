@@ -172,7 +172,8 @@ async function run() {
     }}],
   });
   global.window = {location:{pathname:'/'}, addEventListener(){}, removeEventListener(){}};
-  global.document = {cookie:''};
+  global.document = {cookie:'', documentElement:{lang:'zh-CN',dataset:{},style:{setProperty(){}}}};
+  global.matchMedia = () => ({matches:false,addEventListener(){}});
   global.HTMLElement = class {};
   Object.assign(window, {innerWidth:393,innerHeight:852});
   global.history = {pushState(){}};

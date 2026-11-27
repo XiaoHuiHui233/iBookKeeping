@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import AmountCalculator from "./AmountCalculator.vue";
 import { bounds } from "./ledgerRange";
 import { timePrefs } from "./store";
 import { currencyLabel } from "./currencyCatalog";
@@ -111,7 +112,7 @@ async function settle(){
   <label>到账账户<select required :disabled="busy" v-model="account"><option v-for="a in accounts" :value="a.id">{{ a.name }}</option></select></label>
   <label>到账日期<input required type="date" :disabled="busy" v-model="date"></label>
   <fieldset v-for="item in draft" :key="item.id" :disabled="busy"><legend>{{ chosen.find(r=>r.id===item.id)?.note || '#'+item.id }}</legend>
-  <label>实际到账金额<input required inputmode="decimal" pattern="[0-9]+(\.[0-9]{1,2})?" v-model="item.amount"></label>
+  <label>实际到账金额<input required inputmode="decimal" pattern="[0-9]+(\.[0-9]{1,2})?" v-model="item.amount"><AmountCalculator v-model="item.amount"/></label>
   <label><input type="checkbox" v-model="item.close">结清</label><small>取消勾选可保留未到账的余额。</small></fieldset>
   <p v-if="formError" role="alert">{{ formError }} <button type="button" :disabled="busy" @click="load">重新加载</button></p><button type="button" :disabled="busy" @click="dialog?.close()">取消</button>
   <button :disabled="busy || !s.settings.claims">确认到账</button></form></dialog>

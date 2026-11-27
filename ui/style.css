@@ -662,10 +662,10 @@ td {
   font-size: 17px;
 }
 .ledger-summary [data-card="收支"][data-position="0"] [data-amount="expense"] {
-  color: var(--coral);
+  color: var(--expense-ink);
 }
 .ledger-summary [data-card="收支"][data-position="0"] [data-amount="income"] {
-  color: var(--mint);
+  color: var(--income-ink);
 }
 .ledger-summary [data-card="收支"][data-position="0"] [data-amount="balance"] {
   color: var(--gold);
@@ -954,3 +954,29 @@ td {
     .language-dialog[open] { opacity: 0; transform: scale(.97); }
   }
 }
+
+main.page:has(> .appearance-settings) {
+  background:var(--bg);
+  padding:env(safe-area-inset-top) max(16px,env(safe-area-inset-right)) max(16px,env(safe-area-inset-bottom)) max(16px,env(safe-area-inset-left));
+}
+.page [data-flow="expense"], .detail-sheet [data-flow="expense"], .page .grid button small.calendar-expense {color:var(--expense-ink)}
+.page [data-flow="income"], .detail-sheet [data-flow="income"], .page .grid .calendar-income, .page .day-pane .calendar-income {color:var(--income-ink)}
+.page .grid button[data-heat] {position:relative;background:color-mix(in srgb,var(--blue) var(--heat,0%),var(--card));color:var(--text)}
+.grid [data-heat="1"] {--heat:8%;--dots:"•"}
+.grid [data-heat="2"] {--heat:16%;--dots:"••"}
+.grid [data-heat="3"] {--heat:24%;--dots:"•••"}
+.grid [data-heat="4"] {--heat:32%;--dots:"••••"}
+.grid [data-heat]:after {content:var(--dots,"");display:block;font:9px/1 system-ui}
+.page .grid button[data-heat].active {outline:2px solid var(--blue);outline-offset:-2px}
+.amount > span, .page [data-flow], .amount-sheet .amount-display input, .entry-money input,
+input[inputmode="decimal"]:has(+ .amount-calculator),.rule-pad button:not(.equals),.entry-pad button:not(.entry-done) {font-family:var(--amount-font)}
+.amount-calculator {flex:none;min-width:44px;min-height:44px}
+html[data-large-pad="true"] .entry-pad {grid-auto-rows:62px}
+html[data-large-pad="true"] .entry-sheet {overflow-y:auto}
+html[data-large-pad="true"] .entry-scroll {min-height:110px}
+html[data-large-pad="true"] .amount-sheet {height:min(550px,92dvh);overflow:auto}
+html[data-large-pad="true"] .rule-pad {min-height:248px;grid-template-rows:repeat(4,minmax(62px,1fr))}
+.rule-pad .operators:has(>:only-child) {grid-template-columns:1fr}
+
+.page .grid button.active:not([data-heat]) :is(.calendar-income,.calendar-expense) {color:inherit}
+.page .grid .calendar-income,.page .grid .calendar-expense,.rule-amount,.reports .totals strong,.reports .ranklabel b:last-child,.reports .donut b,.bookkeeping-number {font-family:var(--amount-font)}

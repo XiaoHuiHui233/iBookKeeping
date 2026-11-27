@@ -6,6 +6,7 @@ import { catalog as tagCatalog, sections as tagSections, tagColor } from "./tagC
 import { eventsInReport, metricTotal, reportMetrics, claimLabels, flowLabels } from "./reportMetrics";
 import {catalog, categoryLabel, categoryOperation, type Category} from "./categoryCatalog";
 import SystemSymbol from "./SystemSymbol.vue";
+import { prefs as devicePrefs } from "./deviceAppearance";
 import CategorySymbol from "./CategorySymbol.vue";
 import LedgerCategory from "./LedgerCategory.vue";
 import Icon from "./Icon.vue";
@@ -187,18 +188,22 @@ function pick(e: MouseEvent) {
     r.value!.days[Math.max(0, Math.min(i, r.value!.days.length - 1))].date;
 }
 const colors = ["#e27673", "#eead68", "#679fce", "#8ebeaa", "#a494c9"];
-const rankColor = (id: string, index: number) => rankRows.value.get(id)?.row?.color ?? colors[index % colors.length];
+const segmentColors = computed(() => new Map(
+  ranks.value.filter(([, amount]) => amount > 0)
+    .map(([id], index) => [id, colors[index % colors.length]]),
+));
+const rankColor = (id: string) => segmentColors.value.get(id) ?? "var(--muted)";
 const positiveTotal = computed(() => ranks.value.reduce((n,[,v]) => n+Math.max(0,v),0));
 const callouts = computed(() => {
   let offset = 0;
-  return ranks.value.filter(([,v]) => v>0).map(([name,value],i) => {
+  return ranks.value.filter(([,v]) => v>0).map(([name,value]) => {
     const fraction = value / positiveTotal.value;
     const angle = (offset + fraction / 2) * Math.PI * 2;
     offset += fraction;
     const x = 170 + Math.sin(angle)*114, y = 123-Math.cos(angle)*114;
     const side = x < 170 ? -1 : 1;
     const end = 170 + side*139;
-    return {name,percent:Math.round(100*fraction)+"%",x,y,end,side,color:rankColor(name,i)};
+    return {name,percent:Math.round(100*fraction)+"%",x,y,end,side,color:rankColor(name)};
   }).slice(0,5);
 });
 const ring = computed(() => {
@@ -208,10 +213,10 @@ const ring = computed(() => {
     ? "conic-gradient(" +
         ranks.value
           .filter((x) => x[1] > 0)
-          .map((x, i) => {
+          .map((x) => {
             let start = pos;
             pos += (100 * x[1]) / sum;
-            return rankColor(x[0],i) + " " + start + "% " + pos + "%";
+            return rankColor(x[0]) + " " + start + "% " + pos + "%";
           })
           .join(",") +
         ")"
@@ -355,7 +360,7 @@ const area = computed(() =>
       <div class="report-columns"><div class="report-column" v-for="(column,index) in columns" :key="index">
       <template v-for="chart in column" :key="chart">
       <template v-if="chart==='balance'"><section v-if="tablet" class="report-summary"><h2><Icon name="coins"/>收支统计</h2><div class="details">
-        <div v-for="[label,value] in [['支出',r.expense],['收入',r.income],['结余',r.income-r.expense],['日均支出',r.expense/r.days.length],['退款',r.components.refund],['退款收入',r.components.refundIncome],['优惠',r.components.discount],['手续费',r.components.fee]]"><span>{{ label }}</span><b>{{ money(value) }}</b></div>
+        <div v-for="[label,value] in [['支出',r.expense],['收入',r.income],['结余',r.income-r.expense],['日均支出',r.expense/r.days.length],['退款',r.components.refund],['退款收入',r.components.refundIncome],['优惠',r.components.discount],['手续费',r.components.fee]]"><span>{{ label }}</span><b :data-flow="label==='收入'?'income':label==='支出'?'expense':undefined">{{ money(value) }}</b></div>
       </div></section><div v-else class="totals">
         <article v-for="key in ['expense', 'income']" :key="key" :class="key">
           <span>{{ labels[key] }} · {{ currency }}</span
@@ -387,9 +392,9 @@ const area = computed(() =>
           v-for="([name, n], i) in ranks"
           :key="name"
           class="rank"
-          :style="{ '--rank': rankColor(name,i) }"
+          :style="{ '--rank': rankColor(name) }"
         >
-          <CategorySymbol v-if="rankRows.get(name)?.row" :row="rankRows.get(name)?.row" :path="rankRows.get(name)!.path" /><SystemSymbol v-else-if="rankRows.get(name)?.systemIcon" :name="rankRows.get(name)!.systemIcon!" /><span v-else class="badge">{{ i + 1 }}</span>
+          <CategorySymbol v-if="rankRows.get(name)?.row" :style="devicePrefs.icons==='跟随饼图颜色' ? {backgroundColor:rankColor(name)} : undefined" :row="rankRows.get(name)?.row" :path="rankRows.get(name)!.path" /><SystemSymbol v-else-if="rankRows.get(name)?.systemIcon" :name="rankRows.get(name)!.systemIcon!" :style="devicePrefs.icons==='跟随饼图颜色' ? {backgroundColor:rankColor(name)} : undefined" /><span v-else class="badge">{{ i + 1 }}</span>
           <div>
             <div class="ranklabel">
               <b>{{ rankLabel(name) }}</b
@@ -493,9 +498,9 @@ const area = computed(() =>
               v-bind="bar"
               :fill="
                 metric === 'expense'
-                  ? '#e27673'
+                  ? 'var(--expense-ink)'
                   : metric === 'income'
-                    ? '#6bbb98'
+                    ? 'var(--income-ink)'
                     : '#55b0f9'
               "
             />
@@ -537,8 +542,8 @@ const area = computed(() =>
             <tbody>
               <tr v-for="d in detailDays" :key="d.date">
                 <td>{{ d.date.slice(5) }}</td>
-                <td>{{ fmt(d.expense) }}</td>
-                <td>{{ fmt(d.income) }}</td>
+                <td data-flow="expense">{{ fmt(d.expense) }}</td>
+                <td data-flow="income">{{ fmt(d.income) }}</td>
                 <td :class="{ loss: color && d.surplus < 0 }">
                   {{ fmt(d.surplus) }}
                 </td>
@@ -746,12 +751,13 @@ const area = computed(() =>
   overflow-wrap: anywhere;
   margin-top: 6px;
 }
-.expense strong,
+.expense strong { color:var(--expense-ink) }
+
 .loss {
   color: var(--coral, #de6d5b);
 }
 .income strong {
-  color: var(--mint, #6bbb98);
+  color: var(--income-ink);
 }
 .balance {
   margin-top: 8px;

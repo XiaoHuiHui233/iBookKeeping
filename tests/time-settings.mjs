@@ -27,7 +27,7 @@ const browser = await chromium.launch({
 });
 try {
   for (const colorScheme of ["dark", "light"]) {
-    const page = await browser.newPage({
+    const page = await browser.newPage({locale:"zh-CN",
       viewport: { width: 393, height: 852 },
       deviceScaleFactor: 3,
       hasTouch: true,
