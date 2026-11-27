@@ -317,7 +317,7 @@ async function submit(save: boolean) {
               <span
                 >{{ labels[k]
                 }}<small v-if="tips[k]">{{ tips[k] }}</small></span
-              ><span class="value">{{ display(k) }}</span
+              ><span class="value" :class="{'bookkeeping-number':['amount','interest','releaseAmount'].includes(k)}">{{ display(k) }}</span
               ><span aria-hidden="true" class="chevron">›</span>
             </button>
           </template>

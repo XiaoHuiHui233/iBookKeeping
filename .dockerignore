@@ -6165,8 +6165,12 @@
 !ui/BillMap.vue
 !ui/billMap.ts
 !ui/mapLibre.d.ts
-!dist/assets/BillMap-_dSCT9kH.js
-!dist/assets/index-BBZ-abSG.css
-!dist/assets/index-CaGDfg4M.js
 !ui/TimeSettings.vue
 !ui/timePreferences.ts
+!ui/AmountCalculator.vue
+!ui/AppearanceSettings.vue
+!ui/appearanceOptions.ts
+!ui/deviceAppearance.ts
+!dist/assets/BillMap-YmtM8mZk.js
+!dist/assets/index-B9bsbeh8.css
+!dist/assets/index-BK2MdK0K.js

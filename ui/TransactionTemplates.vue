@@ -116,7 +116,7 @@ async function remove() {
           ><strong>{{ row.name }}</strong>
           <small v-for="(badge, i) in badges(row)" :key="i">{{ badge }}</small>
         </span>
-        <b
+        <b class="bookkeeping-number"
           >{{ row.fields.currency === "CNY" ? "¥" : row.fields.currency + " "
           }}{{ row.fields.amount }}</b
         ><Icon name="right" :size="14" />

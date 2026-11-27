@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import AmountCalculator from "./AmountCalculator.vue";
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from "vue";
 import {
   api,
@@ -394,7 +395,7 @@ function move(code: string, offset: number) {
           inputmode="decimal"
           required
           :readonly="editing === prefs.base"
-        />
+        /><AmountCalculator v-model="value" rate="fx" :disabled="editing === prefs.base"/>
       </form>
       <div v-else class="actions">
         <button

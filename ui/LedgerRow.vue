@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { billFlow } from "./appearanceOptions";
+import { prefs } from "./deviceAppearance";
 import { tablet } from "./appearance";
 import LedgerCategory from "./LedgerCategory.vue";
 import { acct, billClock, fmt, locationPreferences, profileId, s, type Row } from "./store";
@@ -118,9 +120,8 @@ const actions = [
         :src="`${appBase}api/v1/receipts/${event.id}/${event.imageReceipt}?owner=${profileId}&thumbnail=1`"
         alt="账单图片" loading="lazy" width="38" height="38"
         @error="(e) => (e.target as HTMLImageElement).hidden = true" />
-      <span class="amount"
-        >{{ fmt(event.postings[0]?.[1] ?? event.income - event.expense, event.currency)
-        }}<template v-if="showDateAndCurrency || showTags"> {{ event.currency }}</template>
+      <span class="amount"><span :data-flow="billFlow(event,prefs.bills)">{{ fmt(event.postings[0]?.[1] ?? event.income - event.expense, event.currency)
+        }}<template v-if="showDateAndCurrency || showTags"> {{ event.currency }}</template></span>
         <small>{{ event.postings.length ? acct(event.postings[0][0]) : "无账户" }}</small>
       </span>
     </button>

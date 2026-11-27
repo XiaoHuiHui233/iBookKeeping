@@ -1,4 +1,4 @@
-import { ref, watchEffect } from "vue";
+import { ref, watch, watchEffect } from "vue";
 
 // These preferences remain usable in memory when the browser blocks persistence.
 export function readPreference(key: string) {
@@ -21,8 +21,8 @@ const system = matchMedia("(prefers-color-scheme: dark)");
 const dark = ref(system.matches);
 system.addEventListener("change", (e) => (dark.value = e.matches));
 export const appearance = ref(readPreference("appearance") || "system");
+watch(appearance, value => writePreference("appearance", value), { flush: "sync" });
 watchEffect(() => {
-  writePreference("appearance", appearance.value);
   document.documentElement.dataset.theme =
     appearance.value === "system"
       ? dark.value

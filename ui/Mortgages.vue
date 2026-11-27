@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import AmountCalculator from "./AmountCalculator.vue";
 import Icon from "./Icon.vue";
 import { randomUUID } from "./uuid";
 import { computed, nextTick, onMounted, reactive, ref, watch } from "vue";
@@ -215,7 +216,7 @@ async function save() {
                     v-model="f.amount"
                     required
                     inputmode="decimal"
-                /></label>
+                /><AmountCalculator v-model="f.amount"/></label>
                 <label
                   >贷款开始日期<input v-model="f.date" type="date" required
                 /></label>
@@ -237,7 +238,7 @@ async function save() {
                     v-model="f.rate"
                     required
                     inputmode="decimal"
-                /></label>
+                /><AmountCalculator v-model="f.rate" rate="percent"/></label>
                 <label
                   >期数（月）<input
                     v-model="f.count"
@@ -259,7 +260,7 @@ async function save() {
                     >从 {{ next.date }} 起的新年利率（%）<input
                       v-model="f.rate"
                       inputmode="decimal"
-                      required /></label
+                      required /><AmountCalculator v-model="f.rate" rate="percent"/></label
                 ></template>
                 <template v-else
                   ><label
@@ -282,7 +283,7 @@ async function save() {
                         v-model="f.amount"
                         inputmode="decimal"
                         required
-                    /></label>
+                    /><AmountCalculator v-model="f.amount"/></label>
                     <label
                       >重算方式<select v-model="f.strategy">
                         <option value="shorten">

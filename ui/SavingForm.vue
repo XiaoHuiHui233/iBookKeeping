@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import AmountCalculator from "./AmountCalculator.vue";
 import { currencyLabel } from "./currencyCatalog";
 import { computed } from "vue";
 import Icon from "./Icon.vue";
@@ -33,35 +34,35 @@ const accounts = computed(() =>
       <label v-else
         ><span>起始金额<small>计划开始前已存的金额</small></span
         ><input
-          type="number"
+          type="number" inputmode="decimal"
           min="0"
           step=".01"
           v-model="f.initial"
           required
-        />{{ f.currency }}</label
+        /><AmountCalculator v-model="f.initial"/>{{ f.currency }}</label
       >
     </div>
     <template v-if="f.kind === 'flexible'">
       <div class="plan-group">
         <label
           >起始金额<input
-            type="number"
+            type="number" inputmode="decimal"
             min="0"
             step=".01"
             v-model="f.initial"
             required
-          />{{ f.currency }}</label
+          /><AmountCalculator v-model="f.initial"/>{{ f.currency }}</label
         >
       </div>
       <div class="plan-group">
         <label
           >目标金额<input
-            type="number"
+            type="number" inputmode="decimal"
             min=".01"
             step=".01"
             v-model="f.target"
             required
-          />{{ f.currency }}</label
+          /><AmountCalculator v-model="f.target"/>{{ f.currency }}</label
         >
       </div>
     </template>
@@ -76,12 +77,12 @@ const accounts = computed(() =>
       <label
         >{{ f.kind === "fixed" ? "每" + cadence + "存钱" : "首期金额"
         }}<input
-          type="number"
+          type="number" inputmode="decimal"
           min=".01"
           step=".01"
           v-model="f.amount"
           required
-        />{{ f.currency }}</label
+        /><AmountCalculator v-model="f.amount"/>{{ f.currency }}</label
       >
       <label v-if="f.kind === 'fixed'"
         >持续时长<input
@@ -94,13 +95,13 @@ const accounts = computed(() =>
       >
       <label v-else
         >递增金额<input
-          type="number"
+          type="number" inputmode="decimal"
           min="0"
           step=".01"
           :value="f.increment ?? f.amount"
           @input="f.increment = ($event.target as HTMLInputElement).value"
           required
-        />{{ f.currency }}</label
+        /><AmountCalculator :model-value="f.increment ?? f.amount" @update:modelValue="f.increment=$event"/>{{ f.currency }}</label
       >
     </div>
     <div class="plan-group">

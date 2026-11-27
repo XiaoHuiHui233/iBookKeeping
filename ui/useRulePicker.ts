@@ -1,6 +1,10 @@
 import { onBeforeUnmount, onMounted, ref } from "vue";
 
-export function useRulePicker(close: () => void, backWithin?: () => boolean) {
+export function useRulePicker(
+  close: () => void,
+  backWithin?: () => boolean,
+  useHistory = true,
+) {
   const panel = ref<HTMLDialogElement>();
   let closing = false;
   function back() {
@@ -12,7 +16,8 @@ export function useRulePicker(close: () => void, backWithin?: () => boolean) {
   function dismiss() {
     if (closing) return;
     closing = true;
-    history.back();
+    if (useHistory) history.back();
+    else back();
   }
   function backdrop(event: MouseEvent) {
     if (event.target !== panel.value) return;
@@ -26,8 +31,9 @@ export function useRulePicker(close: () => void, backWithin?: () => boolean) {
       dismiss();
   }
   onMounted(() => {
-    history.pushState({ ...history.state, rulePicker: true }, "");
-    window.addEventListener("popstate", back);
+    if (useHistory)
+      history.pushState({ ...history.state, rulePicker: true }, "");
+    if (useHistory) window.addEventListener("popstate", back);
     panel.value?.showModal();
   });
   onBeforeUnmount(() => window.removeEventListener("popstate", back));
