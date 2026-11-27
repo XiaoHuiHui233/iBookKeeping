@@ -300,7 +300,7 @@ async function evidence() {
       await tap("完成");
       await page.goto(base + "#calendar");
       const digits = page.locator(".swipe-row .amount > span").first();
-      await expect(digits).toHaveText("2.00");
+      await expect(digits).toHaveText("+2.00");
       await expect(async () => {
         fonts[name].digits = await platform(".swipe-row .amount > span");
       }).toPass({ timeout: 5000 });
@@ -440,11 +440,11 @@ try {
   await expect(page.locator('[data-heat="4"]')).toHaveCount(1);
   const billAmount = page.locator(".swipe-row .amount > span").first();
   await expect(billAmount).toHaveCSS("color", "rgb(255, 172, 101)");
-  await expect(billAmount).toHaveText("2.00");
+  await expect(billAmount).toHaveText("+2.00");
   await go("theme");
   await page.getByRole("switch", { name: "账单金额颜色" }).uncheck();
   await go("calendar");
-  await expect(billAmount).toHaveText("2.00");
+  await expect(billAmount).toHaveText("+2.00");
   await expect(billAmount).toHaveCSS("color", "rgb(245, 245, 246)");
   await expect(page.locator(".calendar-income").first()).toHaveCSS(
     "color",

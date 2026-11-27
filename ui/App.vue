@@ -59,7 +59,7 @@ import {
   api,
   write,
   reload,
-  fmt,
+  fractionDigits, ledgerFmt,
   names,
   acct,
   type Row,
@@ -75,6 +75,14 @@ import Attachments from "./Attachments.vue";
 import Reports from "./Reports.vue";
 import Mortgages from "./Mortgages.vue";
 import SupplementalHistory from "./SupplementalHistory.vue";
+import PersonalizationPage from "./PersonalizationPage.vue";
+import {usePersonalization} from "./personalization";
+import {amountMatches, copyDraft} from "./personalLedger";
+const {prefs:personal}=usePersonalization(()=>profileId.value);
+function maskBackground(){document.documentElement.classList.toggle('personal-masked',personal.value.backgroundBlur && document.hidden)}
+onMounted(()=>{maskBackground();document.addEventListener('visibilitychange',maskBackground);window.addEventListener('pageshow',maskBackground)});
+onBeforeUnmount(()=>{document.removeEventListener('visibilitychange',maskBackground);window.removeEventListener('pageshow',maskBackground);document.documentElement.classList.remove('personal-masked')});
+watch(()=>personal.value.backgroundBlur,maskBackground);
 const tabs = {
     books: "账本",
     assets: "资产",
@@ -99,7 +107,7 @@ const tabs = {
     refundSettings: "退款设置", billImageSettings: "账单图片",
   };
 
-const visibleTabs = computed(() => Object.fromEntries(Object.entries(tabs).filter(([key]) => key !== "savings" || savingsEnabled.value)));
+const visibleTabs = computed(() => Object.fromEntries(personal.value.tabOrder.filter(key => key !== "savings" || savingsEnabled.value).map(key=>[key,tabs[key]])));
 const featurePending = ref(false);
 const featureError = ref("");
 function isFeature(key: string) {
@@ -243,7 +251,7 @@ function nav(k: string) {
   if (k === "savings" && !savingsEnabled.value) k = "books";
   if (k === "settings" && route.value === k) return;
   if (k in tabs && k !== route.value) {
-    keyword.value = "";
+    if (!personal.value.retainSearchFilters) keyword.value = "";
     monthList.value = false;
     accountId.value = undefined;
     projectId.value = undefined;
@@ -258,7 +266,7 @@ function nav(k: string) {
 }
 function openCalendar() {
   history.pushState({ from: "books" }, "", "#calendar");
-  keyword.value = "";
+  if (!personal.value.retainSearchFilters) keyword.value = "";
   calendar.value = true;
   window.scrollTo(0, 0);
 }
@@ -320,6 +328,20 @@ async function confirmDeletion() {
   } finally {
     deleting.value = false;
   }
+}
+watch([book,profileId,user],()=>{
+  detail.value=undefined;
+  if(seed.value.copied){editor.value="";seed.value={};editorGeneration.value++}
+},{flush:"sync"});
+function draftFor(row:Row){
+  if (!user.value || !profileId.value || !visibleReceipt(row) || (row.owner != null && row.owner !== profileId.value)) return;
+  return copyDraft(row,book.value,bookAccounts(book.value,true),personal.value);
+}
+function copyDetail(){
+  const draft=detail.value && draftFor(detail.value);
+  if(!draft) return;
+  detail.value=undefined;
+  open("entry",draft);
 }
 function rowAction(action: "refund" | "correct" | "deleteEntry", row: Row) {
   if (openRow.value === row.id)
@@ -401,7 +423,7 @@ let normalScroll = 0;
 watch(editor, (current, previous) => {
   if (!current && previous === "correct") void refreshVisible();
 });
-watch([user, profileId, book], () => { keyword.value = ""; });
+
 watch([()=>usesBookState(route.value),book], ([scoped,id],[previous,oldId]) => {
   if (user.value && ready.value && id && (scoped!==previous || scoped && id!==oldId)) {
     accountId.value=undefined;
@@ -439,11 +461,12 @@ const searchableEvents = computed(() => {
     || b.event.id - a.event.id);
 });
 const matches = computed(() => searchableEvents.value.filter(row =>
-  row.fields.some(field => field.includes(query.value))));
+  row.fields.some(field => field.includes(query.value)) || amountMatches(row.event.postings[0]?.[1] ?? row.event.income-row.event.expense,query.value,personal.value.fuzzyAmount)));
 const dayCaption = new Intl.DateTimeFormat("zh-CN", {
   month: "numeric", day: "numeric", weekday: "long",
 });
 const heroMoney = computed(() => new Intl.NumberFormat("zh-CN", {
+  useGrouping:personal.value.groupThousands,minimumFractionDigits:Math.min(fractionDigits(currency.value),personal.value.minimumDecimals),maximumFractionDigits:fractionDigits(currency.value),
   style: "currency", currency: currency.value, currencyDisplay: "narrowSymbol",
 }));
 const collapsedDays = ref(new Set<string>());
@@ -460,6 +483,16 @@ function toggleDay(date: string) {
   else collapsedDays.value.add(date);
 }
 const range = ref<Range>("按月查看"), dataType = ref<DataType>("显示全部");
+const searchMemory=new Map<string,{query:string,range:Range,type:DataType}>();
+watch([user,profileId,book], ([u,id,b],[prev,oldId,oldBook])=>{
+  const prior=JSON.stringify([prev,oldId,oldBook]);
+  if(u===prev && id===oldId && personal.value.retainSearchFilters)
+    searchMemory.set(prior,{query:keyword.value,range:range.value,type:dataType.value});
+  if(u!==prev || id!==oldId) searchMemory.clear();
+  const saved=personal.value.retainSearchFilters && searchMemory.get(JSON.stringify([u,id,b]));
+  keyword.value=saved?saved.query:"";range.value=saved?saved.range:"按月查看";dataType.value=saved?saved.type:"显示全部";
+},{flush:'sync'});
+watch(()=>personal.value.retainSearchFilters,(on)=>{if(!on){searchMemory.clear();keyword.value="";range.value="按月查看";dataType.value="显示全部"}});
 const ledgerPage = computed(() => route.value === "books" && !calendar.value);
 const filteredLedger = computed(() => ledgerPage.value && (!tablet.value || range.value !== "按月查看" || dataType.value !== "显示全部"));
 function showFilteredLedger() {
@@ -655,6 +688,7 @@ const calendarDays = computed(() => Array.from({ length: lastDay.value }, (_, in
 }));
 const heatMaximum = computed(()=>Math.max(0,...calendarDays.value.map(c=>Math.abs(c.expense ?? 0)+Math.abs(c.income ?? 0))));
 const heatmap = computed(()=>devicePrefs.value.calendar === '热力图');
+function fmt(n:number,code=currency.value){return ledgerFmt(n,code)}
 function display(n: number, code = currency.value) {
   return hidden.value ? "••••" : fmt(n, code);
 }
@@ -918,7 +952,7 @@ function fallbackParent() {
   if (ruleBillsPage.value) return "rules";
   if (route.value === "templateList") return "accountTemplates";
   if (["chartOrder", "chartVisibility"].includes(route.value)) return "statistics";
-  if (["accountTemplates", "profile", "password", "billImport", "billExport", "backup", "billMap", "locationSettings", "billImageSettings", "timeSettings", "statistics"].includes(route.value)) return "settings";
+  if (["accountTemplates", "profile", "password", "billImport", "billExport", "backup", "billMap", "personalization", "locationSettings", "billImageSettings", "timeSettings", "statistics"].includes(route.value)) return "settings";
   return "books";
 }
 function back() {
@@ -986,6 +1020,7 @@ window.addEventListener("keydown", (e) => {
     </form>
   </main>
   <BillMap v-else-if="route === 'billMap'" :key="profileId+'/'+book" :rows="mapEvents" @back="back" />
+  <PersonalizationPage v-else-if="route==='personalization'" :key="profileId" :owner="profileId" @back="back"/>
   <TimeSettings v-else-if="route === 'timeSettings'" :key="profileId" :owner="profileId" @back="back" />
   <LocationSettings v-else-if="route === 'locationSettings'" :key="profileId" :owner="profileId" @back="back" />
   <StatisticsSettings v-else-if="['statistics','chartOrder','chartVisibility'].includes(route)" :key="profileId" :owner="profileId" :route="route" @navigate="nav" @back="back" />
@@ -1039,7 +1074,7 @@ window.addEventListener("keydown", (e) => {
         <div class="tools">
           <button v-if="route==='templateList'" class="round" aria-label="添加模板" @click="open('saveTemplate')"><Icon name="plus"/></button>
           <span v-if="ruleBillsPage" id="rule-bills-tools"></span>
-          <button v-if="tablet && route === 'books' && monthList && !calendar" @click="keyword=''; monthList=false">账本首页</button><template v-if="home"><button @click="receiptDialog?.showModal()">记账小票</button><button @click="monthList=true; nextTick(() => searchField?.focus())">搜索账单</button><button @click="nav('reports')">按月统计</button></template>
+          <button v-if="tablet && route === 'books' && monthList && !calendar" @click="if(!personal.retainSearchFilters) keyword=''; monthList=false">账本首页</button><template v-if="home"><button @click="receiptDialog?.showModal()">记账小票</button><button @click="monthList=true; nextTick(() => searchField?.focus())">搜索账单</button><button @click="nav('reports')">按月统计</button></template>
           <template v-if="settingsSplit || route==='rules'"><button class="round" :aria-label="t('新增周期')" @click="open('rule')"><Icon name="plus"/></button></template>
           <button v-if="tablet && route==='assets' && selectedAccount" @click="open('entry',{account:selectedAccount.id})">记一笔</button>
           <button v-if="!tablet && ledgerPage" class="round" :aria-label="t('更多')" data-menu-trigger aria-haspopup="dialog" :aria-expanded="menu === 'ledger'" @click="toggleMenu('ledger', $event)"><Icon name="more"/></button>
@@ -1056,7 +1091,7 @@ window.addEventListener("keydown", (e) => {
       <dialog v-if="home" ref="receiptDialog" class="day-receipt" aria-label="记账小票">
         <header><h2>记账小票</h2><button @click="receiptDialog?.close()">关闭</button></header>
         <p>{{ s.books.find(b=>b.id===book)?.name }} · {{ day }} · {{ currency }}</p>
-        <div v-for="event in list" :key="event.id" class="row"><CategorySymbol v-if="categoryOperation(event.kind)" :row="catalog(event.book,categoryOperation(event.kind))[event.categoryPath ?? event.category]" :path="event.categoryPath ?? event.category ?? ''" /><span>{{ event.operationLabel || names[event.kind] }}<small>{{ eventCategoryLabel(event) }}</small></span><span v-for="[id,delta] in event.postings">{{ acct(id) }}<small class="bookkeeping-number" :data-flow="billFlow(event,devicePrefs.bills)">{{ fmt(delta) }} {{ s.accounts.find(a=>a.id===id)?.currency }}</small></span></div>
+        <div v-for="event in list" :key="event.id" class="row"><CategorySymbol v-if="categoryOperation(event.kind)" :row="catalog(event.book,categoryOperation(event.kind))[event.categoryPath ?? event.category]" :path="event.categoryPath ?? event.category ?? ''" /><span>{{ event.operationLabel || names[event.kind] }}<small>{{ eventCategoryLabel(event) }}</small></span><span v-for="[id,delta] in event.postings">{{ acct(id) }}<small class="bookkeeping-number" :data-flow="billFlow(event,devicePrefs.bills)">{{ fmt(delta,s.accounts.find(a=>a.id===id)?.currency) }} {{ s.accounts.find(a=>a.id===id)?.currency }}</small></span></div>
         <button v-if="after" @click="fetchMonth(true)">加载更多流水</button>
         <p v-if="!list.length">暂无数据</p>
         <p>支出 {{ fmt(summaryData.days?.[day]?.expense) }} · 收入 {{ fmt(summaryData.days?.[day]?.income) }}</p>
@@ -1093,7 +1128,7 @@ window.addEventListener("keydown", (e) => {
             autocomplete="off" spellcheck="false" v-model="keyword" @keydown.esc="clearSearch" />
           <button v-if="keyword" type="button" @click="clearSearch">清除搜索</button>
         </div>
-        <template v-if="query && !calendar">
+        <template v-if="query && !calendar && !home">
           <section class="transaction-list" v-if="matches.length" aria-label="搜索结果">
             <LedgerRow v-for="{ event } in matches.slice(0, searchLimit)" :key="event.id"
               :event="event" show-date-and-currency :active="openRow === event.id" @reveal="openRow = $event ? event.id : undefined"
@@ -1142,7 +1177,7 @@ window.addEventListener("keydown", (e) => {
             <section v-if="list.length" class="transaction-list"><LedgerRow v-for="e in list" :key="e.id" :event="e" :active="openRow===e.id" @reveal="openRow=$event ? e.id : undefined" @details="detail=e" @action="rowAction($event,e)"/></section>
             <p v-else class="empty">{{ loadingMonth ? '读取流水中…' : '暂无数据' }}</p>
             <button v-if="after" @click="fetchMonth(true)">加载更多流水</button>
-            <button ref="templateButton" v-bind="templateButtonBindings" class="ipad-fab" aria-label="记一笔" @click="addTransaction"><Icon name="plus"/></button>
+            <button ref="templateButton" v-bind="templateButtonBindings" :class="personal.homeButtonStyle==='floating'?'ipad-fab':'inline-entry'" aria-label="记一笔" @click="addTransaction"><Icon name="plus"/></button>
           </div>
         </div>
         <template v-else>
@@ -1204,7 +1239,7 @@ window.addEventListener("keydown", (e) => {
                       >剩余日均<b>
                         {{
                           budget != null && daysLeft
-                            ? fmt((budget - (summaryData.budgetExpense ?? expense)) / daysLeft, currency)
+                            ? fmt(Math.round((budget - (summaryData.budgetExpense ?? expense)) / daysLeft), currency)
                             : "—"
                         }}</b
                       ></span
@@ -1256,7 +1291,7 @@ window.addEventListener("keydown", (e) => {
               aria-label="记一笔"
               ref="templateButton"
               v-bind="templateButtonBindings"
-              class="add-entry"
+              :class="personal.homeButtonStyle==='floating'?'add-entry':'inline-entry'"
               @click="addTransaction"
             >
               <Icon name="plus" :size="28" />
@@ -1386,10 +1421,10 @@ window.addEventListener("keydown", (e) => {
           <button v-if="selectedAccount.kind==='信贷' && prefs.enabled && prefs.repayment && (selectedAccount.visible || prefs.chooseHidden)" @click="open('entry',{repayTo:selectedAccount.id})">本期还款</button>
           <button @click="open('adjust',{account:selectedAccount.id,assetScope:true})">调整余额</button></section>
           <section v-for="(rows,m,index) in accountFlows" :key="m"><details :open="index===0"><summary>{{ m }} · {{ rows.length }} 笔
-            <small>流入 {{ display(rows.reduce((n,row)=>n+Math.max(row.delta,0),0)) }} · 流出 {{ display(rows.reduce((n,row)=>n-Math.min(row.delta,0),0)) }}</small></summary>
+            <small>流入 {{ display(rows.reduce((n,row)=>n+Math.max(row.delta,0),0),selectedAccount.currency) }} · 流出 {{ display(rows.reduce((n,row)=>n-Math.min(row.delta,0),0),selectedAccount.currency) }}</small></summary>
             <template v-for="(row,i) in rows" :key="row.event.id">
               <h3 v-if="!i || rows[i-1].event.date!==row.event.date">{{ row.event.date }}</h3>
-              <div class="row"><LedgerCategory :event="row.event"><small>{{ billClock(row.event.time) || (timePrefs.billTime ? "—" : "") }}</small></LedgerCategory><b>{{ row.delta>0 ? '+' : '' }}{{ display(row.delta, selectedAccount.currency) }}<small>余额 {{ display(row.balance, selectedAccount.currency) }} {{ selectedAccount.currency }}</small></b></div>
+              <div class="row"><LedgerCategory :event="row.event"><small>{{ billClock(row.event.time) || (timePrefs.billTime ? "—" : "") }}</small></LedgerCategory><b>{{ personal.showSigns && row.delta>0 ? '+' : '' }}{{ display(row.delta, selectedAccount.currency) }}<small>余额 {{ display(row.balance, selectedAccount.currency) }} {{ selectedAccount.currency }}</small></b></div>
             </template></details></section></template>
           <p v-else class="choose-empty">请选择资产账户</p>
         </div></div></template
@@ -1412,14 +1447,14 @@ window.addEventListener("keydown", (e) => {
           <small>{{ names[p.kind] }} · {{ p.end }} 截止</small>
           <h2>{{ p.name }}</h2>
           <strong
-            >{{ fmt(p.saved) }} / {{ fmt(p.target) }} {{ p.currency }}</strong
+            >{{ fmt(p.saved, p.currency) }} / {{ fmt(p.target, p.currency) }} {{ p.currency }}</strong
           >
           <p>
-            截至今天计划进度 {{ fmt(planned(p)) }} · 实际 {{ fmt(p.saved) }}
+            截至今天计划进度 {{ fmt(planned(p), p.currency) }} · 实际 {{ fmt(p.saved, p.currency) }}
           </p>
           <progress :value="p.saved" :max="p.target"></progress>
           <p>
-            剩余 {{ fmt(Math.max(0, p.target - p.saved)) }} ·
+            剩余 {{ fmt(Math.max(0, p.target - p.saved), p.currency) }} ·
             {{
               p.archived
                 ? "已归档"
@@ -1432,7 +1467,7 @@ window.addEventListener("keydown", (e) => {
           </p>
           <details>
             <summary>打卡明细</summary>
-            <p v-for="c in p.checks">{{ c.date }}　{{ fmt(c.amount) }}</p>
+            <p v-for="c in p.checks">{{ c.date }}　{{ fmt(c.amount, p.currency) }}</p>
           </details>
           <button v-if="!p.archived" @click="open('checkin', { id: p.id })">
             存钱打卡</button
@@ -1551,13 +1586,14 @@ window.addEventListener("keydown", (e) => {
             : "未记录位置"
         }}
       </p>
+      <button v-if="draftFor(detail)" @click="copyDetail">复制账单</button>
       <button v-if="detail.canEdit" @click="rowAction('correct', detail)">更正流水</button>
       <button v-if="detail.canDelete" @click="rowAction('deleteEntry', detail)">删除流水</button>
       <p v-if="detail.editBlockReason">无法更正：{{ detail.editBlockReason }}</p>
       <p v-if="detail.deleteBlockReason">无法删除：{{ detail.deleteBlockReason }}</p>
       <button v-if="detail.canRefund" @click="rowAction('refund', detail)">登记退款</button>
       <p>
-        计入支出 {{ fmt(detail.excludeStats ? 0 : detail.expense) }}　计入收入 {{ fmt(detail.excludeStats ? 0 : detail.income) }}
+        计入支出 {{ fmt(detail.excludeStats ? 0 : detail.expense,detail.currency) }}　计入收入 {{ fmt(detail.excludeStats ? 0 : detail.income,detail.currency) }}
         <small v-if="detail.excludeBudget">不计入预算</small><small v-if="detail.excludeStats">不计入收支</small>
       </p>
       <Attachments :key="detail.id" :event="detail.id" /><button

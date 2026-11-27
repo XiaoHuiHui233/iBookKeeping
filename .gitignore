@@ -6254,6 +6254,11 @@
 !/ui/deviceAppearance.ts
 !/tests/appearance.mjs
 !/tests/appearance-browser.mjs
-!/dist/assets/BillMap-YmtM8mZk.js
-!/dist/assets/index-B9bsbeh8.css
-!/dist/assets/index-BK2MdK0K.js
+!/dist/assets/BillMap-D8ZeOtxI.js
+!/dist/assets/index-B9SNM9tV.css
+!/dist/assets/index-BedpP6AH.js
+!/tests/personalization-browser.mjs
+!/tests/personalization.mjs
+!/ui/PersonalizationPage.vue
+!/ui/personalLedger.ts
+!/ui/personalization.ts

@@ -44,7 +44,7 @@ const f = reactive<Row>({
   currency: currencies.value.includes(currency.value) ? currency.value : currencies.value[0] || "",
   account: props.action==="entry" ? undefined : bookAccounts(book.value,true)[0]?.id,
   to: bookAccounts(book.value,true)[1]?.id,
-  operation: "expense",
+  operation: props.action === "entry" ? undefined : "expense",
   name: "",
   amount: "",
   received: "",

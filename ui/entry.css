@@ -307,3 +307,6 @@
 .entry-backdrop { background: light-dark(var(--bg), #090909); }
 
 .entry-transfer label button { width:100%; height:65px; text-align:start; padding:0 18px; color: light-dark(var(--text), white); font-size:15px; }
+.entry-chips.compact button{padding:2px 6px;min-height:28px;font-size:12px}
+.entry-chips.compact{gap:3px}
+.entry-card input[type=datetime-local]{max-width:52%;font-size:12px}

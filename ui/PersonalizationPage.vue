@@ -1,0 +1,356 @@
+<script setup lang="ts">
+import { nextTick, ref } from "vue";
+import {
+  usePersonalization,
+  choices,
+  type Personalization,
+  type Tab,
+} from "./personalization";
+import { translate as t } from "./settingsMenu";
+import Icon from "./Icon.vue";
+const props = defineProps<{ owner: number }>();
+defineEmits(["back"]);
+const { prefs, set } = usePersonalization(() => props.owner);
+const scrolled = ref(false);
+function onScroll(event: Event) {
+  scrolled.value = (event.currentTarget as HTMLElement).scrollTop > 0;
+}
+type Key = keyof Personalization;
+const groups: [Key, string, string?][][] = [
+  [
+    ["haptics", "震动反馈"],
+    ["completionHaptic", "完成记账时震动"],
+  ],
+  [["backgroundBlur", "后台模糊", "开启后，进入后台会产生模糊背景"]],
+  [
+    ["minimumDecimals", "小数点最小位数", "最小会显示的小数点位数"],
+    ["groupThousands", "千分位符号"],
+    ["showSigns", "显示金额正负号"],
+  ],
+  [
+    ["recommendNotes", "自动推荐备注", "记账时自动推荐常用备注"],
+    ["notesFirst", "优先展示备注", "账单列表中将优先显示备注信息"],
+  ],
+  [
+    [
+      "rememberEntryType",
+      "记住上一次记账属性",
+      "使用上一次记录的账单属性（收入 / 支出 / 转账）",
+    ],
+  ],
+  [
+    [
+      "copyCurrentTime",
+      "使用当前时间复制账单",
+      "复制账单时，将使用当前时间替换所复制账单的时间",
+    ],
+  ],
+  [
+    [
+      "copyCurrentLocation",
+      "使用当前位置复制账单",
+      "复制账单时，将使用当前位置替换所复制账单的位置",
+    ],
+  ],
+  [
+    ["billFlags", "账单标记", "记账时可将账单标记为不计入收支和预算"],
+    ["expenseDiscount", "账单支出优惠", "允许记录支出的优惠信息"],
+  ],
+  [["hideRootCategories", "隐藏一级分类", "开启后记账时可隐藏一级分类"]],
+  [
+    ["entryTimeStyle", "记账时间样式", "记账时时间选择器的样式"],
+    ["categoryStyle", "记账分类选择样式", "可自定义分类选择样式"],
+  ],
+  [["homeButtonStyle", "首页按钮风格"]],
+  [["tabOrder", "首页底部按钮排序"]],
+  [
+    [
+      "entryOptionsStyle",
+      "记账选项样式",
+      "记账位置 / 报销 / 手续费 / 优惠等选项的样式",
+    ],
+  ],
+  [
+    ["fuzzyAmount", "金额支持模糊搜索"],
+    [
+      "retainSearchFilters",
+      "保留搜索筛选条件",
+      "开启后，再次进入搜索将自动沿用上次的筛选条件",
+    ],
+  ],
+];
+const labels: Record<keyof typeof choices, string[]> = {
+  completionHaptic: ["不震动", "单次震动", "双次震动"],
+  minimumDecimals: ["0 位", "1 位", "2 位"],
+  entryTimeStyle: ["日历样式", "紧凑样式"],
+  categoryStyle: ["弹窗样式", "内嵌样式"],
+  homeButtonStyle: ["浮动按钮", "内嵌按钮"],
+  entryOptionsStyle: ["标准样式", "紧凑样式"],
+};
+const names = {
+  books: "账本",
+  assets: "资产",
+  savings: "存钱",
+  reports: "统计",
+};
+const picker = ref<HTMLDialogElement>(),
+  active = ref<keyof typeof choices | "tabOrder">("tabOrder"),
+  order = ref<Tab[]>([]);
+async function open(key: Key) {
+  if (typeof prefs.value[key] === "boolean") {
+    set(key, !prefs.value[key]);
+    return;
+  }
+  active.value = key as typeof active.value;
+  order.value = [...prefs.value.tabOrder];
+  await nextTick();
+  picker.value?.showModal();
+}
+function current(key: Key) {
+  if (!(key in choices)) return "";
+  const k = key as keyof typeof choices;
+  return labels[k][(choices[k] as readonly unknown[]).indexOf(prefs.value[k])];
+}
+function move(i: number, d: number) {
+  const a = order.value;
+  [a[i], a[i + d]] = [a[i + d], a[i]];
+}
+</script>
+<template>
+  <main class="personalization-page" @scroll.passive="onScroll">
+    <header :class="{ scrolled }">
+      <button
+        class="personal-back"
+        :aria-label="t('返回')"
+        @click="$emit('back')"
+      >
+        <Icon name="back" :size="25" stroke-width="2" />
+      </button>
+      <h1>{{ t("个性化") }}</h1>
+    </header>
+    <section
+      v-for="group in groups"
+      :key="group[0][0]"
+      class="personalization-group"
+    >
+      <button
+        v-for="[key, title, sub] in group"
+        :key="key"
+        :class="{ two: sub }"
+        :role="typeof prefs[key] === 'boolean' ? 'switch' : undefined"
+        :aria-checked="
+          typeof prefs[key] === 'boolean' ? !!prefs[key] : undefined
+        "
+        @click="open(key)"
+      >
+        <span
+          >{{ title }}<small v-if="sub">{{ sub }}</small></span
+        ><i
+          v-if="typeof prefs[key] === 'boolean'"
+          class="personal-switch"
+          :class="{ on: prefs[key] }"
+        ></i
+        ><span v-else class="personal-value">
+          {{ current(key) }}
+          <svg width="8" height="13" viewBox="0 0 8 13" fill="none" aria-hidden="true" focusable="false">
+            <path d="m1 1 6 5.5L1 12" stroke="#666" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" />
+          </svg>
+        </span>
+      </button>
+    </section>
+    <dialog
+      ref="picker"
+      :aria-label="groups.flat().find((row) => row[0] === active)?.[1]"
+      @keydown.esc.stop
+      @click.self="picker?.close()"
+    >
+      <template v-if="active === 'tabOrder'"
+        ><div v-for="(tab, i) in order" :key="tab">
+          {{ t(names[tab]) }}
+          <button
+            :disabled="!i"
+            :aria-label="'上移' + names[tab]"
+            @click="move(i, -1)"
+          >
+            ↑</button
+          ><button
+            :disabled="i === 3"
+            :aria-label="'下移' + names[tab]"
+            @click="move(i, 1)"
+          >
+            ↓
+          </button>
+        </div>
+        <button
+          @click="
+            set('tabOrder', order);
+            picker?.close();
+          "
+        >
+          完成
+        </button></template
+      >
+      <template v-else
+        ><button
+          v-for="(v, i) in choices[active]"
+          :aria-pressed="prefs[active] === v"
+          @click="
+            set(active, v);
+            picker?.close();
+          "
+        >
+          {{ labels[active][i] }}
+        </button></template
+      ><button @click="picker?.close()">{{ t("取消") }}</button>
+    </dialog>
+  </main>
+</template>
+<style scoped>
+.personalization-page {
+  --top: max(59px, env(safe-area-inset-top));
+  position: fixed;
+  inset: 0;
+  max-width: none;
+  overflow: auto;
+  background: var(--bg);
+  padding: calc(var(--top) + 74px) 16px max(59px, env(safe-area-inset-bottom));
+  color: var(--text);
+}
+header {
+  position: fixed;
+  inset: 0 0 auto;
+  height: calc(var(--top) + 54px);
+  padding: var(--top) 16px 10px;
+  display: grid;
+  grid-template-columns: 1fr;
+  place-items: center;
+  z-index: 1;
+  background: color-mix(in srgb, var(--bg) 74%, transparent);
+  -webkit-backdrop-filter: blur(18px);
+  backdrop-filter: blur(18px);
+}
+header.scrolled {
+  box-shadow: 0 1px 1px color-mix(in srgb, var(--line) 65%, transparent);
+}
+h1 {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 600;
+}
+.personal-back {
+  position: absolute;
+  bottom: 10px;
+  left: 16px;
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  padding: 0;
+  display: grid;
+  place-items: center;
+  background: color-mix(in srgb, var(--cell) 80%, transparent);
+  border: 1px solid var(--line);
+}
+:global(:root:not([data-theme="light"]) .personalization-page .personal-back) {
+  background: #2b2b2b;
+  border-color: transparent;
+}
+.personalization-group {
+  margin: 0 auto 25px;
+  max-width: 680px;
+  border-radius: 26px;
+  overflow: hidden;
+  background: var(--card);
+  padding: 0 0 0 20px;
+}
+.personalization-group:last-of-type {
+  margin-bottom: 0;
+}
+.personalization-group button {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 5px;
+  text-align: left;
+  background: none;
+  border: 0;
+  border-radius: 0;
+  padding: 0 18px 0 0;
+  min-height: 52px;
+  font-size: 16px;
+}
+.personalization-group button + button {
+  border-top: 1px solid var(--line);
+}
+.personalization-group button.two {
+  min-height: 65px;
+}
+.personalization-group small {
+  display: block;
+  font-size: 11px;
+  color: var(--muted);
+}
+.personal-value {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 15px;
+  color: var(--muted);
+}
+.personal-switch {
+  flex: none;
+  width: 63px;
+  height: 28px;
+  border-radius: 18px;
+  background: #57565b;
+  padding: 2px;
+}
+.personal-switch.on {
+  background: #2fd159;
+}
+.personal-switch:before {
+  content: "";
+  display: block;
+  width: 37px;
+  height: 24px;
+  border-radius: 16px;
+  background: white;
+}
+.on:before {
+  transform: translateX(22px);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .personal-switch:before {
+    transition: transform 0.15s;
+  }
+}
+dialog {
+  width: min(319px, calc(100vw - 48px));
+  border: 0;
+  border-radius: 20px;
+  background: var(--card);
+  color: var(--text);
+  padding: 16px;
+}
+dialog::backdrop { background: rgb(0 0 0 / 47%); }
+dialog > button {
+  display: block;
+  width: 100%;
+  margin: 5px 0;
+  border-radius: 99px;
+  min-height: 47px;
+}
+dialog div {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+dialog div button:first-child {
+  margin-left: auto;
+}
+@media (min-width: 960px) and (orientation: landscape) {
+  .personalization-page {
+    --top: max(16px, env(safe-area-inset-top));
+  }
+}
+</style>
