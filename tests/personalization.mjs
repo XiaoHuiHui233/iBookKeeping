@@ -1,0 +1,708 @@
+// Exercise the compiled Vue consumers with an in-memory DOM and synthetic API.
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import { build } from "esbuild";
+import { parse, compileScript } from "@vue/compiler-sfc";
+import { createRenderer, nextTick, ref } from "vue";
+const storage = new Map();
+globalThis.localStorage = {
+  getItem: (k) => storage.get(k) ?? null,
+  setItem: (k, v) => storage.set(k, v),
+};
+globalThis.sessionStorage = globalThis.localStorage;
+globalThis.location = { pathname: "/", hash: "#books" };
+globalThis.history = { state: null, pushState() {} };
+const listeners = new Map();
+globalThis.window = {
+  clearTimeout,
+  setTimeout,
+  setInterval() {},
+  scrollTo() {},
+  location,
+  addEventListener() {},
+  removeEventListener() {},
+  isSecureContext: true,
+};
+globalThis.requestAnimationFrame = (cb) => setImmediate(cb);
+window.getComputedStyle = () => ({});
+globalThis.Document = class {};
+globalThis.ShadowRoot = class {};
+globalThis.document = {
+  body: { offsetHeight: 1 },
+  cookie: "",
+  addEventListener: (event, fn) => listeners.set(event, fn),
+  removeEventListener() {},
+  documentElement: {
+    style: { setProperty() {} },
+    dataset: {},
+    lang: "zh-CN",
+    classList: {
+      toggle(name, on) {
+        this[name] = on;
+      },
+      remove(name) {
+        delete this[name];
+      },
+    },
+  },
+};
+globalThis.matchMedia = () => ({
+  matches: false,
+  addEventListener() {},
+  removeEventListener() {},
+});
+const writes = [],
+  vibrations = [],
+  locations = [];
+Object.defineProperties(navigator, {
+  languages: { value: ["zh-CN"] },
+  vibrate: { value: (p) => vibrations.push(p) },
+  geolocation: { value: { getCurrentPosition: (cb) => locations.push(cb) } },
+});
+const source = {
+  id: 123,
+  kind: "expense",
+  date: "2020-01-02",
+  time: "12:31",
+  timezone: "UTC",
+  book: 8,
+  canEdit: true,
+  currency: "CNY",
+  gross: 120050,
+  discount: 120050,
+  fee: 0,
+  postings: [[3, 0]],
+  expense: 0,
+  income: 0,
+  tags: ["test"],
+  category: "示例",
+  excludeBudget: true,
+  excludeStats: true,
+  note: "样例备注",
+  location: { lat: 3, lng: 4, system: "WGS84" },
+};
+const account = {
+  id: 3,
+  visible: true,
+  name: "测试账户",
+  kind: "钱包",
+  currency: "CNY",
+  balance: 100,
+};
+const state = {
+  settings: { locationEnabled: true },
+  books: [{ id: 8 }],
+  events: [source],
+  accounts: [account, { ...account, id: 5, currency: "USD" }],
+  catalogs: {
+    8: {
+      expense: { 示例: { name: "示例", parent: "", icon: "", order: 0 } },
+      income: {},
+    },
+  },
+};
+globalThis.fetch = async (url, opts) => {
+  let result;
+  switch (url.split("?")[0]) {
+    case "/api/v1/session":
+      result = { user: "fixture", profileId: 7 };
+      break;
+    case "/api/v1/books/8/month":
+      result = { rows: state.events, days: {}, after: null };
+      break;
+    case "/api/v1/assetSummary":
+      result = { balances: {}, net: 0, missing: [] };
+      break;
+    case "/api/v1/credit":
+    case "/api/v1/fx-quotes":
+      result = {};
+      break;
+    case "/api/v1/write":
+      writes.push(JSON.parse(opts.body));
+      result = { id: 42 };
+      break;
+    case "/api/v1/state-version":
+      result = { version: "test" };
+      break;
+    case "/api/v1/state":
+      result = state;
+      break;
+    default:
+      throw Error("Unexpected request " + url);
+  }
+  return { ok: true, json: async () => result };
+};
+const bundle = await build({
+  stdin: {
+    resolveDir: process.cwd(),
+    contents: `
+ export * from './ui/store';export * from './ui/personalLedger';export * from './ui/personalization';
+ export {default as App} from './ui/App.vue';
+ export {default as Page} from './ui/PersonalizationPage.vue';
+ export {default as Entry} from './ui/EntrySheet.vue';
+ export {default as LedgerRow} from './ui/LedgerRow.vue';
+`,
+  },
+  bundle: true,
+  platform: "node",
+  format: "cjs",
+  write: false,
+  external: ["vue", "maplibre-gl/*"],
+  loader: { ".css": "empty", ".svg": "text" },
+  plugins: [
+    {
+      name: "components",
+      setup(b) {
+        b.onLoad({ filter: /\.vue$/ }, ({ path }) => ({
+          loader: "ts",
+          contents: compileScript(
+            parse(readFileSync(path, "utf8")).descriptor,
+            { id: path, inlineTemplate: true },
+          ).content,
+        }));
+      },
+    },
+  ],
+});
+const mod = { exports: {} };
+new Function("module", "exports", "require", bundle.outputFiles[0].text)(
+  mod,
+  mod.exports,
+  createRequire(import.meta.url),
+);
+const {
+  usePersonalization,
+  Page,
+  Entry,
+  LedgerRow,
+  s,
+  book,
+  profileId,
+  copyDraft,
+  amountMatches,
+  ledgerFmt,
+} = mod.exports;
+Object.assign(s, state);
+book.value = 8;
+profileId.value = 7;
+function element(type, text = "") {
+  return {
+    type,
+    text,
+    props: {},
+    children: [],
+    ownerDocument: document,
+    classList: { add() {}, remove() {} },
+    get options() {
+      return this.children.filter((c) => c.type === "option");
+    },
+    getRootNode() {
+      return document;
+    },
+    focus() {},
+    addEventListener() {},
+    removeEventListener() {},
+    showModal() {
+      this.open = true;
+    },
+    close() {
+      this.open = false;
+    },
+    querySelector() {
+      return null;
+    },
+  };
+}
+function remove(el) {
+  if (el.parent) {
+    el.parent.children.splice(el.parent.children.indexOf(el), 1);
+    el.parent = null;
+  }
+}
+function insert(el, parent, anchor) {
+  remove(el);
+  parent.children.splice(
+    anchor ? parent.children.indexOf(anchor) : parent.children.length,
+    0,
+    el,
+  );
+  el.parent = parent;
+}
+const portal = element("body");
+const renderer = createRenderer({
+  querySelector: () => portal,
+  createElement: element,
+  createText: (t) => element("text", t),
+  createComment: (t) => element("comment", t),
+  setText: (el, t) => (el.text = t),
+  setElementText: (el, t) => {
+    el.children = [];
+    el.text = t;
+  },
+  patchProp: (el, k, _, v) => (el.props[k] = v),
+  parentNode: (el) => el.parent,
+  nextSibling: (el) => el.parent?.children[el.parent.children.indexOf(el) + 1],
+  remove,
+  insert,
+  insertStaticContent(t, parent, anchor) {
+    const el = element("static", t);
+    insert(el, parent, anchor);
+    return [el, el];
+  },
+});
+function mount(component, props) {
+  const root = element("root"),
+    app = renderer.createApp(component, props);
+  app.mount(root);
+  const flatten = (el) => [el, ...el.children.flatMap(flatten)];
+  return {
+    all: () => [...flatten(root), ...flatten(portal)],
+    unmount: () => app.unmount(),
+  };
+}
+const owner = ref(7),
+  personal = usePersonalization(() => owner.value);
+const { prefs, set } = personal;
+const page = mount(Page, { owner: 7 });
+assert.equal(
+  page.all().filter((e) => e.props.class === "personalization-group").length,
+  14,
+);
+for (const toggle of page.all().filter((e) => e.props.role === "switch")) {
+  const before = toggle.props["aria-checked"];
+  toggle.props.onClick();
+  await nextTick();
+  assert.equal(toggle.props["aria-checked"], !before);
+  toggle.props.onClick();
+  await nextTick();
+}
+const groupRows = page
+  .all()
+  .filter((e) => e.props.class === "personalization-group")
+  .flatMap((g) => g.children.filter((e) => e.type === "button"));
+const dialog = page.all().find((e) => e.type === "dialog");
+const pickers = groupRows.filter((b) => b.props.role !== "switch");
+for (const [i, key] of [
+  "completionHaptic",
+  "minimumDecimals",
+  "entryTimeStyle",
+  "categoryStyle",
+  "homeButtonStyle",
+  "tabOrder",
+  "entryOptionsStyle",
+].entries()) {
+  const initial = prefs.value[key];
+  pickers[i].props.onClick();
+  await nextTick();
+  assert.equal(dialog.open, true);
+  dialog.children
+    .filter((e) => e.type === "button")
+    .at(-1)
+    .props.onClick();
+  assert.deepEqual(prefs.value[key], initial);
+  if (key === "tabOrder") continue;
+  for (const v of mod.exports.choices[key]) {
+    pickers[i].props.onClick();
+    await nextTick();
+    const options = dialog.children.filter(
+      (e) => e.type === "button" && e.props["aria-pressed"] !== undefined,
+    );
+    options[mod.exports.choices[key].indexOf(v)].props.onClick();
+    await nextTick();
+    assert.equal(prefs.value[key], v);
+  }
+  set(key, initial);
+}
+set("minimumDecimals", 0);
+set("groupThousands", false);
+assert.equal(ledgerFmt(120050, "CNY"), "1200.5");
+assert.equal(ledgerFmt(123, "CNY"), "1.23");
+owner.value = 8;
+assert.equal(prefs.value.minimumDecimals, 2);
+owner.value = 7;
+set("minimumDecimals", 2);
+set("groupThousands", true);
+assert.equal(ledgerFmt(120050, "CNY"), "1,200.50");
+assert.equal(ledgerFmt(-120000, "JPY"), "-1,200");
+const row = mount(LedgerRow, {
+  event: { ...source, postings: [[3, -120050]] },
+  active: false,
+});
+assert.ok(row.all().some((e) => String(e.text).includes("-1,200.50")));
+set("showSigns", false);
+set("notesFirst", true);
+await nextTick();
+assert.ok(row.all().some((e) => String(e.text).trim() === "1,200.50"));
+row.unmount();
+page.unmount();
+storage.set(
+  "ibook.personalization.9",
+  '{"tabOrder":["assets"],"haptics":"bad","extra":1}',
+);
+owner.value = 9;
+assert.deepEqual(prefs.value.tabOrder, [
+  "books",
+  "assets",
+  "savings",
+  "reports",
+]);
+assert.equal(prefs.value.haptics, true);
+assert.ok(!("extra" in prefs.value));
+owner.value = 7;
+assert.equal(amountMatches(-120050, "200.5", true), true);
+assert.equal(amountMatches(-120050, "200.5", false), false);
+assert.equal(amountMatches(-120050, "-1,200.50", false), true);
+assert.equal(amountMatches(-120050, "+1200", true), false);
+set("copyCurrentTime", false);
+set("copyCurrentLocation", false);
+set("billFlags", false);
+set("expenseDiscount", false);
+set("rememberEntryType", true);
+const original = structuredClone(source);
+function draft(row) {
+  return copyDraft(row, 8, [account, { id: 5, currency: "USD" }], prefs.value);
+}
+function editor(seed) {
+  return mount(Entry, { seed, owner: 7, templateAction: "entry" });
+}
+const fromDisk = await import("../ui/personalization.ts");
+assert.deepEqual(fromDisk.usePersonalization(() => 7).prefs.value, prefs.value);
+const backing = globalThis.localStorage;
+globalThis.localStorage = {
+  getItem() {
+    throw Error("blocked");
+  },
+  setItem() {
+    throw Error("blocked");
+  },
+};
+const blocked = usePersonalization(() => 99);
+blocked.set("minimumDecimals", 0);
+assert.equal(blocked.prefs.value.minimumDecimals, 0);
+globalThis.localStorage = backing;
+const d = draft(source);
+assert.ok(d);
+assert.equal(d.id, undefined);
+let edit = editor(d);
+edit.unmount();
+assert.deepEqual(writes, []);
+assert.deepEqual(vibrations, []);
+edit = editor(d);
+await edit
+  .all()
+  .find((el) => el.props["aria-label"] === "完成")
+  .props.onClick();
+assert.equal(writes.length, 1);
+assert.equal(writes[0].action, "expense");
+assert.deepEqual(writes[0].data, {
+  book: 8,
+  date: "2020-01-02",
+  time: "12:31",
+  timezone: "UTC",
+  account: 3,
+  currency: "CNY",
+  owner: 7,
+  excludeBudget: true,
+  excludeStats: true,
+  amount: "1200.50",
+  note: "样例备注",
+  tags: ["test"],
+  category: "示例",
+  discount: "1200.5",
+  location: source.location,
+});
+assert.deepEqual(vibrations, [[20, 55, 20]]);
+assert.deepEqual(source, original);
+edit.unmount();
+const income = {
+  ...source,
+  kind: "income",
+  income: 120050,
+  discount: 0,
+  postings: [[3, 120050]],
+};
+edit = editor(draft(income));
+await edit
+  .all()
+  .find((el) => el.props["aria-label"] === "完成")
+  .props.onClick();
+edit.unmount();
+assert.equal(writes.at(-1).action, "income");
+assert.equal(storage.get("ibook.entryMode.7"), "income");
+const freshSeed = {
+  book: 8,
+  tags: [],
+  currency: "CNY",
+  date: "2025-01-01",
+  time: "13:00",
+  category: "示例",
+};
+edit = editor(freshSeed);
+assert.equal(
+  edit.all().find((el) => el.props["data-mode"]).props["data-mode"],
+  "income",
+);
+edit.unmount();
+edit = editor({ ...freshSeed, operation: "expense" });
+assert.equal(
+  edit.all().find((el) => el.props["data-mode"]).props["data-mode"],
+  "expense",
+);
+assert.ok(
+  edit
+    .all()
+    .some((el) => el.type === "option" && el.props.value === "样例备注"),
+);
+set("recommendNotes", false);
+set("entryTimeStyle", "compact");
+set("entryOptionsStyle", "compact");
+await nextTick();
+assert.ok(
+  !edit
+    .all()
+    .some((el) => el.type === "option" && el.props.value === "样例备注"),
+);
+assert.ok(edit.all().some((el) => el.props.type === "datetime-local"));
+assert.ok(edit.all().some((el) => el.props.class === "entry-chips compact"));
+assert.ok(
+  !edit.all().some((el) => ["优惠", "标记"].includes(el.props["aria-label"])),
+);
+edit.unmount();
+s.catalogs[8].expense["组"] = { name: "组", parent: "", order: 1 };
+s.catalogs[8].expense["组/子"] = { name: "子", parent: "组", order: 2 };
+set("categoryStyle", "inline");
+edit = editor({ ...freshSeed, operation: "expense" });
+await edit
+  .all()
+  .find((el) => el.props["aria-label"] === "组")
+  .props.onClick({});
+await nextTick();
+const child = edit
+  .all()
+  .find(
+    (el) =>
+      el.type === "button" &&
+      el.props["aria-pressed"] === false &&
+      String(el.text).includes("子"),
+  );
+assert.ok(child);
+await child.props.onClick();
+await nextTick();
+set("hideRootCategories", true);
+await nextTick();
+assert.ok(
+  edit
+    .all()
+    .some(
+      (el) =>
+        el.type === "button" && String(el.props["aria-label"]).includes("子"),
+    ),
+);
+assert.ok(edit.all().some((el) => el.props["aria-label"] === "示例"));
+assert.ok(!edit.all().some((el) => el.props["aria-label"] === "组"));
+edit.unmount();
+const transfer = {
+  ...source,
+  kind: "transfer",
+  income: 0,
+  expense: 0,
+  discount: 0,
+  postings: [
+    [3, -120050],
+    [5, 15000],
+  ],
+  confirmedRate: "0.125",
+  rateTarget: "USD",
+};
+edit = editor(draft(transfer));
+await edit
+  .all()
+  .find((el) => el.props["aria-label"] === "完成")
+  .props.onClick();
+edit.unmount();
+assert.equal(writes.at(-1).action, "transfer");
+assert.equal(writes.at(-1).data.received, "150");
+assert.equal(writes.at(-1).data.confirmedRate, "0.125");
+for (const invalid of [
+  { kind: "repayment" },
+  { canEdit: false },
+  { rule: 4 },
+  { original: 12 },
+  { gross: -1 },
+  { book: 9 },
+])
+  assert.equal(draft({ ...source, ...invalid }), undefined);
+set("copyCurrentLocation", true);
+set("copyCurrentTime", true);
+edit = editor(draft(source));
+assert.equal(locations.length, 1);
+profileId.value = 8;
+locations[0]({ coords: { latitude: 10, longitude: 20 } });
+profileId.value = 7;
+await edit
+  .all()
+  .find((el) => el.props["aria-label"] === "完成")
+  .props.onClick();
+assert.equal(writes.at(-1).data.location, null);
+edit.unmount();
+console.log(
+  "Personalization settings, ledger and posting consumer checks passed.",
+);
+
+// The two copy options replace independent fields, including across midnight.
+for (const useTime of [false,true]) for (const useLocation of [false,true]) {
+  const copied=copyDraft(source,8,[account],{...prefs.value,copyCurrentTime:useTime,copyCurrentLocation:useLocation},new Date("2025-03-01T18:20:00Z"));
+  assert.deepEqual([copied.date,copied.time,copied.timezone],useTime?["2025-03-02","02:20","Asia/Shanghai"]:[source.date,source.time,source.timezone]);
+  assert.deepEqual(copied.location,useLocation?null:source.location);
+}
+for(const enabled of [false,true]){
+  s.settings.location={enabled,auto:false};
+  const before=locations.length;
+  edit=editor(draft(source));assert.equal(locations.length,before+Number(enabled));
+  if(enabled) locations.at(-1)({coords:{latitude:12,longitude:-34}});
+  await edit.all().find(el=>el.props["aria-label"]==="完成").props.onClick();
+  assert.deepEqual(writes.at(-1).data.location,enabled?{lat:12,lng:-34,system:"WGS84"}:null);
+  edit.unmount();
+}
+
+// Follow the app's rendered ledger detail, copy action, asset list and account detail.
+location.hash = "#books";
+state.accounts.push({ ...account, id: 6, name: "测试日元", currency: "JPY" });
+state.events.push(
+  {
+    ...source,
+    id: 124,
+    expense: 120050,
+    discount: 0,
+    note: "fraction",
+    postings: [[3, -120050]],
+  },
+  {
+    ...source,
+    id: 125,
+    currency: "JPY",
+    expense: 120000,
+    gross: 120000,
+    discount: 0,
+    note: "whole",
+    postings: [[6, -120000]],
+  },
+);
+set("showSigns", true);
+set("notesFirst", false);
+set("copyCurrentLocation", false);
+set("copyCurrentTime", false);
+const application = mount(mod.exports.App, {});
+const settle = async () => {
+  await new Promise((resolve) => setImmediate(resolve));
+  await nextTick();
+};
+await settle();
+const find = (pred) => {
+  const el = application.all().find(pred);
+  assert.ok(el, "Missing application control: " + pred);
+  return el;
+};
+const click = async (pred) => {
+  await find(pred).props.onClick();
+  await settle();
+};
+const contents = (el) =>
+  [String(el.text || ""), ...el.children.map(contents)].join("");
+const input = find((e) => e.props.type === "search");
+input.props["onUpdate:modelValue"]("样例备注");
+await settle();
+await click((el) => el.type === "button" && el.props["aria-keyshortcuts"]);
+await click((el) => el.type === "button" && contents(el) === "复制账单");
+const beforeCopy = writes.length;
+await click((el) => el.props.class === "entry-close");
+assert.equal(writes.length, beforeCopy);
+await click((el) => el.type === "button" && el.props["aria-keyshortcuts"]);
+await click((el) => el.type === "button" && contents(el) === "复制账单");
+await click((el) => el.props["aria-label"] === "完成");
+assert.equal(writes.length, beforeCopy + 1);
+assert.equal(writes.at(-1).data.discount, "1200.5");
+for (const [query, expected] of [
+  ["fraction", "-1,200.50"],
+  ["whole", "-1,200 JPY"],
+]) {
+  find((e) => e.props.type === "search").props["onUpdate:modelValue"](query);
+  await settle();
+  const result = contents(find((el) => el.props["aria-keyshortcuts"]));
+  assert.ok(
+    result.replaceAll(" ", "").includes(expected.replaceAll(" ", "")),
+    result,
+  );
+}
+await click(
+  (el) =>
+    el.type === "button" &&
+    contents(el).endsWith("资产") &&
+    String(el.parent?.props.class).includes("tabs"),
+);
+for (const [name, expected] of [
+  ["测试账户", "-1,200.50"],
+  ["测试日元", "-1,200"],
+]) {
+  const nameButton = find((e) => e.props["aria-label"] === name + "详情");
+  assert.ok(contents(nameButton.parent.parent).includes(expected + " ›"));
+  await nameButton.props.onClick();
+  await settle();
+  const flow = find((e) => String(e.props.class).includes("account-flow"));
+  assert.ok(contents(flow).includes(expected));
+  assert.equal(
+    flow.children
+      .find((e) => e.props.class === "hero")
+      .children.find((e) => e.type === "strong").text,
+    expected,
+  );
+}
+const tab = (label) => (el) =>
+  el.type === "button" &&
+  contents(el).endsWith(label) &&
+  String(el.parent?.props.class).includes("tabs");
+await click(tab("账本"));
+const updateQuery = async (text) => {
+  find((e) => e.props.type === "search").props["onUpdate:modelValue"](text);
+  await settle();
+};
+set("fuzzyAmount", false);
+await updateQuery("200.5");
+assert.ok(!application.all().some((e) => e.props["aria-keyshortcuts"]));
+set("fuzzyAmount", true);
+await settle();
+assert.ok(
+  contents(find((e) => e.props["aria-keyshortcuts"])).includes("fraction"),
+);
+set("retainSearchFilters", true);
+await click(tab("资产"));
+await click(tab("账本"));
+assert.equal(find((e) => e.props.type === "search").value, "200.5");
+set("retainSearchFilters", false);
+await settle();
+assert.equal(find((e) => e.props.type === "search").value, "");
+set("homeButtonStyle", "inline");
+set("tabOrder", ["reports", "savings", "assets", "books"]);
+s.settings.savingsEnabled = false;
+await settle();
+const nav = find((e) => String(e.props.class).includes("bottom-tabs"));
+assert.deepEqual(
+  nav.children
+    .filter((e) => e.type === "button")
+    .map((e) => contents(e).slice(-2)),
+  ["统计", "资产", "账本"],
+);
+assert.equal(nav.props.style["--tab-index"], 2);
+await click((e) => e.props.class === "inline-entry");
+await click((e) => e.props.class === "entry-close");
+document.hidden = true;
+listeners.get("visibilitychange")();
+assert.equal(document.documentElement.classList["personal-masked"], true);
+document.hidden = false;
+listeners.get("visibilitychange")();
+assert.equal(document.documentElement.classList["personal-masked"], false);
+application.unmount();
+console.log(
+  "Application copy, account detail and currency balance checks passed.",
+);

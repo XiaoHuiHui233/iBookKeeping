@@ -980,3 +980,6 @@ html[data-large-pad="true"] .rule-pad {min-height:248px;grid-template-rows:repea
 
 .page .grid button.active:not([data-heat]) :is(.calendar-income,.calendar-expense) {color:inherit}
 .page .grid .calendar-income,.page .grid .calendar-expense,.rule-amount,.reports .totals strong,.reports .ranklabel b:last-child,.reports .donut b,.bookkeeping-number {font-family:var(--amount-font)}
+html.personal-masked body,html.personal-masked dialog,html.personal-masked dialog::backdrop{visibility:hidden!important}
+html.personal-masked{background:var(--bg)}
+.inline-entry{position:static;min-width:44px;min-height:44px;touch-action:manipulation}

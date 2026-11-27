@@ -3,7 +3,7 @@ import AmountCalculator from "./AmountCalculator.vue";
 import { catalog as tagCatalog } from "./tagCatalog";
 import { currencyLabel, converted, entryCurrency, useQuotes } from "./currencyCatalog";
 import { currencies, fractionDigits, fxPrefs } from "./store";
-import {bookAccounts,preferences,recommended} from "./assetPreferences";
+import {bookAccounts,preferences,recommended,billVisible} from "./assetPreferences";
 import { padRows, operators } from "./deviceAppearance";
 import {amount} from "./amount";
 import {
@@ -24,15 +24,25 @@ import EntryCategories from "./EntryCategories.vue";
 import Icon from "./Icon.vue";
 import EntryPicker from "./EntryPicker.vue";
 import "./entry.css";
+import {book as activeBook} from "./store";
+import {usePersonalization,lastEntryMode,rememberEntryMode,type EntryMode as Mode} from "./personalization";
 
 const { seed, owner, templateAction, editing = false } = defineProps<{ seed: Row; owner: number; templateAction?: string; editing?: boolean }>();
 const emit = defineEmits(["close", "fresh", "templateSaved"]);
 const template = templateAction === "saveTemplate" || templateAction === "postTemplate";
 const savingTemplate = templateAction === "saveTemplate";
-const prefilled = editing || (template && !!seed.id);
-type Mode = "expense" | "income" | "transfer";
+const {prefs}=usePersonalization(()=>owner);
+const prefilled = !!seed.copied || editing || (template && !!seed.id);
 const modes: Mode[] = ["expense", "income", "transfer"];
-const mode = ref<Mode>(prefilled ? (seed.operation === "repayment" ? "transfer" : seed.operation) : seed.repayTo ? "transfer" : "expense");
+function vibrate(pattern: number | number[]) {
+  if (!prefs.value.haptics || profileId.value !== owner) return;
+  try { navigator.vibrate?.(pattern); } catch {}
+}
+const defaultMode = templateAction === "entry" && prefs.value.rememberEntryType
+  ? lastEntryMode(owner) : "expense";
+const mode = ref<Mode>(prefilled
+  ? (seed.operation === "repayment" ? "transfer" : seed.operation)
+  : seed.repayTo ? "transfer" : seed.operation ?? defaultMode);
 const f = reactive({ ...seed, tags: [...seed.tags] } as Row);
 if (!prefilled) {
   f.currency=entryCurrency(f.account,f.book);
@@ -67,11 +77,14 @@ function suggest() {
   f.account=recommended(f.book,mode.value,categories[mode.value]);
 }
 watch(()=>[f.book,mode.value,categories.expense,categories.income,s.accounts,s.settings],suggest,{immediate:true});
+const notes=computed(()=>prefs.value.recommendNotes ? [...new Set<string>(s.events.filter(e=>e.book===f.book && billVisible(e) && e.kind===mode.value &&
+  (mode.value==='transfer' || (e.categoryPath??e.category)===categories[mode.value])).map(e=>e.note).filter(n=>typeof n==='string' && n.trim()))] : []);
+const compactDate=computed({get:()=>f.date+'T'+f.time,set:(value:string)=>{[f.date,f.time]=value.split('T')}});
 const managing = ref(false);
 const pickingCategory = ref(false);
 watch(() => s.catalogs[f.book], () => {
   for (const op of ["expense", "income"] as const) {
-    if (template && categories[op]) continue;
+    if ((template || seed.copied) && categories[op]) continue;
     if (editing && f.book === seed.book && op === seed.operation && categories[op] === seed.category) continue;
     const choices = available(f.book, op);
     if (!choices.some(([key]) => key === categories[op]))
@@ -103,11 +116,11 @@ watch([source, target], () => {
 });
 const sourceCode=computed(()=>s.accounts.find(a=>a.id===(mode.value==="transfer"?source.value:f.account))?.currency || f.currency);
 const targetCode=computed(()=>mode.value==="transfer" ? s.accounts.find(a=>a.id===target.value)?.currency :
-  (editing ? seed.original.rateTarget : template && seed.rateTarget) || fxPrefs.value.base);
+  (editing ? seed.original.rateTarget : (template || seed.copied) && seed.rateTarget) || fxPrefs.value.base);
 const hasPair=computed(()=>!!sourceCode.value && !!targetCode.value && sourceCode.value!==targetCode.value);
 const {rows:quotes,error:quoteError}=useQuotes(()=>owner,()=>hasPair.value?targetCode.value:"",()=>f.date);
 const rate=ref(editing ? seed.original.confirmedRate || "" : seed.confirmedRate || "");
-const manual=ref(editing || !!seed.confirmedRate || (prefilled && !!seed.received));
+const manual=ref(editing || !!seed.copied || !!seed.confirmedRate || (prefilled && !!seed.received));
 watch([sourceCode,targetCode],()=>{
   manual.value=editing;rate.value="";
 });
@@ -137,7 +150,7 @@ const chipIcons: Record<string, string> = {
 const chips = computed(() => [
   ...(mode.value === "transfer" ? [] : ["账户"]),
   ...(mode.value === "expense"
-    ? [...(s.settings.claims ? ["报销"] : []), "优惠"]
+    ? [...(s.settings.claims ? ["报销"] : []), ...(prefs.value.expenseDiscount || Number(f.discount) ? ["优惠"] : [])]
     : []),
   ...(locationPreferences.value.enabled ? ["位置"] : []),
   "标签",
@@ -145,9 +158,10 @@ const chips = computed(() => [
   ...(mode.value === "income"
     ? []
     : ["手续费"]),
-  "标记",
+  ...(prefs.value.billFlags || f.excludeStats || f.excludeBudget ? ["标记"] : []),
 ]);
 function switchMode(m: Mode) {
+  if (!template && !editing) vibrate(8);
   mode.value = m;
   panel.value = "";
   message.value = "";
@@ -188,8 +202,9 @@ async function closeTool(change?:Row) {
   await nextTick();
   opener?.focus();
 }
-function press(k: string) {
+function press(k: string, tapped = false) {
   if (locked.value) return;
+  if (tapped && !template && !editing) vibrate(8);
   if (k === "删除") {
     expression.value = expression.value.slice(0, -1);
     return;
@@ -275,10 +290,10 @@ function captureDraftLocation() {
   const generation = ++captureGeneration;
   const prefs = locationPreferences.value;
   if (!draftOpen || templateAction !== "entry" || !owner || owner !== profileId.value ||
-      !prefs.enabled || !prefs.auto || f.location || !window.isSecureContext) return;
+      !prefs.enabled || (seed.copied ? !seed.copyLocation : !prefs.auto) || f.location || !window.isSecureContext) return;
   try {
     navigator.geolocation?.getCurrentPosition(({coords}) => {
-      if (generation !== captureGeneration || owner !== profileId.value) return;
+      if (generation !== captureGeneration || owner !== profileId.value || activeBook.value!==f.book || !locationPreferences.value.enabled || f.location) return;
       const {latitude: lat, longitude: lng} = coords;
       if (Number.isFinite(lat) && Math.abs(lat) <= 90 &&
           Number.isFinite(lng) && Math.abs(lng) <= 180)
@@ -288,8 +303,9 @@ function captureDraftLocation() {
     // Some browser policies throw synchronously. Manual entry stays available.
   }
 }
+watch([activeBook,()=>f.book,profileId],()=>{captureGeneration++},{flush:"sync"});
 watch(locationPreferences, prefs => {
-  if (!prefs.auto || !prefs.enabled) captureGeneration++;
+  if ((!seed.copied && !prefs.auto) || !prefs.enabled) captureGeneration++;
   if (!prefs.enabled) {
     f.location = seed.location;
     if (tool.value === "位置") tool.value = "";
@@ -317,11 +333,12 @@ watch(()=>f.book,id=>{tagVersion.value=tagCatalog(id).version});
 function payload() {
   const transfer = mode.value === "transfer",
     account = transfer ? source.value : f.account;
-  if (template) {
+  if(seed.copied && (owner!==profileId.value || activeBook.value!==seed.book || f.book!==seed.book)) throw Error("账本已切换，请重新复制");
+  if (template || seed.copied) {
     const eligible = bookAccounts(f.book, true);
     const selected = transfer ? [account, target.value] : [account];
     if (selected.some(id => id != null && !eligible.some(a => a.id === id)))
-      throw Error("模板账户不可用，请重新选择");
+      throw Error(seed.copied ? "账户不可用，请重新选择" : "模板账户不可用，请重新选择");
   }
   if (transfer && !account) throw Error("请选择转出账户");
   if (transfer && (!target.value || target.value === account))
@@ -426,6 +443,10 @@ async function save(again: boolean) {
           Object.assign(data, { reimbursable: true });
         }
         committed.value = (await api("write", { action, data, key })).id;
+        if (!editing && committed.value && owner===profileId.value) {
+          if (prefs.value.rememberEntryType) rememberEntryMode(owner,mode.value);
+          if(prefs.value.completionHaptic!=='none') vibrate(prefs.value.completionHaptic==='double'?[20,55,20]:20);
+        }
       }
     }
     while (files.value.length) {
@@ -471,7 +492,7 @@ async function save(again: boolean) {
     suggest();
     source.value=target.value=undefined;
     claim.value = false;
-    captureDraftLocation();
+    if (!seed.copied) captureDraftLocation();
     panel.value = "";
     await nextTick();
     sheet.value?.focus();
@@ -559,7 +580,7 @@ async function save(again: boolean) {
         </section>
         <EntryCategories
           v-else-if="mode !== 'transfer'"
-          :operation="mode" :book="f.book" :allow-manage="savingTemplate || !editing"
+          :inline="prefs.categoryStyle==='inline'" :hide-roots="prefs.hideRootCategories" :operation="mode" :book="f.book" :allow-manage="savingTemplate || !editing"
           :category="categories[mode]"
           :retained="prefilled && seed.book === f.book && seed.operation === mode ? seed.category : undefined"
           @manage="managing=true"
@@ -589,7 +610,7 @@ async function save(again: boolean) {
       <div v-if="mode!=='transfer' && !f.account" class="entry-fx"><label>记账币种<select v-model="f.currency"><option disabled value="">请选择货币</option><option v-for="c in [...new Set([...currencies,...(editing?[seed.currency]:[])])]" :key="c" :value="c">{{ currencyLabel(c) }}</option></select></label></div>
       <div v-if="hasPair" class="entry-fx"><label>本笔汇率（{{sourceCode}} → {{targetCode}}）<input v-model="rate" maxlength="23" @input="manual=true" inputmode="decimal" placeholder="未设置"/><AmountCalculator v-model="rate" rate="fx" @update:modelValue="manual=true"/></label><small>{{quoteError || (rate ? '保存即确认本笔汇率' : '未确认汇率')}} {{!manual ? quotes[sourceCode]?.date : ''}}</small></div>
       <p v-if="message" class="entry-error" role="alert">{{ message }}</p>
-      <div class="entry-toolstrip"><nav class="entry-chips" aria-label="交易选项">
+      <div class="entry-toolstrip"><nav class="entry-chips" :class="{compact:prefs.entryOptionsStyle==='compact'}" aria-label="交易选项">
         <button
           v-for="chip in chips"
           :disabled="(chip==='标签' && !tagCatalog(f.book).enabled) || busy || (!!committed && chip!=='图片') || (editing && (chip === '报销' || (chip === '手续费' && seed.operation === 'repayment')))"
@@ -632,7 +653,7 @@ async function save(again: boolean) {
             @keydown.enter.prevent="save(false)"
           />
         </div>
-        <div><span v-if="savingTemplate" class="template-clock"><Icon name="clock" :size="15"/>{{f.time}}</span><button v-else
+        <div><span v-if="savingTemplate" class="template-clock"><Icon name="clock" :size="15"/>{{f.time}}</span><input v-else-if="prefs.entryTimeStyle==='compact'" aria-label="交易时间" type="datetime-local" :step="1" v-model="compactDate" :disabled="locked"/><button v-else
             aria-label="交易时间"
             :disabled="locked"
             @click="openPanel('交易时间')"
@@ -640,11 +661,11 @@ async function save(again: boolean) {
             <Icon name="clock" :size="15" />{{ f.time }}
           </button>
           <input
-            aria-label="备注"
+            aria-label="备注" :list="notes.length ? 'entry-local-notes' : undefined"
             v-model="f.note"
             :disabled="locked"
             placeholder="点击填写备注"
-          /><button
+          /><datalist id="entry-local-notes"><option v-for="n in notes" :key="n" :value="n"/></datalist><button
             aria-label="交易设置"
             :disabled="locked"
             @click="openPanel('设置')"
@@ -659,7 +680,7 @@ async function save(again: boolean) {
           ><button
             v-for="k in row"
             :disabled="locked"
-            @click="press(k)"
+            @click="press(k, true)"
             :aria-label="k"
           >
             {{ k === "删除" ? "⌫" : k }}
@@ -668,7 +689,7 @@ async function save(again: boolean) {
             <button
               v-for="k in operators[i]"
               :disabled="locked"
-              @click="press(k)"
+              @click="press(k, true)"
             >
               {{ k }}
             </button>

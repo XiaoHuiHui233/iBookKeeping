@@ -1,11 +1,13 @@
 <script setup lang="ts">
 import { billFlow } from "./appearanceOptions";
-import { prefs } from "./deviceAppearance";
+import { prefs as devicePrefs } from "./deviceAppearance";
 import { tablet } from "./appearance";
 import LedgerCategory from "./LedgerCategory.vue";
-import { acct, billClock, fmt, locationPreferences, profileId, s, type Row } from "./store";
+import { acct, billClock, ledgerFmt as fmt, locationPreferences, profileId, s, type Row } from "./store";
 import { appBase } from "./appBase";
 import { computed, ref } from "vue";
+import {usePersonalization} from "./personalization";
+const {prefs}=usePersonalization(()=>profileId.value);
 const props = defineProps<{
   event: Row;
   showDateAndCurrency?: boolean;
@@ -54,6 +56,13 @@ function click() {
   if (props.active) emit("reveal", false);
   else emit("details");
 }
+const amountText = computed(() => {
+  const event = props.event;
+  const amount = event.postings[0]?.[1] ?? event.income - event.expense;
+  if (prefs.value.showSigns && amount > 0) return "+" + fmt(amount, event.currency);
+  const unsignedExpense = !prefs.value.showSigns && event.kind === "expense";
+  return fmt(unsignedExpense ? Math.abs(amount) : amount, event.currency);
+});
 const actions = [
   {
     key: "refund",
@@ -99,9 +108,9 @@ const actions = [
       @keydown.right.prevent="emit('reveal', false)"
       @click="click"
     >
-      <LedgerCategory :event="event">
+      <LedgerCategory :event="event" :note-first="prefs.notesFirst && !!event.note?.trim()" v-slot="{title}">
         <small>{{
-          [showDateAndCurrency && event.date, billClock(event.time), event.note]
+          [showDateAndCurrency && event.date, billClock(event.time), prefs.notesFirst && event.note?.trim() ? title : event.note]
             .filter(Boolean)
             .join(" · ")
         }}</small>
@@ -120,8 +129,8 @@ const actions = [
         :src="`${appBase}api/v1/receipts/${event.id}/${event.imageReceipt}?owner=${profileId}&thumbnail=1`"
         alt="账单图片" loading="lazy" width="38" height="38"
         @error="(e) => (e.target as HTMLImageElement).hidden = true" />
-      <span class="amount"><span :data-flow="billFlow(event,prefs.bills)">{{ fmt(event.postings[0]?.[1] ?? event.income - event.expense, event.currency)
-        }}<template v-if="showDateAndCurrency || showTags"> {{ event.currency }}</template></span>
+      <span class="amount">
+        <span :data-flow="billFlow(event, devicePrefs.bills)">{{ amountText }}<template v-if="showDateAndCurrency || showTags"> {{ event.currency }}</template></span>
         <small>{{ event.postings.length ? acct(event.postings[0][0]) : "无账户" }}</small>
       </span>
     </button>

@@ -1,3 +1,5 @@
+import {displayAmount} from "./personalLedger";
+import {usePersonalization} from "./personalization";
 import { formatBillTime, type TimePreferences } from "./timePreferences";
 import { appBase } from "./appBase";
 import { randomUUID } from "./uuid";
@@ -74,11 +76,14 @@ export const historicalCurrencies = computed(() => {
   return [...codes].filter(code => /^[A-Z]{3}$/.test(code));
 });
 export const fractionDigits = (code: string) => (s.currencyUnits?.whole || ["JPY","KRW"]).includes(code) ? 0 : 2;
+const {prefs:personal}=usePersonalization(()=>profileId.value);
 export const fmt = (n: number, code = "CNY") =>
   ((n || 0) / 100).toLocaleString("zh-CN", {
     minimumFractionDigits: fractionDigits(code),
     maximumFractionDigits: fractionDigits(code),
   });
+export const ledgerFmt = (n: number, code = "CNY") =>
+  displayAmount(n,fractionDigits(code),personal.value);
 export const names: Record<string, string> = {
   expense: "支出",
   income: "收入",
@@ -129,7 +134,7 @@ export const multiBookEnabled = computed(() => s.settings.multiBookEnabled === t
 export const savingsEnabled = computed(() => s.settings.savingsEnabled ?? true);
 export const selectableBooks = computed(() => multiBookEnabled.value ? s.books : s.books.slice(0, 1));
 let refreshVersion = 0;
-export const usesBookState = (route:string) => ["","books","assets","valuation","calendar","billMap","settings","bookSettings"].includes(route) || route.startsWith("valuation/");
+export const usesBookState = (route:string) => ["","books","assets","valuation","calendar","billMap","personalization","settings","bookSettings"].includes(route) || route.startsWith("valuation/");
 let loadedOwner = "", loadedVersion = "", loadedScope = "";
 watch(book, (id) => {
   if (loadedOwner && loadedOwner === user.value && id)

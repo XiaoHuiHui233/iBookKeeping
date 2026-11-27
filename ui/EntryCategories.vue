@@ -8,6 +8,8 @@ const props = defineProps<{
   book: number;
   operation: string;
   category: string;
+  inline?: boolean;
+  hideRoots?: boolean;
   retained?: string;
   allowManage?: boolean;
   hideManage?: boolean;
@@ -17,7 +19,7 @@ const grouped = computed(() => groupCategories(props.book, props.operation));
 const rows = computed(() => catalog(props.book, props.operation));
 const children = (parent: string) => grouped.value.get(parent) ?? [];
 const tiles = computed(() => {
-  const visible = children("").map(([key, parent]) => {
+  let visible = children("").map(([key, parent]) => {
     const child = rows.value[props.category];
     const selectedChild = child?.parent === key && !child.hidden;
     return {
@@ -28,6 +30,11 @@ const tiles = computed(() => {
       branch: children(key).length > 0,
     };
   });
+  if(props.hideRoots){
+    visible=visible.flatMap(tile=>tile.branch ? children(tile.key).map(([key,row])=>({
+      key,path:key,row,label:categoryLabel(rows.value,key),branch:false
+    })) : [tile]);
+  }
   const systemPath = props.category?.split("/").some(part => ["转账", "还款"].includes(part.trim()));
   if (!systemPath && props.category && props.category === props.retained && !visible.some(tile => tile.path === props.category)) {
     visible.push({key: props.category, path: props.category, label: categoryLabel(rows.value, props.category),
@@ -42,6 +49,10 @@ let opener: HTMLElement | null;
 let choice: string | undefined;
 
 async function open(key: string, event: MouseEvent) {
+  if (props.inline) {
+    opened.value = opened.value === key ? "" : key;
+    return;
+  }
   opener = event.currentTarget as HTMLElement;
   opened.value = key;
   emit("modal", true);
@@ -94,7 +105,7 @@ function keys(event: KeyboardEvent) {
         :key="tile.key"
         :aria-label="tile.label"
         :aria-expanded="tile.branch ? opened === tile.key : undefined"
-        :aria-haspopup="tile.branch ? 'dialog' : undefined"
+        :aria-haspopup="tile.branch && !inline ? 'dialog' : undefined"
         :class="{ active: category === tile.path }"
         @click="tile.branch ? open(tile.key, $event) : emit('select', tile.key)"
       >
@@ -112,6 +123,9 @@ function keys(event: KeyboardEvent) {
       <button v-if="!hideManage" aria-label="设置" :disabled="allowManage === false" @click="emit('manage')">
         <Icon name="settings" />设置
       </button>
+    </div>
+    <div v-if="inline && opened && !hideRoots" class="category-grid">
+      <button v-for="key in [opened,...children(opened).map(([path])=>path)]" :key="key" :aria-pressed="category===key" @click="emit('select',key);opened=''">{{categoryLabel(rows,key)}}</button>
     </div>
     <dialog
       ref="dialog"

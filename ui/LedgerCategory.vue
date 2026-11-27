@@ -6,7 +6,7 @@ import { catalog, eventCategoryLabel, categoryOperation } from "./categoryCatalo
 import CategorySymbol from "./CategorySymbol.vue";
 import SystemSymbol from "./SystemSymbol.vue";
 import Icon from "./Icon.vue";
-const props = defineProps<{ event: Row }>();
+const props = defineProps<{ event: Row; noteFirst?:boolean }>();
 const operation = computed(() => categoryOperation(props.event.kind));
 const path = computed(
   () => props.event.categoryPath ?? props.event.category ?? "",
@@ -33,5 +33,5 @@ const flowIcon = computed(() => eventSystemIcon(props.event));
         ['transfer', 'repayment'].includes(event.kind) ? 'transfer' : 'receipt'
       "
   /></span>
-  <span class="grow">{{ title }}<slot /></span>
+  <span class="grow">{{ noteFirst ? event.note : title }}<slot :title="title" /></span>
 </template>

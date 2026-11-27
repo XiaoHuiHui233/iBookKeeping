@@ -15,7 +15,7 @@ export const settingsMenuOrder: Entry[][] = [
    ['记账位置', 'locationSettings', 'travel'], ['账单图片', 'billImageSettings', 'camera'], ['时间设置', 'timeSettings', 'clock']],
   [['记账地图', 'billMap', 'grid']],
   [['备份与恢复', 'backup', 'download']],
-  [['外观', 'theme', 'settings']],
+  [['外观', 'theme', 'settings'], ['个性化','personalization','settings']],
 ];
 export const settingsGroups = settingsMenuOrder;
 
@@ -106,7 +106,7 @@ const labels: Record<string, [traditional: string, english: string]> = {
   存钱功能: ['存錢功能', 'Savings Plans'], 记账位置: ['記帳位置', 'Transaction Location'],
   账单图片: ['帳單圖片', 'Bill Images'], 时间设置: ['時間設定', 'Time Settings'],
   记账地图: ['記帳地圖', 'Transaction Map'], 备份与恢复: ['備份與還原', 'Backup and Restore'],
-  外观: ['外觀', 'Appearance'], 自托管工具: ['自架工具', 'Self-Hosted Tools'],
+  个性化:['個人化','Personalization'], 外观: ['外觀', 'Appearance'], 自托管工具: ['自架工具', 'Self-Hosted Tools'],
   账本管理: ['帳本管理', 'Manage Books'], 房贷管理: ['房貸管理', 'Mortgages'],
   迁移历史: ['遷移歷史', 'Migration History'], 此设置暂未开放: ['此設定暫未開放', 'This setting is unavailable'],
   个人信息: ['個人資料', 'Profile'], 登录密码: ['登入密碼', 'Login Password'],
