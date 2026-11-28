@@ -83,7 +83,7 @@ function isStyle(key: Key) {
 }
 const labels: Record<Exclude<keyof typeof choices, keyof typeof styleLabels>, string[]> = {
   minimumDecimals: ["不显示", "1位", "2位", "3位", "4位", "5位"],
-  homeButtonStyle: ["浮动按钮", "放置底栏", "底栏独立按钮（iOS26）"],
+  homeButtonStyle: ["浮动按钮", "放置底栏"],
   entryOptionsStyle: ["简洁样式", "标准样式"],
 };
 const names = {

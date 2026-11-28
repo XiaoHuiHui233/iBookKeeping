@@ -252,11 +252,20 @@ try {
         if (process.env.PARITY_CAPTURES) await page.screenshot({ path: resolve(process.env.PARITY_CAPTURES, screenshot) });
       }
     }
-    await checkChooser(homeStyle, ["浮动按钮", "放置底栏", "底栏独立按钮（iOS26）", "取消"], 248, "home-style.png");
+    await page.evaluate((id) => {
+      const key = "ibook.personalization." + id;
+      localStorage.setItem(key, JSON.stringify({ ...JSON.parse(localStorage.getItem(key)), homeButtonStyle: "separate" }));
+    }, owner);
+    await page.reload();
+    await checkChooser(homeStyle, ["浮动按钮", "放置底栏", "取消"], 192, "home-style.png");
     await page.keyboard.press("Escape");
     await expect(styleDialog).toHaveCount(0);
     await expect(homeStyle).toContainText("浮动按钮");
     await expect(homeStyle).toBeFocused();
+    await expect(picker).toContainText(choice);
+    await go("books");
+    await expect(btn("记一笔")).toHaveClass(phone ? "add-entry" : "ipad-fab");
+    await go("personalization");
     await homeStyle.tap();
     await btn("放置底栏").tap();
     await expect(homeStyle).toContainText("放置底栏");
@@ -267,8 +276,6 @@ try {
     await expect(page.locator(".entry-chips")).not.toHaveClass(/compact/);
     await page.locator(".entry-close").tap();
     await go("personalization");
-    await homeStyle.tap();
-    await btn("底栏独立按钮（iOS26）").tap();
     await checkChooser(optionStyle, ["简洁样式", "标准样式", "取消"], 192, "entry-style.png");
     await btn("取消").tap();
     await expect(optionStyle).toContainText("标准样式");
@@ -308,11 +315,11 @@ try {
     await expect(btn("返回")).toBeFocused();
     await btn("返回").click();
     await expect(page).toHaveURL(/#personalization$/);
-    await expect(homeStyle).toContainText("底栏独立按钮（iOS26）");
+    await expect(homeStyle).toContainText("放置底栏");
     await expect(optionStyle).toContainText("简洁样式");
     await go("books");
     await expect(page.locator(phone ? ".bottom-tabs button[aria-current], .bottom-tabs button:not([aria-label])" : ".ipad-rail button").filter({ hasText: /^(账本|资产|存钱|统计)$/ })).toHaveText(expected);
-    if (phone) await expect(page.locator(".bottom-tabs .separate-entry")).toHaveAttribute("aria-label", "记一笔");
+    await expect(btn("记一笔")).toHaveClass(phone ? "dock-entry" : "ipad-fab ipad-dock-entry");
     await btn("记一笔").tap();
     await expect(page.locator(".entry-chips")).toHaveClass(/compact/);
     await page.locator(".entry-close").tap();
@@ -377,7 +384,7 @@ try {
     await expect(fuzzy).not.toBeChecked();
     if (phone) {
       state.books = [];
-      for (const [name, option] of [["放置底栏", "inline"], ["底栏独立按钮（iOS26）", "separate"]]) {
+      for (const [name, option] of [["放置底栏", "inline"], ["浮动按钮", "floating"]]) {
         await homeStyle.tap();
         await btn(name).tap();
         await expect(homeStyle).toContainText(name);

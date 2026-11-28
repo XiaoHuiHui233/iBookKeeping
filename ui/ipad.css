@@ -434,12 +434,12 @@
 }
 
 @media (min-width: 960px) and (orientation: landscape) {
-  .ipad-fab:is(.ipad-dock-entry, .ipad-separate-entry) {
+  .ipad-fab.ipad-dock-entry {
     right: max(26px, env(safe-area-inset-right));
     bottom: max(12px, env(safe-area-inset-bottom));
-    width: 54px;
+    width: 72px;
     height: 54px;
+    border-radius: 18px;
   }
-  .ipad-fab.ipad-dock-entry { width: 72px; border-radius: 18px; }
-  .ipad-fab:is(.ipad-dock-entry, .ipad-separate-entry) svg { width: 25px; height: 25px; }
+  .ipad-fab.ipad-dock-entry svg { width: 25px; height: 25px; }
 }
