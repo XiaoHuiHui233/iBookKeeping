@@ -1,5 +1,8 @@
 *
 !/dist/
+!/dist/assets/BillMap-ZLWfhlqE.js
+!/dist/assets/index-BdKGz4CR.css
+!/dist/assets/index-CKNPbq76.js
 !/dist/assets/
 !/dist/category-art/
 !/dist/category-art/color/
@@ -6254,9 +6257,6 @@
 !/ui/deviceAppearance.ts
 !/tests/appearance.mjs
 !/tests/appearance-browser.mjs
-!/dist/assets/BillMap-BUiAMyzc.js
-!/dist/assets/index-Pb6Jdyic.css
-!/dist/assets/index-CKbcX1vk.js
 !/tests/personalization-browser.mjs
 !/tests/personalization.mjs
 !/ui/PersonalizationPage.vue

@@ -694,6 +694,7 @@ async function act(action: string, data: Row) {
 const rootTab = computed(
   () => route.value in tabs && !(route.value === "books" && calendar.value),
 );
+const bottomEntry = computed(() => !tablet.value && rootTab.value && ledgerPage.value && !!s.books.length && personal.value.homeButtonStyle !== "floating");
 const symbols: Record<string, string> = {
   books: "book",
   assets: "layers",
@@ -939,6 +940,7 @@ watch(detail, async (value) => {
   if (value && !detailDialog.value?.open) detailDialog.value?.showModal();
 });
 function fallbackParent() {
+  if (route.value === "personalization/tab-order") return "personalization";
   if (route.value === "theme/keyboard") return "theme";
   if (route.value === "theme") return "settings";
   if (route.value.startsWith("valuation/")) return "valuation";
@@ -1013,7 +1015,8 @@ window.addEventListener("keydown", (e) => {
     </form>
   </main>
   <BillMap v-else-if="route === 'billMap'" :key="profileId+'/'+book" :rows="mapEvents" @back="back" />
-  <PersonalizationPage v-else-if="route==='personalization'" :key="profileId" :owner="profileId" @back="back"/>
+  <PersonalizationPage v-else-if="route === 'personalization' || route === 'personalization/tab-order'" :key="profileId"
+    :owner="profileId" :sorting="route === 'personalization/tab-order'" @sort="nav('personalization/tab-order')" @back="back" />
   <TimeSettings v-else-if="route === 'timeSettings'" :key="profileId" :owner="profileId" @back="back" />
   <LocationSettings v-else-if="route === 'locationSettings'" :key="profileId" :owner="profileId" @back="back" />
   <StatisticsSettings v-else-if="['statistics','chartOrder','chartVisibility'].includes(route)" :key="profileId" :owner="profileId" :route="route" @navigate="nav" @back="back" />
@@ -1030,6 +1033,7 @@ window.addEventListener("keydown", (e) => {
       </button>
       <div class="rail-actions"><button :aria-label="t('刷新数据')" @click="refreshVisible">↻</button><button v-if="ledgerPage" :aria-label="t('更多')" data-menu-trigger aria-haspopup="dialog" :aria-expanded="menu === 'ledger'" @click="toggleMenu('ledger', $event)"><Icon name="more"/></button></div>
     </nav><nav v-else-if="rootTab && !editor && !detail" class="tabs bottom-tabs"
+      :class="{ 'with-dock-entry': bottomEntry && personal.homeButtonStyle === 'inline', 'with-separate-entry': bottomEntry && personal.homeButtonStyle === 'separate' }"
       :style="{ '--tab-index': Object.keys(visibleTabs).indexOf(route), '--tab-count': Object.keys(visibleTabs).length }"
       :aria-label="t('主导航')">
       <span class="tab-track" aria-hidden="true"><i /></span>
@@ -1041,6 +1045,10 @@ window.addEventListener("keydown", (e) => {
         @click="nav(k)"
       >
         <Icon :name="symbols[k]" />{{ t(name) }}
+      </button>
+      <button v-if="bottomEntry" ref="templateButton" v-bind="templateButtonBindings" aria-label="记一笔"
+        :class="personal.homeButtonStyle === 'inline' ? 'dock-entry' : 'separate-entry'" @click="addTransaction">
+        <Icon name="plus" :size="25" />
       </button>
     </nav>
     <main :key="bookReset" :class="['page', route]" :inert="!!editor || !!detail">
@@ -1170,7 +1178,7 @@ window.addEventListener("keydown", (e) => {
             <section v-if="list.length" class="transaction-list"><LedgerRow v-for="e in list" :key="e.id" :event="e" :active="openRow===e.id" @reveal="openRow=$event ? e.id : undefined" @details="detail=e" @action="rowAction($event,e)"/></section>
             <p v-else class="empty">{{ loadingMonth ? '读取流水中…' : '暂无数据' }}</p>
             <button v-if="after" @click="fetchMonth(true)">加载更多流水</button>
-            <button ref="templateButton" v-bind="templateButtonBindings" :class="personal.homeButtonStyle==='floating'?'ipad-fab':'inline-entry'" aria-label="记一笔" @click="addTransaction"><Icon name="plus"/></button>
+            <button ref="templateButton" v-bind="templateButtonBindings" class="ipad-fab" :class="{ 'ipad-dock-entry': personal.homeButtonStyle === 'inline', 'ipad-separate-entry': personal.homeButtonStyle === 'separate' }" aria-label="记一笔" @click="addTransaction"><Icon name="plus"/></button>
           </div>
         </div>
         <template v-else>
@@ -1279,12 +1287,12 @@ window.addEventListener("keydown", (e) => {
               </button>
             </div>
           </section>
-          <div class="toolbar">
+          <div v-if="!bottomEntry" class="toolbar">
             <button
               aria-label="记一笔"
               ref="templateButton"
               v-bind="templateButtonBindings"
-              :class="personal.homeButtonStyle==='floating'?'add-entry':'inline-entry'"
+              class="add-entry"
               @click="addTransaction"
             >
               <Icon name="plus" :size="28" />
