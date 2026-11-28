@@ -1,4 +1,7 @@
 **
+!dist/assets/BillMap-ZLWfhlqE.js
+!dist/assets/index-BdKGz4CR.css
+!dist/assets/index-CKNPbq76.js
 !dist/assets/world-land-D8MPixL-.svg
 !dist/category-art/color/三明治.png
 !dist/category-art/color/元宵.png
@@ -6171,9 +6174,6 @@
 !ui/AppearanceSettings.vue
 !ui/appearanceOptions.ts
 !ui/deviceAppearance.ts
-!dist/assets/BillMap-BUiAMyzc.js
-!dist/assets/index-Pb6Jdyic.css
-!dist/assets/index-CKbcX1vk.js
 !ui/PersonalizationPage.vue
 !ui/personalLedger.ts
 !ui/personalization.ts

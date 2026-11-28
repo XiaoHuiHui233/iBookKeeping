@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { nextTick, ref } from "vue";
+import { computed, nextTick, ref, watch } from "vue";
 import {
   usePersonalization,
   choices,
@@ -8,8 +8,8 @@ import {
 } from "./personalization";
 import { translate as t } from "./settingsMenu";
 import Icon from "./Icon.vue";
-const props = defineProps<{ owner: number }>();
-defineEmits(["back"]);
+const props = defineProps<{ owner: number; sorting?: boolean }>();
+const emit = defineEmits(["back", "sort"]);
 const { prefs, set } = usePersonalization(() => props.owner);
 const scrolled = ref(false);
 function onScroll(event: Event) {
@@ -83,8 +83,8 @@ function isStyle(key: Key) {
 }
 const labels: Record<Exclude<keyof typeof choices, keyof typeof styleLabels>, string[]> = {
   minimumDecimals: ["不显示", "1位", "2位", "3位", "4位", "5位"],
-  homeButtonStyle: ["浮动按钮", "内嵌按钮"],
-  entryOptionsStyle: ["标准样式", "紧凑样式"],
+  homeButtonStyle: ["浮动按钮", "放置底栏", "底栏独立按钮（iOS26）"],
+  entryOptionsStyle: ["简洁样式", "标准样式"],
 };
 const names = {
   books: "账本",
@@ -92,24 +92,40 @@ const names = {
   savings: "存钱",
   reports: "统计",
 };
-const picker = ref<HTMLDialogElement>(),
-  active = ref<keyof typeof choices | "tabOrder">("tabOrder"),
-  order = ref<Tab[]>([]);
-let opener: HTMLElement | undefined;
-function restoreOpener() {
-  opener?.focus({ preventScroll: true });
-  opener = undefined;
-}
-async function open(key: Key, event?: Event) {
+const icons: Record<Tab, string> = {
+  books: "ledgerBook",
+  assets: "assetStack",
+  savings: "savingsDrop",
+  reports: "bars",
+};
+const picker = ref<HTMLDialogElement>();
+const active = ref<keyof typeof choices>("homeButtonStyle");
+const glassPicker = computed(() => active.value === "homeButtonStyle" || active.value === "entryOptionsStyle");
+const sortTrigger = ref<HTMLButtonElement>();
+const sortBack = ref<HTMLButtonElement>();
+let opener: HTMLButtonElement | undefined;
+let scrollBeforeSort = 0;
+const settings = ref<HTMLElement>();
+let restoreSortFocus = false;
+async function open(key: Key, event?: MouseEvent) {
   if (typeof prefs.value[key] === "boolean") {
     set(key, !prefs.value[key]);
     return;
   }
-  if (isStyle(key)) opener = event?.currentTarget as HTMLElement;
-  active.value = key as typeof active.value;
-  order.value = [...prefs.value.tabOrder];
+  if (key === "tabOrder") {
+    scrollBeforeSort = settings.value?.scrollTop ?? 0;
+    restoreSortFocus = true;
+    emit("sort");
+    return;
+  }
+  opener = event?.currentTarget as HTMLButtonElement | undefined;
+  active.value = key as keyof typeof choices;
   await nextTick();
   picker.value?.showModal();
+}
+function restoreFocus() {
+  opener?.focus({ preventScroll: true });
+  opener = undefined;
 }
 function optionLabel(key: keyof typeof choices, value: string | number) {
   if (key === "entryTimeStyle") return styleLabels[key][value as Personalization["entryTimeStyle"]];
@@ -121,13 +137,63 @@ function current(key: Key) {
   const k = key as keyof typeof choices;
   return optionLabel(k, prefs.value[k]);
 }
-function move(i: number, d: number) {
-  const a = order.value;
-  [a[i], a[i + d]] = [a[i + d], a[i]];
+const sortList = ref<HTMLUListElement>();
+const drag = ref<{ pointer: number; tab: Tab; order: Tab[] }>();
+const order = computed(() => drag.value?.order ?? prefs.value.tabOrder);
+function moved(tabs: Tab[], tab: Tab, to: number) {
+  const from = tabs.indexOf(tab);
+  if (to < 0 || to >= tabs.length || from === to) return tabs;
+  const next = [...tabs];
+  next.splice(from, 1);
+  next.splice(to, 0, tab);
+  return next;
 }
+function startSort(event: PointerEvent, tab: Tab) {
+  if (drag.value || !event.isPrimary || event.button !== 0 || !sortList.value) return;
+  event.preventDefault();
+  sortList.value.setPointerCapture(event.pointerId);
+  drag.value = { pointer: event.pointerId, tab, order: [...prefs.value.tabOrder] };
+}
+function moveSort(event: PointerEvent) {
+  if (drag.value?.pointer !== event.pointerId || !sortList.value) return;
+  const rows = Array.from(sortList.value.children);
+  const to = rows.findIndex((row) => event.clientY < row.getBoundingClientRect().bottom);
+  drag.value.order = moved(drag.value.order, drag.value.tab, to < 0 ? rows.length - 1 : to);
+}
+function endSort(event?: PointerEvent) {
+  const current = drag.value;
+  if (!current || (event && event.pointerId !== current.pointer)) return;
+  drag.value = undefined;
+  if (event?.type === "pointerup" && current.order.some((tab, i) => tab !== prefs.value.tabOrder[i]))
+    set("tabOrder", current.order);
+  if (sortList.value?.hasPointerCapture(current.pointer))
+    sortList.value.releasePointerCapture(current.pointer);
+}
+async function sortKey(event: KeyboardEvent, tab: Tab) {
+  if (drag.value || !["ArrowUp", "ArrowDown"].includes(event.key)) return;
+  event.preventDefault();
+  const list = prefs.value.tabOrder;
+  const next = moved(list, tab, list.indexOf(tab) + (event.key === "ArrowUp" ? -1 : 1));
+  if (next === list) return;
+  const grip = event.currentTarget as HTMLButtonElement;
+  set("tabOrder", next);
+  await nextTick();
+  grip.focus({ preventScroll: true });
+}
+watch(() => props.sorting, async (sorting) => {
+  endSort();
+  if (sorting) picker.value?.close();
+  await nextTick();
+  if (sorting) sortBack.value?.focus({ preventScroll: true });
+  else if (restoreSortFocus && settings.value) {
+    settings.value.scrollTop = scrollBeforeSort;
+    sortTrigger.value?.focus({ preventScroll: true });
+    restoreSortFocus = false;
+  }
+}, { immediate: true });
 </script>
 <template>
-  <main class="personalization-page" @scroll.passive="onScroll">
+  <main :hidden="!!sorting" ref="settings" class="personalization-page" @scroll.passive="onScroll">
     <header :class="{ scrolled }">
       <button
         class="personal-back"
@@ -146,7 +212,8 @@ function move(i: number, d: number) {
       <button
         v-for="[key, title, sub] in group"
         :key="key"
-        :class="{ two: sub, 'style-opener': isStyle(key) }"
+        :ref="key === 'tabOrder' ? (el) => { sortTrigger = el as HTMLButtonElement } : undefined"
+        :class="{ two: sub, 'style-opener': isStyle(key) || key === 'homeButtonStyle' || key === 'entryOptionsStyle' }"
         :role="typeof prefs[key] === 'boolean' ? 'switch' : undefined"
         :aria-checked="
           typeof prefs[key] === 'boolean' ? !!prefs[key] : undefined
@@ -170,52 +237,42 @@ function move(i: number, d: number) {
     </section>
     <dialog
       ref="picker"
-      :class="{ 'decimal-dialog': active === 'minimumDecimals', 'language-dialog': isStyle(active) }"
-      @close="restoreOpener"
+      :class="{ 'decimal-dialog': active === 'minimumDecimals', 'language-dialog': glassPicker || isStyle(active), 'personal-glass-picker': glassPicker }"
       :aria-label="groups.flat().find((row) => row[0] === active)?.[1]"
       @keydown.esc.stop
+      @close="restoreFocus"
       @click.self="picker?.close()"
     >
-      <template v-if="active === 'tabOrder'"
-        ><div v-for="(tab, i) in order" :key="tab">
-          {{ t(names[tab]) }}
-          <button
-            :disabled="!i"
-            :aria-label="'上移' + names[tab]"
-            @click="move(i, -1)"
-          >
-            ↑</button
-          ><button
-            :disabled="i === 3"
-            :aria-label="'下移' + names[tab]"
-            @click="move(i, 1)"
-          >
-            ↓
-          </button>
-        </div>
-        <button
-          @click="
-            set('tabOrder', order);
-            picker?.close();
-          "
-        >
-          完成
-        </button></template
-      >
-      <template v-else
-        ><button
-          v-for="v in choices[active]"
-          :key="v"
-          :aria-pressed="prefs[active] === v"
-          @click="
-            set(active, v);
-            picker?.close();
-          "
-        >
-          {{ optionLabel(active, v) }}
-        </button></template
-      ><button @click="picker?.close()">{{ t("取消") }}</button>
+      <button
+        v-for="v in choices[active]"
+        :key="v"
+        :aria-pressed="prefs[active] === v"
+        @click="set(active, v); picker?.close()"
+      >{{ optionLabel(active, v) }}</button>
+      <button @click="picker?.close()">{{ t("取消") }}</button>
     </dialog>
+  </main>
+  <main v-if="sorting" class="personalization-page personal-tab-order"
+    @keydown.esc="drag && ($event.stopPropagation(), endSort())">
+    <header>
+      <button ref="sortBack" class="personal-back" :aria-label="t('返回')" @click="emit('back')">
+        <Icon name="back" :size="25" stroke-width="2" />
+      </button>
+      <h1>首页底部按钮排序</h1>
+    </header>
+    <ul ref="sortList" class="personal-tab-list" role="list"
+      @pointermove="moveSort" @pointerup="endSort" @pointercancel="endSort" @lostpointercapture="endSort">
+      <li v-for="(tab, index) in order" :key="tab" class="personal-tab-row" :class="{ dragging: drag?.tab === tab }">
+        <span class="personal-tab-icon" :class="{ solid: tab !== 'books' }"><Icon :name="icons[tab]" :size="20" /></span>
+        <span class="personal-tab-name">{{ t(names[tab]) }}</span>
+        <button class="personal-tab-grip" type="button" :aria-label="`调整${t(names[tab])}，第${index + 1}项`"
+          aria-keyshortcuts="ArrowUp ArrowDown" @pointerdown="startSort($event, tab)" @keydown="sortKey($event, tab)">
+          <svg width="22" height="14" viewBox="0 0 22 14" fill="none" aria-hidden="true">
+            <path d="M1 2h20M1 7h20M1 12h20" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
+          </svg>
+        </button>
+      </li>
+    </ul>
   </main>
 </template>
 <style scoped>
@@ -337,16 +394,6 @@ h1 {
     transition: transform 0.15s;
   }
 }
-.personalization-page:has(.language-dialog[open]) {
-  overflow: hidden;
-}
-.style-opener {
-  -webkit-tap-highlight-color: transparent;
-}
-.style-opener:focus-visible {
-  outline: 2px solid var(--blue);
-  outline-offset: -3px;
-}
 dialog:where(:not(.language-dialog)) {
   width: min(319px, calc(100vw - 48px));
   border: 0;
@@ -363,13 +410,68 @@ dialog:where(:not(.language-dialog)) > button {
   border-radius: 99px;
   min-height: 47px;
 }
-dialog div {
+.personalization-page:has(.language-dialog[open]) { overflow: hidden; }
+.style-opener { -webkit-tap-highlight-color: transparent; }
+.style-opener:focus-visible { outline: 2px solid var(--blue); outline-offset: -3px; }
+.personal-glass-picker {
+  --safe-top: max(59px, env(safe-area-inset-top));
+  --safe-bottom: max(34px, env(safe-area-inset-bottom));
+}
+.personal-tab-order {
+  padding: calc(var(--top) + 64px) 0 max(34px, env(safe-area-inset-bottom));
+}
+.personal-tab-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  background: var(--card);
+  user-select: none;
+}
+.personal-tab-row {
+  min-height: 65px;
+  padding: 0 8px 0 20px;
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 10px;
+  position: relative;
+  font-size: 17px;
 }
-dialog div button:first-child {
+.personal-tab-row + .personal-tab-row::before {
+  content: "";
+  position: absolute;
+  inset: 0 0 auto 20px;
+  height: 1px;
+  background: color-mix(in srgb, var(--line) 44%, transparent);
+}
+.personal-tab-row.dragging { background: var(--cell); }
+.personal-tab-icon {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 35px;
+  height: 35px;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--cell) 73%, var(--card));
+  color: #0098f5;
+}
+.personal-tab-icon.solid :deep(svg path) {
+  fill: currentColor;
+  fill-rule: evenodd;
+  stroke-width: .65;
+}
+.personal-tab-grip {
   margin-left: auto;
+  width: 44px;
+  height: 48px;
+  padding: 0;
+  display: grid;
+  place-items: center;
+  border: 0;
+  background: transparent;
+  color: #626166;
+  touch-action: none;
+  cursor: grab;
+  -webkit-tap-highlight-color: transparent;
 }
 .decimal-dialog {
   --safe-top: max(25px, env(safe-area-inset-top));
@@ -397,9 +499,15 @@ dialog div button:first-child {
   font-size: 17px;
   font-weight: 500;
 }
+.dragging .personal-tab-grip { cursor: grabbing; }
 @media (min-width: 960px) and (orientation: landscape) {
   .personalization-page {
     --top: max(16px, env(safe-area-inset-top));
   }
+  .personal-glass-picker {
+    --safe-top: env(safe-area-inset-top);
+    --safe-bottom: env(safe-area-inset-bottom);
+  }
+  .personal-tab-list { max-width: 680px; margin-inline: auto; }
 }
 </style>

@@ -4,8 +4,8 @@ export const choices = {
   minimumDecimals: [0, 1, 2, 3, 4, 5],
   entryTimeStyle: ["compact", "calendar"],
   categoryStyle: ["popup", "inline"],
-  homeButtonStyle: ["floating", "inline"],
-  entryOptionsStyle: ["standard", "compact"],
+  homeButtonStyle: ["floating", "inline", "separate"],
+  entryOptionsStyle: ["compact", "standard"],
 } as const;
 const tabs = ["books", "assets", "savings", "reports"] as const;
 export type Tab = (typeof tabs)[number];

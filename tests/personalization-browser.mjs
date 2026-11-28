@@ -203,7 +203,6 @@ try {
     await page.reload();
     await expect(fuzzy).toBeChecked();
     const time = page.getByRole("switch", { name: /使用当前时间复制账单/ });
-    await time.click();
     const picker = page.getByRole("button", { name: /^小数点位数/ });
     const dialog = page.getByRole("dialog", { name: "小数点位数", exact: true });
     await picker.click();
@@ -235,6 +234,91 @@ try {
     await page.reload();
     await expect(picker).toContainText(choice);
     await expect(fuzzy).toBeChecked();
+    await fuzzy.tap(); // Match the screenshot state before comparing the pickers.
+    const homeStyle = page.getByRole("button", { name: /首页按钮风格/ });
+    const optionStyle = page.getByRole("button", { name: /记账选项样式/ });
+    const styleDialog = page.getByRole("dialog", { name: /首页按钮风格|记账选项样式/ });
+    async function checkChooser(opener, labels, height, screenshot) {
+      if (phone) await opener.evaluate((el, y) => {
+        el.closest("main").scrollTop += el.getBoundingClientRect().top - y;
+      }, screenshot === "home-style.png" ? 697 : 586);
+      await opener.tap();
+      await expect(styleDialog.getByRole("button")).toHaveText(labels);
+      if (phone) {
+        const box = await styleDialog.boundingBox();
+        assert.ok(Math.abs(box.width - 320) <= 1);
+        assert.ok(Math.abs(box.height - height) <= 1);
+        assert.ok(Math.abs(box.y + box.height / 2 - 438.5) <= 1);
+        if (process.env.PARITY_CAPTURES) await page.screenshot({ path: resolve(process.env.PARITY_CAPTURES, screenshot) });
+      }
+    }
+    await checkChooser(homeStyle, ["浮动按钮", "放置底栏", "底栏独立按钮（iOS26）", "取消"], 248, "home-style.png");
+    await page.keyboard.press("Escape");
+    await expect(styleDialog).toHaveCount(0);
+    await expect(homeStyle).toContainText("浮动按钮");
+    await expect(homeStyle).toBeFocused();
+    await homeStyle.tap();
+    await btn("放置底栏").tap();
+    await expect(homeStyle).toContainText("放置底栏");
+    await go("books");
+    if (phone) await expect(page.locator(".bottom-tabs .dock-entry")).toHaveAttribute("aria-label", "记一笔");
+    await expect(btn("记一笔")).toHaveCount(1);
+    await btn("记一笔").tap();
+    await expect(page.locator(".entry-chips")).not.toHaveClass(/compact/);
+    await page.locator(".entry-close").tap();
+    await go("personalization");
+    await homeStyle.tap();
+    await btn("底栏独立按钮（iOS26）").tap();
+    await checkChooser(optionStyle, ["简洁样式", "标准样式", "取消"], 192, "entry-style.png");
+    await btn("取消").tap();
+    await expect(optionStyle).toContainText("标准样式");
+    await optionStyle.tap();
+    await btn("简洁样式").tap();
+    await btn("首页底部按钮排序").tap();
+    await expect(page).toHaveURL(/#personalization\/tab-order$/);
+    await expect(page.getByRole("heading", { name: "首页底部按钮排序" })).toBeVisible();
+    const order = page.locator(".personal-tab-name");
+    await expect(order).toHaveText(["账本", "资产", "存钱", "统计"]);
+    if (phone) {
+      const box = await page.locator(".personal-tab-row").first().boundingBox();
+      assert.deepEqual([box.x, box.y, box.width, box.height], [0, 123, 393, 65]);
+      if (process.env.PARITY_CAPTURES) await page.screenshot({ path: resolve(process.env.PARITY_CAPTURES, "tab-order.png") });
+      const start = await page.locator(".personal-tab-grip").first().boundingBox();
+      const end = await page.locator(".personal-tab-grip").last().boundingBox();
+      const cdp = await page.context().newCDPSession(page);
+      const point = (box) => ({ x: box.x + box.width / 2, y: box.y + box.height / 2 });
+      const touch = (type, touchPoints) => cdp.send("Input.dispatchTouchEvent", { type, touchPoints });
+      await touch("touchStart", [point(start)]);
+      await touch("touchMove", [point(end)]);
+      await expect(order).toHaveText(["资产", "存钱", "统计", "账本"]);
+      await touch("touchCancel", []);
+      await expect(order).toHaveText(["账本", "资产", "存钱", "统计"]);
+      await touch("touchStart", [point(start)]);
+      await touch("touchMove", [point(end)]);
+      await touch("touchEnd", []);
+      await expect(order).toHaveText(["资产", "存钱", "统计", "账本"]);
+      await cdp.detach();
+    } else {
+      await page.locator(".personal-tab-grip").first().press("ArrowDown");
+      await expect(order).toHaveText(["资产", "账本", "存钱", "统计"]);
+    }
+    await page.reload();
+    const expected = phone ? ["资产", "存钱", "统计", "账本"] : ["资产", "账本", "存钱", "统计"];
+    await expect(order).toHaveText(expected);
+    await expect(btn("返回")).toBeFocused();
+    await btn("返回").click();
+    await expect(page).toHaveURL(/#personalization$/);
+    await expect(homeStyle).toContainText("底栏独立按钮（iOS26）");
+    await expect(optionStyle).toContainText("简洁样式");
+    await go("books");
+    await expect(page.locator(phone ? ".bottom-tabs button[aria-current], .bottom-tabs button:not([aria-label])" : ".ipad-rail button").filter({ hasText: /^(账本|资产|存钱|统计)$/ })).toHaveText(expected);
+    if (phone) await expect(page.locator(".bottom-tabs .separate-entry")).toHaveAttribute("aria-label", "记一笔");
+    await btn("记一笔").tap();
+    await expect(page.locator(".entry-chips")).toHaveClass(/compact/);
+    await page.locator(".entry-close").tap();
+    assert.deepEqual(writes, []);
+    await go("personalization");
+    await time.click();
     await btn("返回").click();
     await expect(page).toHaveURL(/#settings$/);
     await go("books");
@@ -291,6 +375,20 @@ try {
     await go("personalization");
     await page.reload();
     await expect(fuzzy).not.toBeChecked();
+    if (phone) {
+      state.books = [];
+      for (const [name, option] of [["放置底栏", "inline"], ["底栏独立按钮（iOS26）", "separate"]]) {
+        await homeStyle.tap();
+        await btn(name).tap();
+        await expect(homeStyle).toContainText(name);
+        assert.equal(await page.evaluate((id) => JSON.parse(localStorage.getItem("ibook.personalization." + id)).homeButtonStyle, owner), option);
+        await go("books");
+        await page.reload();
+        await expect(page.getByText("创建第一本账册", { exact: true })).toBeVisible();
+        await expect(btn("记一笔")).toHaveCount(0);
+        await go("personalization");
+      }
+    }
     assert.deepEqual(errors, []);
     await page.close();
   }
