@@ -74,10 +74,15 @@ const groups: [Key, string, string?][][] = [
     ],
   ],
 ];
-const labels: Record<keyof typeof choices, string[]> = {
+const styleLabels = {
+  entryTimeStyle: { compact: "时间轴样式", calendar: "日历样式" },
+  categoryStyle: { popup: "弹窗样式", inline: "原地展开" },
+};
+function isStyle(key: Key) {
+  return key === "entryTimeStyle" || key === "categoryStyle";
+}
+const labels: Record<Exclude<keyof typeof choices, keyof typeof styleLabels>, string[]> = {
   minimumDecimals: ["不显示", "1位", "2位", "3位", "4位", "5位"],
-  entryTimeStyle: ["日历样式", "紧凑样式"],
-  categoryStyle: ["弹窗样式", "内嵌样式"],
   homeButtonStyle: ["浮动按钮", "内嵌按钮"],
   entryOptionsStyle: ["标准样式", "紧凑样式"],
 };
@@ -90,20 +95,31 @@ const names = {
 const picker = ref<HTMLDialogElement>(),
   active = ref<keyof typeof choices | "tabOrder">("tabOrder"),
   order = ref<Tab[]>([]);
-async function open(key: Key) {
+let opener: HTMLElement | undefined;
+function restoreOpener() {
+  opener?.focus({ preventScroll: true });
+  opener = undefined;
+}
+async function open(key: Key, event?: Event) {
   if (typeof prefs.value[key] === "boolean") {
     set(key, !prefs.value[key]);
     return;
   }
+  if (isStyle(key)) opener = event?.currentTarget as HTMLElement;
   active.value = key as typeof active.value;
   order.value = [...prefs.value.tabOrder];
   await nextTick();
   picker.value?.showModal();
 }
+function optionLabel(key: keyof typeof choices, value: string | number) {
+  if (key === "entryTimeStyle") return styleLabels[key][value as Personalization["entryTimeStyle"]];
+  if (key === "categoryStyle") return styleLabels[key][value as Personalization["categoryStyle"]];
+  return labels[key][(choices[key] as readonly unknown[]).indexOf(value)];
+}
 function current(key: Key) {
   if (!(key in choices)) return "";
   const k = key as keyof typeof choices;
-  return labels[k][(choices[k] as readonly unknown[]).indexOf(prefs.value[k])];
+  return optionLabel(k, prefs.value[k]);
 }
 function move(i: number, d: number) {
   const a = order.value;
@@ -130,12 +146,12 @@ function move(i: number, d: number) {
       <button
         v-for="[key, title, sub] in group"
         :key="key"
-        :class="{ two: sub }"
+        :class="{ two: sub, 'style-opener': isStyle(key) }"
         :role="typeof prefs[key] === 'boolean' ? 'switch' : undefined"
         :aria-checked="
           typeof prefs[key] === 'boolean' ? !!prefs[key] : undefined
         "
-        @click="open(key)"
+        @click="open(key, $event)"
       >
         <span
           >{{ title }}<small v-if="sub">{{ sub }}</small></span
@@ -154,7 +170,8 @@ function move(i: number, d: number) {
     </section>
     <dialog
       ref="picker"
-      :class="{ 'decimal-dialog': active === 'minimumDecimals' }"
+      :class="{ 'decimal-dialog': active === 'minimumDecimals', 'language-dialog': isStyle(active) }"
+      @close="restoreOpener"
       :aria-label="groups.flat().find((row) => row[0] === active)?.[1]"
       @keydown.esc.stop
       @click.self="picker?.close()"
@@ -187,14 +204,15 @@ function move(i: number, d: number) {
       >
       <template v-else
         ><button
-          v-for="(v, i) in choices[active]"
+          v-for="v in choices[active]"
+          :key="v"
           :aria-pressed="prefs[active] === v"
           @click="
             set(active, v);
             picker?.close();
           "
         >
-          {{ labels[active][i] }}
+          {{ optionLabel(active, v) }}
         </button></template
       ><button @click="picker?.close()">{{ t("取消") }}</button>
     </dialog>
@@ -319,7 +337,17 @@ h1 {
     transition: transform 0.15s;
   }
 }
-dialog {
+.personalization-page:has(.language-dialog[open]) {
+  overflow: hidden;
+}
+.style-opener {
+  -webkit-tap-highlight-color: transparent;
+}
+.style-opener:focus-visible {
+  outline: 2px solid var(--blue);
+  outline-offset: -3px;
+}
+dialog:where(:not(.language-dialog)) {
   width: min(319px, calc(100vw - 48px));
   border: 0;
   border-radius: 20px;
@@ -327,8 +355,8 @@ dialog {
   color: var(--text);
   padding: 16px;
 }
-dialog::backdrop { background: rgb(0 0 0 / 47%); }
-dialog > button {
+dialog:where(:not(.language-dialog))::backdrop { background: rgb(0 0 0 / 47%); }
+dialog:where(:not(.language-dialog)) > button {
   display: block;
   width: 100%;
   margin: 5px 0;
