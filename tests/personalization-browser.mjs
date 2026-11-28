@@ -125,6 +125,79 @@ try {
       const last = await groups.last().boundingBox();
       assert.ok(Math.abs(last.y + last.height - 793) <= 1);
     }
+    if (phone) {
+      const cdp = await page.context().newCDPSession(page);
+      const main = page.locator(".personalization-page");
+      const position = () => main.evaluate((el) => el.scrollTop);
+      const saved = () => page.evaluate(() => localStorage.getItem("ibook.personalization.77"));
+      const route = page.url();
+      for (const [top, bottom, theme] of [[59, 34, "dark"], [0, 0, "light"]]) {
+        await cdp.send("Emulation.setSafeAreaInsetsOverride", { insets: { top, bottom } });
+        await page.evaluate((theme) => document.documentElement.dataset.theme = theme, theme);
+        for (const [key, name, rows, ids, other] of [
+          ["entryTimeStyle", "记账时间样式", ["时间轴样式", "日历样式"], ["compact", "calendar"], "categoryStyle"],
+          ["categoryStyle", "记账分类选择样式", ["弹窗样式", "原地展开"], ["popup", "inline"], "entryTimeStyle"],
+        ]) {
+          const opener = page.getByRole("button", { name: new RegExp(name) });
+          const dialog = page.getByRole("dialog", { name, exact: true });
+          const buttons = dialog.getByRole("button");
+          await opener.evaluate((el) => el.scrollIntoView({ block: "center" }));
+          const scroll = await position();
+          const before = await saved();
+          if (theme === "dark") await expect(opener).toContainText(key === "entryTimeStyle" ? "日历样式" : "弹窗样式");
+          for (const dismiss of ["取消", "Escape", "backdrop"]) {
+            await opener.tap();
+            await expect(buttons).toHaveText([...rows, "取消"]);
+            assert.ok(await dialog.evaluate((el) => el.matches(":modal")));
+            const box = await dialog.boundingBox();
+            assert.equal(box.width, 320);
+            assert.equal(box.height, 192);
+            assert.ok(Math.abs(box.x - 37) <= 1);
+            assert.ok(Math.abs(box.y - (852 + top - bottom - 192) / 2) <= 1);
+            await expect(dialog).toHaveCSS("border-radius", "38px");
+            await expect(dialog).toHaveCSS("color", theme === "dark" ? "rgb(250, 250, 250)" : "rgb(25, 25, 25)");
+            for (let i = 0; i < 3; i++) {
+              assert.deepEqual(await buttons.nth(i).boundingBox(), {
+                x: box.x + 16, y: box.y + 16 + i * 56, width: 288, height: 48,
+              });
+            }
+            if (dismiss === "Escape") {
+              await page.keyboard.press("Tab");
+              await expect(buttons.nth(1)).toBeFocused();
+              await expect(buttons.nth(1)).toHaveCSS("outline-style", "solid");
+              await page.keyboard.press("Escape");
+            }
+            else if (dismiss === "backdrop") await page.touchscreen.tap(8, 200);
+            else await buttons.last().tap();
+            await expect(dialog).toHaveCount(0);
+            await expect(opener).toBeFocused();
+            assert.equal(await position(), scroll);
+            assert.equal(await saved(), before);
+            assert.equal(page.url(), route);
+          }
+          const index = (key === "entryTimeStyle") === (theme === "dark") ? 0 : 1;
+          const otherValue = JSON.parse(before)?.[other] ?? (other === "categoryStyle" ? "popup" : "calendar");
+          await opener.tap();
+          await buttons.nth(index).tap();
+          const prefs = JSON.parse(await saved());
+          assert.equal(prefs[key], ids[index]);
+          assert.equal(prefs[other], otherValue);
+          await page.reload();
+          await expect(opener).toContainText(rows[index]);
+          await page.evaluate((theme) => document.documentElement.dataset.theme = theme, theme);
+        }
+      }
+      await page.setViewportSize({ width: 280, height: 180 });
+      const opener = page.getByRole("button", { name: /记账时间样式/ });
+      await opener.tap();
+      const dialog = page.getByRole("dialog", { name: "记账时间样式" });
+      const box = await dialog.boundingBox();
+      assert.ok(box.x >= 0 && box.x + box.width <= 280);
+      assert.ok(box.y >= 0 && box.y + box.height <= 180);
+      await dialog.getByRole("button", { name: "取消" }).tap();
+      await expect(opener).toBeFocused();
+      await page.setViewportSize({ width: 393, height: 852 });
+    }
     const fuzzy = page.getByRole("switch", { name: "金额支持模糊搜索" });
     await fuzzy.click();
     await page.reload();

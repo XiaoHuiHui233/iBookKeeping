@@ -297,11 +297,16 @@ for (const [i, key] of [
   pickers[i].props.onClick();
   await nextTick();
   assert.equal(dialog.open, true);
-  if (key === "minimumDecimals") {
-    assert.equal(dialog.props["aria-label"], "小数点位数");
-    assert.deepEqual(dialog.children.filter((e) => e.type === "button").map((e) => e.text.trim()),
-      ["不显示", "1位", "2位", "3位", "4位", "5位", "取消"]);
-  }
+  if (key === "minimumDecimals") assert.equal(dialog.props["aria-label"], "小数点位数");
+  const expectedRows = {
+    minimumDecimals: ["不显示", "1位", "2位", "3位", "4位", "5位", "取消"],
+    entryTimeStyle: ["时间轴样式", "日历样式", "取消"],
+    categoryStyle: ["弹窗样式", "原地展开", "取消"],
+  }[key];
+  if (expectedRows) assert.deepEqual(
+    dialog.children.filter((e) => e.type === "button").map((e) => e.text.trim()),
+    expectedRows,
+  );
   dialog.children
     .filter((e) => e.type === "button")
     .at(-1)
