@@ -1,7 +1,7 @@
 import { computed, shallowReactive, type ComputedRef } from "vue";
 
 export const choices = {
-  minimumDecimals: [0, 1, 2],
+  minimumDecimals: [0, 1, 2, 3, 4, 5],
   entryTimeStyle: ["calendar", "compact"],
   categoryStyle: ["popup", "inline"],
   homeButtonStyle: ["floating", "inline"],

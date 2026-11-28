@@ -192,6 +192,7 @@ function element(type, text = "") {
     type,
     text,
     props: {},
+    style: {},
     children: [],
     ownerDocument: document,
     classList: { add() {}, remove() {} },
@@ -296,6 +297,11 @@ for (const [i, key] of [
   pickers[i].props.onClick();
   await nextTick();
   assert.equal(dialog.open, true);
+  if (key === "minimumDecimals") {
+    assert.equal(dialog.props["aria-label"], "小数点位数");
+    assert.deepEqual(dialog.children.filter((e) => e.type === "button").map((e) => e.text.trim()),
+      ["不显示", "1位", "2位", "3位", "4位", "5位", "取消"]);
+  }
   dialog.children
     .filter((e) => e.type === "button")
     .at(-1)
@@ -316,15 +322,24 @@ for (const [i, key] of [
 }
 set("minimumDecimals", 0);
 set("groupThousands", false);
-assert.equal(ledgerFmt(120050, "CNY"), "1200.5");
-assert.equal(ledgerFmt(123, "CNY"), "1.23");
+assert.equal(ledgerFmt(120050, "CNY"), "1201");
+assert.equal(ledgerFmt(123, "CNY"), "1");
+assert.equal(ledgerFmt(-49, "CNY"), "0");
+assert.equal(ledgerFmt(-50, "CNY"), "-1");
+for (const digits of [1, 2, 3, 4, 5]) {
+  set("minimumDecimals", digits);
+  assert.equal(ledgerFmt(120050), "1200." + "5".padEnd(digits, "0"));
+}
+assert.equal(ledgerFmt(123.4567), "1.23457");
+assert.equal(mod.exports.fmt(120050, "CNY"), "1,200.50");
+assert.equal(mod.exports.fmt(120050, "JPY"), "1,201");
 owner.value = 8;
 assert.equal(prefs.value.minimumDecimals, 2);
 owner.value = 7;
 set("minimumDecimals", 2);
 set("groupThousands", true);
 assert.equal(ledgerFmt(120050, "CNY"), "1,200.50");
-assert.equal(ledgerFmt(-120000, "JPY"), "-1,200");
+assert.equal(ledgerFmt(-120000, "JPY"), "-1,200.00");
 const row = mount(LedgerRow, {
   event: { ...source, postings: [[3, -120050]] },
   active: false,
@@ -359,6 +374,7 @@ set("copyCurrentLocation", false);
 set("billFlags", false);
 set("expenseDiscount", false);
 set("rememberEntryType", true);
+set("minimumDecimals", 0);
 const original = structuredClone(source);
 function draft(row) {
   return copyDraft(row, 8, [account, { id: 5, currency: "USD" }], prefs.value);
@@ -384,6 +400,13 @@ set("minimumDecimals", 1);
 assert.deepEqual(JSON.parse(storage.get(storageKey)), { ...retained, minimumDecimals: 1 });
 assert.equal(storage.get("ibook.personalization.9"), '{"tabOrder":["assets"],"haptics":"bad","extra":1}');
 loadLegacy();
+for (const digits of [0, 1, 2, 5, 6]) {
+  const id = 100 + digits;
+  storage.set("ibook.personalization." + id, JSON.stringify({ minimumDecimals: digits, showSigns: false }));
+  const saved = fromDisk.usePersonalization(() => id).prefs.value;
+  assert.equal(saved.minimumDecimals, digits === 6 ? 2 : digits);
+  assert.equal(saved.showSigns, false);
+}
 const backing = globalThis.localStorage;
 globalThis.localStorage = {
   getItem() {
@@ -593,6 +616,8 @@ state.events.push(
   {
     ...source,
     id: 124,
+    date: mod.exports.day.value,
+    excludeStats: false,
     expense: 120050,
     discount: 0,
     note: "fraction",
@@ -609,6 +634,7 @@ state.events.push(
     postings: [[6, -120000]],
   },
 );
+set("minimumDecimals", 5);
 set("showSigns", true);
 set("notesFirst", false);
 set("copyCurrentLocation", false);
@@ -630,6 +656,12 @@ const click = async (pred) => {
 };
 const contents = (el) =>
   [String(el.text || ""), ...el.children.map(contents)].join("");
+const homeExpense = find((e) => e.type === "strong" && e.props["data-flow"] === "expense");
+assert.match(homeExpense.text, /1,200\.50000$/);
+set("minimumDecimals", 0);
+await settle();
+assert.match(homeExpense.text, /1,201$/);
+set("minimumDecimals", 5);
 const input = find((e) => e.props.type === "search");
 input.props["onUpdate:modelValue"]("样例备注");
 await settle();
@@ -644,8 +676,8 @@ await click((el) => el.props["aria-label"] === "完成");
 assert.equal(writes.length, beforeCopy + 1);
 assert.equal(writes.at(-1).data.discount, "1200.5");
 for (const [query, expected] of [
-  ["fraction", "-1,200.50"],
-  ["whole", "-1,200 JPY"],
+  ["fraction", "-1,200.50000"],
+  ["whole", "-1,200.00000 JPY"],
 ]) {
   find((e) => e.props.type === "search").props["onUpdate:modelValue"](query);
   await settle();
@@ -662,8 +694,8 @@ await click(
     String(el.parent?.props.class).includes("tabs"),
 );
 for (const [name, expected] of [
-  ["测试账户", "-1,200.50"],
-  ["测试日元", "-1,200"],
+  ["测试账户", "-1,200.50000"],
+  ["测试日元", "-1,200.00000"],
 ]) {
   const nameButton = find((e) => e.props["aria-label"] === name + "详情");
   assert.ok(contents(nameButton.parent.parent).includes(expected + " ›"));

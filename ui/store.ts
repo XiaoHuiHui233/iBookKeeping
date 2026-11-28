@@ -82,8 +82,8 @@ export const fmt = (n: number, code = "CNY") =>
     minimumFractionDigits: fractionDigits(code),
     maximumFractionDigits: fractionDigits(code),
   });
-export const ledgerFmt = (n: number, code = "CNY") =>
-  displayAmount(n,fractionDigits(code),personal.value);
+export const ledgerFmt = (n: number, _code = "CNY") =>
+  displayAmount(n, personal.value);
 export const names: Record<string, string> = {
   expense: "支出",
   income: "收入",

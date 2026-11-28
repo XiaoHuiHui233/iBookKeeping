@@ -1,9 +1,11 @@
 // Run against the independently built candidate passed as argv[2].
 import { chromium, expect } from "@playwright/test";
+import { mkdir } from "node:fs/promises";
 import { resolve, sep } from "node:path";
 import assert from "node:assert/strict";
 const dist = resolve(process.argv[2] || "/tmp/ibookkeeping-personal-dist");
 const browser = await chromium.launch({
+  chromiumSandbox: true,
   executablePath: process.env.REPORT_CHROMIUM,
 });
 try {
@@ -129,10 +131,37 @@ try {
     await expect(fuzzy).toBeChecked();
     const time = page.getByRole("switch", { name: /使用当前时间复制账单/ });
     await time.click();
-    const picker = page.getByRole("button", { name: /小数点最小位数/ });
+    const picker = page.getByRole("button", { name: /^小数点位数/ });
+    const dialog = page.getByRole("dialog", { name: "小数点位数", exact: true });
     await picker.click();
+    await expect(dialog.getByRole("button")).toHaveText([
+      "不显示", "1位", "2位", "3位", "4位", "5位", "取消",
+    ]);
+    if (phone) {
+      const box = await dialog.boundingBox();
+      for (const [key, value] of Object.entries({ x: 36.5, y: 230.5, width: 320, height: 416 }))
+        assert.ok(Math.abs(box[key] - value) <= 1, key + " " + box[key]);
+      const screenshotDir = process.env.PERSONALIZATION_SCREENSHOT_DIR;
+      if (screenshotDir) {
+        await mkdir(screenshotDir, { recursive: true });
+        await page.screenshot({ path: resolve(screenshotDir, "decimal-modal-phone.png") });
+      }
+    }
     await btn("取消").click();
-    await expect(picker).toContainText("2 位");
+    await expect(dialog).toBeHidden();
+    await expect(picker).toContainText("2位");
+    await picker.click();
+    await page.keyboard.press("Tab");
+    await page.keyboard.press("Escape");
+    await expect(dialog).toBeHidden();
+    await expect(picker).toBeFocused();
+    await expect(picker).toContainText("2位");
+    const choice = phone ? "不显示" : "5位";
+    await picker.click();
+    await btn(choice).click();
+    await page.reload();
+    await expect(picker).toContainText(choice);
+    await expect(fuzzy).toBeChecked();
     await btn("返回").click();
     await expect(page).toHaveURL(/#settings$/);
     await go("books");
@@ -140,8 +169,14 @@ try {
     const search = page.getByRole("searchbox");
     await search.fill("synthetic");
     const row = (id) => page.locator('[data-event-id="' + id + '"] .row');
-    await expect(row(3)).toContainText("-1,200.50");
-    await expect(row(2)).toContainText(/-1,200\s*JPY/);
+    const fractional = phone ? "-1,201" : "-1,200.50000";
+    const whole = phone ? "-1,200" : "-1,200.00000";
+    await expect(row(3)).toContainText(fractional);
+    await row(3).click();
+    await expect(page.locator(".detail-sheet .bookkeeping-number").first()).toHaveText(fractional);
+    await btn("关闭").click();
+    const jpyAmount = row(2).locator(".amount > span");
+    await expect(jpyAmount).toHaveText(new RegExp(`^${whole.replace(".", "\\.")}\\s*JPY$`));
     await row(1).click();
     await btn("复制账单").click();
     await expect(page.getByLabel("金额", { exact: true })).toHaveValue(
@@ -167,8 +202,8 @@ try {
       assert.equal(writes[0].data[key], v);
     await go("assets");
     for (const [name, amount] of [
-      ["CNY", "-1,200.50"],
-      ["JPY", "-1,200"],
+      ["CNY", fractional],
+      ["JPY", whole],
     ]) {
       const account = btn(name + "详情");
       await expect(

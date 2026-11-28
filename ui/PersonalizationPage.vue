@@ -18,7 +18,7 @@ function onScroll(event: Event) {
 type Key = keyof Personalization;
 const groups: [Key, string, string?][][] = [
   [
-    ["minimumDecimals", "小数点最小位数", "最小会显示的小数点位数"],
+    ["minimumDecimals", "小数点位数", "金额显示的小数位数"],
     ["groupThousands", "千分位符号"],
     ["showSigns", "显示金额正负号"],
   ],
@@ -75,7 +75,7 @@ const groups: [Key, string, string?][][] = [
   ],
 ];
 const labels: Record<keyof typeof choices, string[]> = {
-  minimumDecimals: ["0 位", "1 位", "2 位"],
+  minimumDecimals: ["不显示", "1位", "2位", "3位", "4位", "5位"],
   entryTimeStyle: ["日历样式", "紧凑样式"],
   categoryStyle: ["弹窗样式", "内嵌样式"],
   homeButtonStyle: ["浮动按钮", "内嵌按钮"],
@@ -154,6 +154,7 @@ function move(i: number, d: number) {
     </section>
     <dialog
       ref="picker"
+      :class="{ 'decimal-dialog': active === 'minimumDecimals' }"
       :aria-label="groups.flat().find((row) => row[0] === active)?.[1]"
       @keydown.esc.stop
       @click.self="picker?.close()"
@@ -341,6 +342,32 @@ dialog div {
 }
 dialog div button:first-child {
   margin-left: auto;
+}
+.decimal-dialog {
+  --safe-top: max(25px, env(safe-area-inset-top));
+  --safe-bottom: env(safe-area-inset-bottom);
+  inset: var(--safe-top) env(safe-area-inset-right) var(--safe-bottom) env(safe-area-inset-left);
+  margin: auto;
+  width: min(320px, calc(100% - 32px));
+  max-height: calc(100dvh - var(--safe-top) - var(--safe-bottom) - 16px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  border-radius: 36px;
+  background: color-mix(in srgb, var(--card) 80%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--text) 16%, transparent);
+  -webkit-backdrop-filter: blur(20px);
+  backdrop-filter: blur(20px);
+}
+.decimal-dialog[open] { display: grid; gap: 8px; }
+.decimal-dialog::backdrop { background: rgb(0 0 0 / 50%); }
+.decimal-dialog > button {
+  height: 48px;
+  margin: 0;
+  border: 0;
+  color: inherit;
+  background: color-mix(in srgb, var(--text) 14%, transparent);
+  font-size: 17px;
+  font-weight: 500;
 }
 @media (min-width: 960px) and (orientation: landscape) {
   .personalization-page {
