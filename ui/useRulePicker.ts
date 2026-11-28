@@ -1,3 +1,4 @@
+import { outsideDialog, showPickerModal } from "./surfaces/dialog";
 import { onBeforeUnmount, onMounted, ref } from "vue";
 
 export function useRulePicker(
@@ -20,21 +21,13 @@ export function useRulePicker(
     else back();
   }
   function backdrop(event: MouseEvent) {
-    if (event.target !== panel.value) return;
-    const rect = panel.value!.getBoundingClientRect();
-    if (
-      event.clientX < rect.left ||
-      event.clientX > rect.right ||
-      event.clientY < rect.top ||
-      event.clientY > rect.bottom
-    )
-      dismiss();
+    if (outsideDialog(event)) dismiss();
   }
   onMounted(() => {
     if (useHistory)
       history.pushState({ ...history.state, rulePicker: true }, "");
     if (useHistory) window.addEventListener("popstate", back);
-    panel.value?.showModal();
+    showPickerModal(panel.value);
   });
   onBeforeUnmount(() => window.removeEventListener("popstate", back));
   return { panel, dismiss, backdrop };

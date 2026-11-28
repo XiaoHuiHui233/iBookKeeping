@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useFormSurface } from "./surfaces/useFormSurface";
 import AmountCalculator from "./AmountCalculator.vue";
 import { billClock } from "./store";
 import { currencyLabel } from "./currencyCatalog";
@@ -17,7 +18,6 @@ import {
   ref,
   computed,
   watch,
-  onMounted,
   onBeforeUnmount,
   nextTick,
 } from "vue";
@@ -109,8 +109,8 @@ const needAccount = computed(() =>
   ),
 );
 const choosing = ref(props.action === "account" && !props.seed.loan);
-const page = ref<HTMLElement>();
 const backButton = ref<HTMLButtonElement>();
+const page = useFormSurface(keyboard, backButton);
 const previewPanel = ref<HTMLElement>();
 const origin = document.activeElement as HTMLElement | null;
 const templates = accountGroups.flatMap(group => group.items);
@@ -173,35 +173,13 @@ watch(preview, async (value) => {
   }
 });
 function keyboard(event: KeyboardEvent) {
-  if (document.querySelector("dialog.amount-sheet[open]")) return;
   if (event.key === "Escape") {
     event.preventDefault();
     event.stopImmediatePropagation();
     back();
   }
-  if (event.key !== "Tab") return;
-  const controls = Array.from(
-    page.value?.querySelectorAll<HTMLElement>(
-      "button:not(:disabled), input:not(:disabled), select:not(:disabled)",
-    ) || [],
-  );
-  const first = controls[0],
-    last = controls.at(-1);
-  if (event.shiftKey && document.activeElement === first) {
-    event.preventDefault();
-    last?.focus();
-  } else if (!event.shiftKey && document.activeElement === last) {
-    event.preventDefault();
-    first?.focus();
-  }
 }
-onMounted(() => {
-  if (["entry", "correct"].includes(props.action)) return;
-  window.addEventListener("keydown", keyboard, true);
-  backButton.value?.focus();
-});
 onBeforeUnmount(() => {
-  window.removeEventListener("keydown", keyboard, true);
   nextTick(() => origin?.focus());
 });
 async function submit() {

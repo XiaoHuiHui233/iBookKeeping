@@ -1,5 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from "vue";
+import ReorderHandle from "./surfaces/ReorderHandle.vue";
+import { moveRow, useReorderPointer } from "./surfaces/reorder";
 import CategorySymbol from "./CategorySymbol.vue";
 import type { Category } from "./categoryCatalog";
 import { reload, write } from "./store";
@@ -26,8 +28,8 @@ const order = computed(() =>
     ? preview.value.filter((key) => rows.value.has(key))
     : [...rows.value.keys()],
 );
-let pointer: number | undefined,
-  startY = 0,
+const pointer = useReorderPointer();
+let startY = 0,
   y = 0,
   frame = 0,
   moved = false;
@@ -39,9 +41,7 @@ function begin(key: string) {
 }
 function stopPointer() {
   cancelAnimationFrame(frame);
-  if (pointer !== undefined && list.value?.hasPointerCapture(pointer))
-    list.value.releasePointerCapture(pointer);
-  pointer = undefined;
+  pointer.release();
 }
 function cancel() {
   stopPointer();
@@ -51,8 +51,7 @@ function moveTo(index: number) {
   const keys = preview.value,
     from = keys.indexOf(active.value);
   index = Math.max(0, Math.min(index, keys.length - 1));
-  if (from < 0 || index === from) return;
-  keys.splice(index, 0, keys.splice(from, 1)[0]);
+  preview.value = moveRow(keys, from, index);
 }
 async function drop() {
   stopPointer();
@@ -102,15 +101,13 @@ function tick() {
   frame = requestAnimationFrame(tick);
 }
 function down(e: PointerEvent, key: string) {
-  if (active.value || saving.value || !e.isPrimary || e.button !== 0) return;
+  if (active.value || saving.value || !pointer.begin(e, list.value)) return;
   begin(key);
-  pointer = e.pointerId;
   startY = y = e.clientY;
   moved = false;
-  list.value!.setPointerCapture(pointer);
 }
 function move(e: PointerEvent) {
-  if (pointer !== e.pointerId) return;
+  if (!pointer.owns(e)) return;
   y = e.clientY;
   if (!moved && Math.abs(startY - y) >= 4) {
     moved = true;
@@ -119,7 +116,7 @@ function move(e: PointerEvent) {
   position(false);
 }
 function keydown(e: KeyboardEvent, key: string) {
-  if (saving.value || pointer !== undefined) return;
+  if (saving.value || pointer.active()) return;
   if (e.key === " " || e.key === "Enter") {
     e.preventDefault();
     if (e.repeat) return;
@@ -184,7 +181,7 @@ onBeforeUnmount(stopPointer);
       @pointermove="move"
       @pointerup="
         (e) => {
-          if (pointer === e.pointerId) {
+          if (pointer.owns(e)) {
             move(e);
             drop();
           }
@@ -192,12 +189,12 @@ onBeforeUnmount(stopPointer);
       "
       @pointercancel="
         (e) => {
-          if (pointer === e.pointerId) cancel();
+          if (pointer.owns(e)) cancel();
         }
       "
       @lostpointercapture="
         (e) => {
-          if (pointer === e.pointerId) cancel();
+          if (pointer.owns(e)) cancel();
         }
       "
     >
@@ -205,8 +202,8 @@ onBeforeUnmount(stopPointer);
         <CategorySymbol :path="key" :row="rows.get(key)" /><span>{{
           rows.get(key)?.name
         }}</span>
-        <button
-          :aria-label="'排序 ' + rows.get(key)?.name"
+        <ReorderHandle
+          :label="'排序 ' + rows.get(key)?.name"
           aria-describedby="sort-help"
           :aria-pressed="active === key"
           :aria-disabled="saving"
@@ -214,7 +211,7 @@ onBeforeUnmount(stopPointer);
           @keydown="keydown($event, key)"
         >
           <i aria-hidden="true" />
-        </button>
+        </ReorderHandle>
       </li>
     </ol>
   </dialog>
@@ -275,8 +272,8 @@ dialog.child-sort {
   background: transparent;
   color: inherit;
   border: 0;
-  cursor: pointer;
 }
+.child-sort header button { cursor: pointer; }
 .child-sort ol {
   overflow: auto;
   overscroll-behavior: contain;
@@ -317,9 +314,6 @@ dialog.child-sort {
   margin-left: auto;
   display: grid;
   place-items: center;
-  touch-action: none;
-  user-select: none;
-  cursor: grab;
 }
 .child-sort li.moving {
   background: light-dark(#e6e9ed, #343434);

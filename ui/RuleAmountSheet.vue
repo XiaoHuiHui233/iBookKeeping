@@ -2,7 +2,7 @@
 import { nextTick, onMounted, ref } from "vue";
 import { padRows, operators } from "./deviceAppearance";
 import { amount, rateResult, type RateKind } from "./amount";
-import { useRulePicker } from "./useRulePicker";
+import FieldSheet from "./surfaces/FieldSheet.vue";
 const props = defineProps<{
   value: string;
   saveBudget?: (value: string | null) => Promise<void>;
@@ -15,11 +15,7 @@ const props = defineProps<{
   hint?: string;
 }>();
 const emit = defineEmits<{ confirm: [value: string]; close: [] }>();
-const { panel, dismiss, backdrop } = useRulePicker(
-  () => emit("close"),
-  undefined,
-  !props.inline,
-);
+const sheet = ref<InstanceType<typeof FieldSheet>>();
 const expression = ref(String(props.value)),
   error = ref("");
 const input = ref<HTMLInputElement>();
@@ -100,7 +96,7 @@ async function finish() {
       saving.value = true;
       await props.saveBudget(value || null);
     } else emit("confirm", value);
-    if (panel.value?.open) dismiss();
+    if (sheet.value?.panel?.open) sheet.value.dismiss();
   } catch (e) {
     error.value = (e as Error).message;
   } finally {
@@ -109,18 +105,9 @@ async function finish() {
 }
 </script>
 <template>
-  <dialog
-    ref="panel"
-    class="rule-field-sheet amount-sheet"
-    :aria-label="title || (saveBudget ? '设置预算' : '请输入金额')"
-    @cancel.prevent="dismiss"
-    @click="backdrop"
-  >
-    <div class="field-bar">
-      <button type="button" aria-label="关闭" @click="dismiss">×</button
-      ><strong>{{ title || (saveBudget ? "设置预算" : "请输入金额") }}</strong
-      ><button type="button" @click="finish">完成</button>
-    </div>
+  <FieldSheet ref="sheet" class="amount-sheet" :inline="inline"
+    :title="title || (saveBudget ? '设置预算' : '请输入金额')" @close="emit('close')">
+    <template #action><button type="button" @click="finish">完成</button></template>
     <div class="amount-display">
       <input
         autofocus
@@ -167,5 +154,5 @@ async function finish() {
         </button>
       </template>
     </div>
-  </dialog>
+  </FieldSheet>
 </template>

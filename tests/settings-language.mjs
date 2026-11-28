@@ -57,6 +57,8 @@ try {
     const panel = await box(dialog), first = await box(dialog.getByRole('button').first());
     near(panel.width,320); near(panel.height,304); near(panel.x+panel.width/2,196.5); near(panel.y+panel.height/2,426);
     near(first.height,48); near(first.width,288); near(first.y-panel.y,16);
+    await page.touchscreen.tap(Math.ceil(panel.x + panel.width / 2), Math.ceil(panel.y + 6));
+    await expect(dialog).toBeVisible();
     const historyLength = await page.evaluate(()=>history.length);
     await dialog.getByRole('button',{name:'取消',exact:true}).tap();
     await expect(dialog).toBeHidden();

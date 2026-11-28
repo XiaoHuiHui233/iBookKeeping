@@ -21,7 +21,6 @@ import Amount from "./RuleAmountSheet.vue";
 import DatePicker from "./RuleDateDialog.vue";
 import Catalog from "./RuleCatalogSheet.vue";
 import Currency from "./RuleCurrencySheet.vue";
-import "./rule-field-sheets.css";
 import { useRulePicker } from "./useRulePicker";
 import Picker from "./InstallmentPicker.vue";
 const props = defineProps<{ mode: string; plan?: Row }>();

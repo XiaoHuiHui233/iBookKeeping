@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useSurfacePlacement } from "./surfaces/placement";
 import { computed, nextTick, onMounted, onBeforeUnmount, ref } from "vue";
 import {
   catalog,
@@ -9,6 +10,8 @@ import {
   type Tag,
   type TagChange,
 } from "./tagCatalog";
+import ReorderHandle from "./surfaces/ReorderHandle.vue";
+import { moveRow, useReorderPointer } from "./surfaces/reorder";
 import { reload, write } from "./store";
 const props = defineProps<{ owner: number; book: number }>();
 const emit = defineEmits<{ back: []; changed: [change: TagChange] }>();
@@ -50,15 +53,7 @@ function viewport() {
     ? Math.max(0, window.innerHeight - v.height - v.offsetTop)
     : 0;
 }
-onMounted(() => {
-  viewport();
-  visualViewport?.addEventListener("resize", viewport);
-  visualViewport?.addEventListener("scroll", viewport);
-});
-onBeforeUnmount(() => {
-  visualViewport?.removeEventListener("resize", viewport);
-  visualViewport?.removeEventListener("scroll", viewport);
-});
+useSurfacePlacement(viewport, "keyboard");
 let mounted = true;
 onBeforeUnmount(() => {
   mounted = false;
@@ -85,6 +80,8 @@ function popLayer(event: PopStateEvent) {
   }
   if (mode.value) clearDialog();
   else {
+    pointer.release();
+    dragging.value = null;
     page.value = "";
     error.value = "";
   }
@@ -139,12 +136,18 @@ function sort() {
   page.value = "sort";
 }
 function move(from: number, to: number) {
-  if (to < 0 || to >= order.value.length || from === to) return;
-  order.value.splice(to, 0, order.value.splice(from, 1)[0]);
+  order.value = moveRow(order.value, from, to);
 }
 const dragging = ref<number | null>(null);
+const sortList = ref<HTMLElement>();
+const pointer = useReorderPointer();
+function endDrag(event: PointerEvent) {
+  if (!pointer.owns(event)) return;
+  pointer.release();
+  dragging.value = null;
+}
 function drag(e: PointerEvent) {
-  if (dragging.value === null) return;
+  if (!pointer.owns(e) || dragging.value === null) return;
   const el = document
     .elementFromPoint(e.clientX, e.clientY)
     ?.closest<HTMLElement>("[data-sort]");
@@ -222,25 +225,18 @@ function fold(id: number) {
       </button>
     </header>
     <p v-if="error && !mode" role="alert">{{ error }}</p>
-    <div v-if="page === 'sort'" class="tm-sort">
+    <div v-if="page === 'sort'" ref="sortList" class="tm-sort"
+      @pointermove="drag" @pointerup="endDrag" @pointercancel="endDrag" @lostpointercapture="endDrag">
       <div v-for="(g, i) in order" :key="g.id" :data-sort="i">
         {{ g.name
-        }}<button
-          :aria-label="'移动' + g.name"
+        }}<ReorderHandle
+          :label="'移动' + g.name"
           @keydown.up.prevent="move(i, i - 1)"
           @keydown.down.prevent="move(i, i + 1)"
-          @pointerdown="
-            dragging = g.id;
-            ($event.currentTarget as HTMLElement).setPointerCapture(
-              $event.pointerId,
-            );
-          "
-          @pointermove="drag"
-          @pointerup="dragging = null"
-          @pointercancel="dragging = null"
+          @pointerdown="pointer.begin($event, sortList) && (dragging = g.id)"
         >
           ☰
-        </button>
+        </ReorderHandle>
       </div>
     </div>
     <div v-else-if="page === 'archive'" class="tm-scroll">

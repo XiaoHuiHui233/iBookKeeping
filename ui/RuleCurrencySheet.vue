@@ -2,25 +2,14 @@
 import CurrencyFlag from "./CurrencyFlag.vue";
 import { currencyRows,useQuotes } from "./currencyCatalog";
 import { currencies, fxPrefs, today } from "./store";
-import { useRulePicker } from "./useRulePicker";
+import FieldSheet from "./surfaces/FieldSheet.vue";
 const props = defineProps<{ value: string; locked: boolean; owner:number; date?:string }>();
 const emit = defineEmits<{ confirm: [value: string]; close: [] }>();
-const { panel, dismiss, backdrop } = useRulePicker(() => emit("close"));
 const { rows:quotes,error }=useQuotes(()=>props.owner,()=>fxPrefs.value.base,()=>props.date || today());
 const rows=currencyRows(()=>[...new Set([...currencies.value,...(props.value?[props.value]:[])])],quotes);
 </script>
 <template>
-  <dialog
-    ref="panel"
-    class="rule-field-sheet currency-sheet"
-    aria-label="选择货币"
-    @cancel.prevent="dismiss"
-    @click="backdrop"
-  >
-    <div class="field-bar">
-      <button aria-label="关闭" @click="dismiss">×</button
-      ><strong>选择货币</strong>
-    </div>
+  <FieldSheet class="currency-sheet" title="选择货币" @close="emit('close')" v-slot="{ dismiss }">
     <p v-if="error" role="alert">{{ error }}</p><p>汇率根据本位币显示</p>
     <div class="currency-list">
       <button
@@ -42,5 +31,5 @@ const rows=currencyRows(()=>[...new Set([...currencies.value,...(props.value?[pr
         >
       </button>
     </div>
-  </dialog>
+  </FieldSheet>
 </template>

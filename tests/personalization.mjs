@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { build } from "esbuild";
 import { parse, compileScript } from "@vue/compiler-sfc";
-import { createRenderer, nextTick, ref } from "vue";
+import { createRenderer, nextTick, ref, h, markRaw } from "vue";
 const storage = new Map();
 globalThis.localStorage = {
   getItem: (k) => storage.get(k) ?? null,
@@ -139,7 +139,12 @@ const bundle = await build({
     resolveDir: process.cwd(),
     contents: `
  export * from './ui/store';export * from './ui/personalLedger';export * from './ui/personalization';
+ export {useFormSurface} from './ui/surfaces/useFormSurface';
+ export {default as FieldSheet} from './ui/surfaces/FieldSheet.vue';
  export {default as App} from './ui/App.vue';
+ export {default as BillSort} from './ui/RuleBillSortMenu.vue';
+ export {default as Tags} from './ui/TagManagement.vue';
+ export {default as ChildSort} from './ui/ChildCategorySort.vue';
  export {default as Page} from './ui/PersonalizationPage.vue';
  export {default as Entry} from './ui/EntrySheet.vue';
  export {default as LedgerRow} from './ui/LedgerRow.vue';
@@ -188,7 +193,7 @@ Object.assign(s, state);
 book.value = 8;
 profileId.value = 7;
 function element(type, text = "") {
-  return {
+  return markRaw({
     type,
     text,
     props: {},
@@ -214,7 +219,7 @@ function element(type, text = "") {
     querySelector() {
       return null;
     },
-  };
+  });
 }
 function remove(el) {
   if (el.parent) {
@@ -303,6 +308,8 @@ for (const [i, key] of [
     minimumDecimals: ["不显示", "1位", "2位", "3位", "4位", "5位", "取消"],
     entryTimeStyle: ["时间轴样式", "日历样式", "取消"],
     categoryStyle: ["弹窗样式", "原地展开", "取消"],
+    homeButtonStyle: ["浮动按钮", "放置底栏", "取消"],
+    entryOptionsStyle: ["简洁样式", "标准样式", "取消"],
   }[key];
   if (expectedRows) assert.deepEqual(
     dialog.children.filter((e) => e.type === "button").map((e) => e.text.trim()),
@@ -405,6 +412,13 @@ set("minimumDecimals", 1);
 assert.deepEqual(JSON.parse(storage.get(storageKey)), { ...retained, minimumDecimals: 1 });
 assert.equal(storage.get("ibook.personalization.9"), '{"tabOrder":["assets"],"haptics":"bad","extra":1}');
 loadLegacy();
+storage.set("ibook.personalization.107", JSON.stringify({
+  homeButtonStyle: "separate", minimumDecimals: 0, entryOptionsStyle: "compact",
+}));
+const legacyHome = fromDisk.usePersonalization(() => 107).prefs.value;
+assert.equal(legacyHome.homeButtonStyle, "floating");
+assert.equal(legacyHome.minimumDecimals, 0);
+assert.equal(legacyHome.entryOptionsStyle, "compact");
 for (const digits of [0, 1, 2, 5, 6]) {
   const id = 100 + digits;
   storage.set("ibook.personalization." + id, JSON.stringify({ minimumDecimals: digits, showSigns: false }));
@@ -767,3 +781,121 @@ application.unmount();
 console.log(
   "Application copy, account detail and currency balance checks passed.",
 );
+
+// Two different sort interactions. Only confirming a moved category writes.
+const beforeSort = writes.length;
+const selectedSort = [];
+let backs = 0;
+history.back = () => { backs++; };
+const menu = mount(mod.exports.BillSort, {
+  anchor: { getBoundingClientRect: () => ({ right: 100, bottom: 80 }) },
+  field: "time", direction: "desc",
+  onSelect: (...args) => selectedSort.push(args),
+});
+const sortButtons = () => menu.all().filter(el => el.type === "button");
+await sortButtons()[1].props.onClick();
+assert.deepEqual(selectedSort, []);
+assert.equal(backs, 0);
+sortButtons()[0].props.onClick();
+assert.deepEqual(selectedSort, [["amount", "asc"]]);
+assert.equal(backs, 1);
+menu.unmount();
+assert.equal(writes.length, beforeSort);
+
+globalThis.cancelAnimationFrame = clearImmediate;
+const categories = mount(mod.exports.ChildSort, {
+  title: "排序", siblings: ["a", "b"].map(name => [name, { name }]),
+  parent: "fixture", owner: 7, book: 8, operation: "expense",
+});
+const grip = categories.all().find(el => el.props["aria-label"] === "排序 a");
+grip.scrollIntoView = () => {};
+const key = async key => {
+  grip.props.onKeydown({ key, currentTarget: grip, preventDefault() {} });
+  await nextTick();
+};
+await key("Enter");
+await key("End");
+assert.equal(writes.length, beforeSort);
+await key("Tab");
+await key("Enter");
+await key("Enter");
+assert.equal(writes.length, beforeSort);
+await key("Enter");
+await key("ArrowDown");
+await key("Enter");
+await settle();
+assert.equal(writes.length, beforeSort + 1);
+assert.equal(writes.at(-1).action, "category");
+assert.deepEqual(writes.at(-1).data.expectedOrder, ["a", "b"]);
+assert.deepEqual(writes.at(-1).data.siblingOrder, ["b", "a"]);
+categories.unmount();
+console.log("Sort condition selection and category reorder checks passed.");
+
+s.tagCatalogs = { 8: { enabled: true, version: "fixture", tags: [],
+  groups: [{ id: 1, name: "甲" }, { id: 2, name: "乙" }] } };
+const tags = mount(mod.exports.Tags, { owner: 7, book: 8 });
+const tagButton = label => tags.all().find(el => el.type === "button" &&
+  (el.props["aria-label"] === label || el.text === label));
+await tagButton("甲操作").props.onClick();
+tagButton("排序").props.onClick();
+await nextTick();
+const tagWrites = writes.length;
+const tagGrip = tagButton("移动甲");
+for (const handler of [].concat(tagGrip.props.onKeydown))
+  handler({ key: "ArrowDown", preventDefault() {} });
+await nextTick();
+assert.equal(writes.length, tagWrites);
+await tagButton("保存排序").props.onClick();
+assert.equal(writes.length, tagWrites + 1);
+assert.deepEqual(writes.at(-1).data.order, [2, 1]);
+assert.equal(writes.at(-1).data.version, "fixture");
+tags.unmount();
+console.log("Tag reorder stays in draft until explicitly saved.");
+
+// Exercise the capture listener with and without selector support.
+for (const supportsModal of [true, false]) {
+  const handled = [];
+  let capture;
+  const add = window.addEventListener;
+  window.addEventListener = (name, fn, ...args) => {
+    if (name === "keydown") capture = fn;
+    add(name, fn, ...args);
+  };
+  const form = mount({ setup() {
+    const root = mod.exports.useFormSurface(event => handled.push(event.key));
+    return () => h("section", { ref: root });
+  } });
+  window.addEventListener = add;
+  const nonmodal = element("dialog");
+  nonmodal.open = true;
+  let modal;
+  document.querySelector = selector => {
+    assert.equal(selector, "dialog:modal");
+    if (!supportsModal) throw new DOMException("Unsupported selector", "SyntaxError");
+    return modal?.open ? modal : null;
+  };
+  document.querySelectorAll = selector => {
+    assert.equal(selector, "dialog[open]");
+    return [nonmodal, ...(modal?.open ? [modal] : [])];
+  };
+  let focused;
+  const controls = [0, 1].map(i => ({
+    getClientRects: () => [1], closest: () => null, focus() { focused = i; }
+  }));
+  form.all().find(el => el.type === "section").querySelectorAll = () => controls;
+  document.activeElement = controls[1];
+  const key = key => capture({ key, preventDefault() {} });
+  key("7"); key("Tab");
+  assert.equal(focused, 0);
+  focused = undefined;
+  const sheet = mount(mod.exports.FieldSheet, { title: "金额", inline: true });
+  modal = sheet.all().find(el => el.type === "dialog");
+  key("7"); key("Escape"); key("Tab");
+  assert.deepEqual(handled, ["7"]);
+  assert.equal(focused, undefined);
+  modal.close();
+  key("Escape");
+  assert.deepEqual(handled, ["7", "Escape"]);
+  sheet.unmount();
+  form.unmount();
+}

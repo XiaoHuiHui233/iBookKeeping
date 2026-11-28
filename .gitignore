@@ -1,8 +1,8 @@
 *
 !/dist/
-!/dist/assets/BillMap-BRXRuyQ8.js
-!/dist/assets/index-D2wjyg6D.css
-!/dist/assets/index-rj2zXe2s.js
+!/dist/assets/BillMap-DZtn4j34.js
+!/dist/assets/index-C2w8qpOo.css
+!/dist/assets/index-DOa7qf3g.js
 !/dist/assets/
 !/dist/category-art/
 !/dist/category-art/color/
@@ -6262,3 +6262,14 @@
 !/ui/PersonalizationPage.vue
 !/ui/personalLedger.ts
 !/ui/personalization.ts
+!/docs/
+!/ui/surfaces/
+!/docs/ui-surfaces.md
+!/ui/surfaces/ChoiceDialog.vue
+!/ui/surfaces/FieldSheet.vue
+!/ui/surfaces/InlineFormPanel.vue
+!/ui/surfaces/ReorderHandle.vue
+!/ui/surfaces/dialog.ts
+!/ui/surfaces/placement.ts
+!/ui/surfaces/reorder.ts
+!/ui/surfaces/useFormSurface.ts
