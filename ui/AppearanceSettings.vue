@@ -4,7 +4,6 @@ import { appearance } from "./appearance";
 import { choices, fonts } from "./appearanceOptions";
 import { choose, prefs } from "./deviceAppearance";
 import { translate as t } from "./settingsMenu";
-import { appBase } from "./appBase";
 import Icon from "./Icon.vue";
 const props = defineProps<{ keyboard: boolean }>();
 const emit = defineEmits<{ keyboard: []; back: [] }>();
@@ -15,7 +14,6 @@ const labels = {
   palette: "收支配色",
   bills: "账单金额颜色",
   icons: "分类统计图标颜色",
-  appIcon: "主屏幕图标更换",
   calendar: "收支日历样式",
   size: "键盘大小",
   order: "数字顺序",
@@ -32,7 +30,6 @@ const cards = computed<Key[][]>(() =>
         ["font"],
         ["palette", "bills"],
         ["icons"],
-        ["appIcon"],
         ["calendar"],
       ],
 );
@@ -146,13 +143,7 @@ function backdrop(e: MouseEvent) {
           </button>
         </div></template
       >
-      <template v-else
-        ><template v-if="active === 'appIcon'"
-          ><img :src="appBase + 'icon-192.png'" alt="iBookKeeping" />
-          <p>
-            {{ t("安装或重新安装时，主屏幕图标由浏览器和系统决定。") }}
-          </p></template
-        >
+      <template v-else>
         <button v-for="value in options" @click="commit(value)">
           {{ t(value) }}</button><button @click="close">
           {{ t("取消") }}
@@ -274,11 +265,6 @@ input:checked:before {
 }
 .language-dialog button:focus-visible {
   outline-color: currentColor;
-}
-.language-dialog img {
-  width: 72px;
-  margin: auto;
-  border-radius: 16px;
 }
 .font-sheet {
   position: fixed;
