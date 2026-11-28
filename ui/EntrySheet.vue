@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import InlineFormPanel from "./surfaces/InlineFormPanel.vue";
+import { useFormSurface } from "./surfaces/useFormSurface";
 import AmountCalculator from "./AmountCalculator.vue";
 import { catalog as tagCatalog } from "./tagCatalog";
 import { currencyLabel, converted, entryCurrency, useQuotes } from "./currencyCatalog";
@@ -103,7 +105,7 @@ const transferTitle = computed(() => {
     ? draftTransferTitle(target.value, source.value)
     : draftTransferTitle(source.value, target.value);
 });
-const sheet = ref<HTMLElement>();
+const sheet = useFormSurface(keyboard, undefined, () => !!tool.value || managing.value || pickingCategory.value);
 const fees = reactive({ expense: "", transfer: "", income: "" });
 if (prefilled) fees[mode.value] = seed.fee || "";
 watch([source, target], () => {
@@ -161,7 +163,7 @@ function switchMode(m: Mode) {
   panel.value = "";
   message.value = "";
 }
-async function openPanel(name: string) {
+function openPanel(name: string) {
   if (name === "位置") captureGeneration++;
   opener = document.activeElement as HTMLElement;
   if (["账户","转入账户","转出账户","标记","标签","位置","图片"].includes(name)) {
@@ -170,12 +172,6 @@ async function openPanel(name: string) {
     return;
   }
   panel.value = name;
-  await nextTick();
-  sheet.value
-    ?.querySelector<HTMLElement>(
-      ".entry-options input,.entry-options select,.entry-options button",
-    )
-    ?.focus();
 }
 async function hidePanel() {
   panel.value = "";
@@ -216,31 +212,6 @@ function press(k: string) {
   expression.value += k;
 }
 function keyboard(e: KeyboardEvent) {
-  if (document.querySelector("dialog.amount-sheet[open]")) return;
-  if (tool.value || managing.value || pickingCategory.value) return;
-  if (e.defaultPrevented || e.isComposing) return;
-  if (e.key === "Tab") {
-    const controls = Array.from(
-      sheet.value?.querySelectorAll<HTMLElement>(
-        "button:not(:disabled),input:not(:disabled),select:not(:disabled),[tabindex='0']",
-      ) || [],
-    ).filter((el) => el.getClientRects().length && !el.closest("[inert]"));
-    const first = controls[0],
-      last = controls.at(-1);
-    if (
-      e.shiftKey &&
-      (document.activeElement === first ||
-        document.activeElement === sheet.value)
-    ) {
-      e.preventDefault();
-      last?.focus();
-    }
-    if (!e.shiftKey && document.activeElement === last) {
-      e.preventDefault();
-      first?.focus();
-    }
-    return;
-  }
   if (e.key === "Escape") {
     e.preventDefault();
     e.stopImmediatePropagation();
@@ -308,13 +279,10 @@ watch(locationPreferences, prefs => {
 onMounted(() => {
   draftOpen = true;
   captureDraftLocation();
-  window.addEventListener("keydown", keyboard, true);
-  sheet.value?.focus();
 });
 onBeforeUnmount(() => {
   draftOpen = false;
   captureGeneration++;
-  window.removeEventListener("keydown", keyboard, true);
 });
 function draftAmount() {
   if (editing && expression.value === seed.amount) return seed.amount;
@@ -537,10 +505,7 @@ async function save(again: boolean) {
         </button>
       </header>
       <main class="entry-scroll" :inert="locked">
-        <section v-if="panel" class="entry-options" :aria-label="panel">
-          <header>
-            <strong>{{ panel }}</strong><button @click="hidePanel">收起</button>
-          </header>
+        <InlineFormPanel v-if="panel" :title="panel" @collapse="hidePanel">
           <label v-if="panel === '报销'"
             ><input type="checkbox" v-model="claim" />待报销</label
           >
@@ -570,7 +535,7 @@ async function save(again: boolean) {
               </select></label
             ></template
           >
-        </section>
+        </InlineFormPanel>
         <EntryCategories
           v-else-if="mode !== 'transfer'"
           :inline="prefs.categoryStyle==='inline'" :hide-roots="prefs.hideRootCategories" :operation="mode" :book="f.book" :allow-manage="savingTemplate || !editing"

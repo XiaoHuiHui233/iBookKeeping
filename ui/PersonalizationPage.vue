@@ -7,6 +7,10 @@ import {
   type Tab,
 } from "./personalization";
 import { translate as t } from "./settingsMenu";
+import type { ChoiceDialogHandle } from "./surfaces/dialog";
+import ChoiceDialog from "./surfaces/ChoiceDialog.vue";
+import ReorderHandle from "./surfaces/ReorderHandle.vue";
+import { moveRow, useReorderPointer } from "./surfaces/reorder";
 import Icon from "./Icon.vue";
 const props = defineProps<{ owner: number; sorting?: boolean }>();
 const emit = defineEmits(["back", "sort"]);
@@ -98,12 +102,12 @@ const icons: Record<Tab, string> = {
   savings: "savingsDrop",
   reports: "bars",
 };
-const picker = ref<HTMLDialogElement>();
+const picker = ref<ChoiceDialogHandle>();
 const active = ref<keyof typeof choices>("homeButtonStyle");
 const glassPicker = computed(() => active.value === "homeButtonStyle" || active.value === "entryOptionsStyle");
 const sortTrigger = ref<HTMLButtonElement>();
 const sortBack = ref<HTMLButtonElement>();
-let opener: HTMLButtonElement | undefined;
+
 let scrollBeforeSort = 0;
 const settings = ref<HTMLElement>();
 let restoreSortFocus = false;
@@ -118,14 +122,10 @@ async function open(key: Key, event?: MouseEvent) {
     emit("sort");
     return;
   }
-  opener = event?.currentTarget as HTMLButtonElement | undefined;
+  const opener = event?.currentTarget as HTMLButtonElement | undefined;
   active.value = key as keyof typeof choices;
   await nextTick();
-  picker.value?.showModal();
-}
-function restoreFocus() {
-  opener?.focus({ preventScroll: true });
-  opener = undefined;
+  picker.value?.open(opener);
 }
 function optionLabel(key: keyof typeof choices, value: string | number) {
   if (key === "entryTimeStyle") return styleLabels[key][value as Personalization["entryTimeStyle"]];
@@ -138,42 +138,33 @@ function current(key: Key) {
   return optionLabel(k, prefs.value[k]);
 }
 const sortList = ref<HTMLUListElement>();
-const drag = ref<{ pointer: number; tab: Tab; order: Tab[] }>();
+const drag = ref<{ tab: Tab; order: Tab[] }>();
 const order = computed(() => drag.value?.order ?? prefs.value.tabOrder);
-function moved(tabs: Tab[], tab: Tab, to: number) {
-  const from = tabs.indexOf(tab);
-  if (to < 0 || to >= tabs.length || from === to) return tabs;
-  const next = [...tabs];
-  next.splice(from, 1);
-  next.splice(to, 0, tab);
-  return next;
-}
+const pointer = useReorderPointer();
 function startSort(event: PointerEvent, tab: Tab) {
-  if (drag.value || !event.isPrimary || event.button !== 0 || !sortList.value) return;
+  if (drag.value || !pointer.begin(event, sortList.value)) return;
   event.preventDefault();
-  sortList.value.setPointerCapture(event.pointerId);
-  drag.value = { pointer: event.pointerId, tab, order: [...prefs.value.tabOrder] };
+  drag.value = { tab, order: [...prefs.value.tabOrder] };
 }
 function moveSort(event: PointerEvent) {
-  if (drag.value?.pointer !== event.pointerId || !sortList.value) return;
+  if (!drag.value || !pointer.owns(event) || !sortList.value) return;
   const rows = Array.from(sortList.value.children);
   const to = rows.findIndex((row) => event.clientY < row.getBoundingClientRect().bottom);
-  drag.value.order = moved(drag.value.order, drag.value.tab, to < 0 ? rows.length - 1 : to);
+  drag.value.order = moveRow(drag.value.order, drag.value.order.indexOf(drag.value.tab), to < 0 ? rows.length - 1 : to);
 }
 function endSort(event?: PointerEvent) {
   const current = drag.value;
-  if (!current || (event && event.pointerId !== current.pointer)) return;
+  if (!current || (event && !pointer.owns(event))) return;
   drag.value = undefined;
   if (event?.type === "pointerup" && current.order.some((tab, i) => tab !== prefs.value.tabOrder[i]))
     set("tabOrder", current.order);
-  if (sortList.value?.hasPointerCapture(current.pointer))
-    sortList.value.releasePointerCapture(current.pointer);
+  pointer.release();
 }
 async function sortKey(event: KeyboardEvent, tab: Tab) {
   if (drag.value || !["ArrowUp", "ArrowDown"].includes(event.key)) return;
   event.preventDefault();
   const list = prefs.value.tabOrder;
-  const next = moved(list, tab, list.indexOf(tab) + (event.key === "ArrowUp" ? -1 : 1));
+  const next = moveRow(list, list.indexOf(tab), list.indexOf(tab) + (event.key === "ArrowUp" ? -1 : 1));
   if (next === list) return;
   const grip = event.currentTarget as HTMLButtonElement;
   set("tabOrder", next);
@@ -235,22 +226,12 @@ watch(() => props.sorting, async (sorting) => {
         </span>
       </button>
     </section>
-    <dialog
-      ref="picker"
+    <ChoiceDialog ref="picker"
       :class="{ 'decimal-dialog': active === 'minimumDecimals', 'language-dialog': glassPicker || isStyle(active), 'personal-glass-picker': glassPicker }"
-      :aria-label="groups.flat().find((row) => row[0] === active)?.[1]"
-      @keydown.esc.stop
-      @close="restoreFocus"
-      @click.self="picker?.close()"
-    >
-      <button
-        v-for="v in choices[active]"
-        :key="v"
-        :aria-pressed="prefs[active] === v"
-        @click="set(active, v); picker?.close()"
-      >{{ optionLabel(active, v) }}</button>
-      <button @click="picker?.close()">{{ t("取消") }}</button>
-    </dialog>
+      :aria-label="groups.flat().find(row => row[0] === active)?.[1]"
+      :options="choices[active] as readonly (string | number)[]" :selected="prefs[active]"
+      :label="v => optionLabel(active, v)" :cancel-label="t('取消')" dismiss-padding
+      @select="v => set(active, v as typeof prefs[typeof active])"/>
   </main>
   <main v-if="sorting" class="personalization-page personal-tab-order"
     @keydown.esc="drag && ($event.stopPropagation(), endSort())">
@@ -265,12 +246,12 @@ watch(() => props.sorting, async (sorting) => {
       <li v-for="(tab, index) in order" :key="tab" class="personal-tab-row" :class="{ dragging: drag?.tab === tab }">
         <span class="personal-tab-icon" :class="{ solid: tab !== 'books' }"><Icon :name="icons[tab]" :size="20" /></span>
         <span class="personal-tab-name">{{ t(names[tab]) }}</span>
-        <button class="personal-tab-grip" type="button" :aria-label="`调整${t(names[tab])}，第${index + 1}项`"
+        <ReorderHandle class="personal-tab-grip" :label="`调整${t(names[tab])}，第${index + 1}项`"
           aria-keyshortcuts="ArrowUp ArrowDown" @pointerdown="startSort($event, tab)" @keydown="sortKey($event, tab)">
           <svg width="22" height="14" viewBox="0 0 22 14" fill="none" aria-hidden="true">
             <path d="M1 2h20M1 7h20M1 12h20" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
           </svg>
-        </button>
+        </ReorderHandle>
       </li>
     </ul>
   </main>
@@ -403,7 +384,7 @@ dialog:where(:not(.language-dialog)) {
   padding: 16px;
 }
 dialog:where(:not(.language-dialog))::backdrop { background: rgb(0 0 0 / 47%); }
-dialog:where(:not(.language-dialog)) > button {
+dialog:where(:not(.language-dialog)) > :deep(button) {
   display: block;
   width: 100%;
   margin: 5px 0;
@@ -469,8 +450,6 @@ dialog:where(:not(.language-dialog)) > button {
   border: 0;
   background: transparent;
   color: #626166;
-  touch-action: none;
-  cursor: grab;
   -webkit-tap-highlight-color: transparent;
 }
 .decimal-dialog {
@@ -490,7 +469,7 @@ dialog:where(:not(.language-dialog)) > button {
 }
 .decimal-dialog[open] { display: grid; gap: 8px; }
 .decimal-dialog::backdrop { background: rgb(0 0 0 / 50%); }
-.decimal-dialog > button {
+.decimal-dialog > :deep(button) {
   height: 48px;
   margin: 0;
   border: 0;

@@ -4,6 +4,9 @@ import { appearance } from "./appearance";
 import { choices, fonts } from "./appearanceOptions";
 import { choose, prefs } from "./deviceAppearance";
 import { translate as t } from "./settingsMenu";
+import type { ChoiceDialogHandle } from "./surfaces/dialog";
+import ChoiceDialog from "./surfaces/ChoiceDialog.vue";
+import { outsideDialog, cycleFocus } from "./surfaces/dialog";
 import Icon from "./Icon.vue";
 const props = defineProps<{ keyboard: boolean }>();
 const emit = defineEmits<{ keyboard: []; back: [] }>();
@@ -37,6 +40,7 @@ const themes = { system: "跟随系统", light: "浅色模式", dark: "深色模
 const active = ref<Key>("theme"),
   dialog = ref<HTMLDialogElement>(),
   draft = ref("");
+const picker = ref<ChoiceDialogHandle>();
 let trigger: HTMLElement | null;
 function summary(key: Key) {
   if (key === "theme")
@@ -55,7 +59,8 @@ async function open(key: Key, event: MouseEvent) {
   draft.value = prefs.value.font;
   trigger = event.currentTarget as HTMLElement;
   await nextTick();
-  dialog.value?.showModal();
+  if (key === "font") dialog.value?.showModal();
+  else picker.value?.open(trigger);
 }
 function close() {
   dialog.value?.close();
@@ -66,28 +71,7 @@ function commit(value: string) {
     appearance.value =
       Object.keys(themes)[Object.values(themes).indexOf(value)];
   } else choose(active.value as keyof typeof choices, value);
-  close();
-}
-function cycleFocus(event: KeyboardEvent) {
-  const buttons = dialog.value?.querySelectorAll("button");
-  if (!buttons?.length) return;
-  const first = buttons[0],
-    last = buttons[buttons.length - 1];
-  if (document.activeElement === (event.shiftKey ? first : last)) {
-    event.preventDefault();
-    (event.shiftKey ? last : first).focus();
-  }
-}
-function backdrop(e: MouseEvent) {
-  if (e.target !== dialog.value) return;
-  const r = dialog.value!.getBoundingClientRect();
-  if (
-    e.clientX < r.left ||
-    e.clientX > r.right ||
-    e.clientY < r.top ||
-    e.clientY > r.bottom
-  )
-    close();
+  if (active.value === "font") close();
 }
 </script>
 <template>
@@ -118,37 +102,32 @@ function backdrop(e: MouseEvent) {
         </button>
       </template>
     </section>
-    <dialog
+    <ChoiceDialog v-if="active !== 'font'" ref="picker" class="language-dialog"
+      :aria-label="t(labels[active])" :options="options" :label="value => t(value)"
+      :cancel-label="t('取消')" @select="commit"/>
+    <dialog v-else
       ref="dialog"
-      :class="active === 'font' ? 'font-sheet' : 'language-dialog'"
-      :aria-label="t(active === 'font' ? '选择字体' : labels[active])"
-      @keydown.tab="cycleFocus"
+      class="font-sheet"
+      :aria-label="t('选择字体')"
+      @keydown.tab="cycleFocus($event, dialog)"
       @cancel.prevent="close"
-      @click="backdrop"
+      @click="outsideDialog($event) && close()"
     >
-      <template v-if="active === 'font'"
-        ><div class="font-bar">
-          <button :aria-label="t('关闭')" @click="close">×</button
-          ><strong>{{ t("选择字体") }}</strong
-          ><button @click="commit(draft)">{{ t("完成") }}</button>
-        </div>
-        <div class="font-list">
-          <button
-            v-for="name in choices.font"
-            :aria-pressed="draft === name"
-            :style="{ fontFamily: fonts[name] }"
-            @click="draft = name"
-          >
-            {{ name }}<b aria-hidden="true" v-if="draft === name">✓</b>
-          </button>
-        </div></template
-      >
-      <template v-else>
-        <button v-for="value in options" @click="commit(value)">
-          {{ t(value) }}</button><button @click="close">
-          {{ t("取消") }}
-        </button></template
-      >
+      <div class="font-bar">
+        <button :aria-label="t('关闭')" @click="close">×</button
+        ><strong>{{ t("选择字体") }}</strong
+        ><button @click="commit(draft)">{{ t("完成") }}</button>
+      </div>
+      <div class="font-list">
+        <button
+          v-for="name in choices.font"
+          :aria-pressed="draft === name"
+          :style="{ fontFamily: fonts[name] }"
+          @click="draft = name"
+        >
+          {{ name }}<b aria-hidden="true" v-if="draft === name">✓</b>
+        </button>
+      </div>
     </dialog>
   </div>
 </template>
@@ -263,7 +242,7 @@ input:checked:before {
 .language-dialog::backdrop {
   background: rgb(0 0 0 / 47%);
 }
-.language-dialog button:focus-visible {
+.language-dialog :deep(button:focus-visible) {
   outline-color: currentColor;
 }
 .font-sheet {

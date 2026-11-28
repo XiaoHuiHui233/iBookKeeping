@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { nextTick, onMounted, onBeforeUnmount, ref } from "vue";
+import { useSurfacePlacement } from "./surfaces/placement";
+import { nextTick, ref } from "vue";
 import { useRulePicker } from "./useRulePicker";
 
 type Field = "time" | "amount";
@@ -23,15 +24,7 @@ function position() {
       window.innerHeight - panel.value.offsetHeight - 8,
     ) + "px";
 }
-onMounted(() => {
-  position();
-  window.addEventListener("resize", position);
-  window.addEventListener("scroll", position, true);
-});
-onBeforeUnmount(() => {
-  window.removeEventListener("resize", position);
-  window.removeEventListener("scroll", position, true);
-});
+useSurfacePlacement(position, "anchor");
 async function submenu(field: Field) {
   pending.value = field;
   await nextTick();

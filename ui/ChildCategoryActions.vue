@@ -1,5 +1,7 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, onBeforeUnmount, ref } from "vue";
+import { outsideDialog } from "./surfaces/dialog";
+import { useSurfacePlacement } from "./surfaces/placement";
+import { computed, nextTick, onMounted, ref } from "vue";
 import { api, write, fmt, type Row } from "./store";
 import { categoryLabel, type Catalog } from "./categoryCatalog";
 import { randomUUID } from "./uuid";
@@ -145,27 +147,10 @@ function dismiss() {
   if (!busy.value) emit("close");
 }
 function outside(e: MouseEvent) {
-  if (e.target === sheet.value) {
-    const r = sheet.value.getBoundingClientRect();
-    if (
-      e.clientX < r.left ||
-      e.clientX > r.right ||
-      e.clientY < r.top ||
-      e.clientY > r.bottom
-    )
-      dismiss();
-  }
+  if (outsideDialog(e)) dismiss();
 }
-onMounted(() => {
-  place();
-  sheet.value?.showModal();
-  window.addEventListener("resize", place);
-  window.addEventListener("scroll", place, true);
-});
-onBeforeUnmount(() => {
-  window.removeEventListener("resize", place);
-  window.removeEventListener("scroll", place, true);
-});
+useSurfacePlacement(place, "anchor");
+onMounted(() => sheet.value?.showModal());
 </script>
 <template>
   <dialog

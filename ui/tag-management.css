@@ -306,8 +306,6 @@
   border-bottom: 1px solid var(--line);
 }
 .tm-sort button {
-  touch-action: none;
-  cursor: grab;
   color: var(--muted);
 }
 .tag-management [role="alert"] {

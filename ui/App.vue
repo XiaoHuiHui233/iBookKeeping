@@ -13,6 +13,8 @@ import "./template-settings.css";
 import TransactionTemplates from "./TransactionTemplates.vue";
 import ClaimSettings from "./ClaimSettings.vue";
 import RefundSettings from './RefundSettings.vue';
+import type { ChoiceDialogHandle } from "./surfaces/dialog";
+import ChoiceDialog from "./surfaces/ChoiceDialog.vue";
 import { language, languageNames, selectLanguage, settingsGroups, translate as t } from './settingsMenu';
 import Reimbursements from "./Reimbursements.vue";
 import { pendingTotal } from "./reimbursement";
@@ -127,18 +129,8 @@ function chooseSetting(destination: string) {
   else if (destination === "categories") manageCategories.value = true;
   else nav(destination);
 }
-const languageDialog = ref<HTMLDialogElement>();
-const languageTrigger = ref<HTMLButtonElement>();
-function closeLanguage() {
-  languageDialog.value?.close();
-  languageTrigger.value?.focus({ preventScroll: true });
-}
-function outsideLanguage(event: MouseEvent) {
-  if (event.target !== languageDialog.value) return;
-  const bounds = languageDialog.value.getBoundingClientRect();
-  if (event.clientX < bounds.left || event.clientX >= bounds.right ||
-      event.clientY < bounds.top || event.clientY >= bounds.bottom) closeLanguage();
-}
+const languageDialog = ref<ChoiceDialogHandle>();
+const languageChoices = Object.keys(languageNames) as (keyof typeof languageNames)[];
 const templateHelp=ref<HTMLDialogElement>();
 const ruleHelp=ref<HTMLDialogElement>();
 const manageCategories=ref(false);
@@ -1511,17 +1503,14 @@ window.addEventListener("keydown", (e) => {
               </button>
             </section>
             <section class="settings-menu-group language-group">
-              <button ref="languageTrigger" aria-haspopup="dialog" @click="languageDialog?.showModal()">
+              <button aria-haspopup="dialog" @click="languageDialog?.open($event.currentTarget as HTMLElement)">
                 <Icon name="globe"/>{{ t('语言设置') }}
                 <span>{{ t(languageNames[language]) }}</span>
               </button>
             </section>
-            <dialog ref="languageDialog" class="language-dialog" :aria-label="t('语言设置')"
-              @cancel.prevent="closeLanguage" @keydown.esc.stop @click.stop="outsideLanguage">
-              <button v-for="(name, choice) in languageNames" :key="choice"
-                @click="selectLanguage(choice); closeLanguage()">{{ t(name) }}</button>
-              <button @click="closeLanguage">{{ t('取消') }}</button>
-            </dialog>
+            <ChoiceDialog ref="languageDialog" class="language-dialog" :aria-label="t('语言设置')"
+              :options="languageChoices" :label="choice => t(languageNames[choice])"
+              :cancel-label="t('取消')" @select="selectLanguage"/>
             <CategoryManager :key="profileId" v-if="manageCategories" :owner="profileId" :book="book" @close="manageCategories=false"/>
         </div><div v-if="route==='rules' || tablet" class="ipad-pane"><RuleList :owner="profileId" @bills="nav('rule-bills/'+$event)" @edit="open('editRule',$event)" @toggle="act('settings',{owner:profileId,recurring:!s.settings.recurring})"/>
         <dialog ref="ruleHelp" aria-modal="true" :aria-label="t('周期帮助')"><p>服务端按规则时区执行周期记账。修改仅影响后续入账。</p><button @click="ruleHelp?.close()">关闭</button></dialog></div></div></template

@@ -10,7 +10,6 @@ import RuleDateDialog from "./RuleDateDialog.vue";
 import RuleAmountSheet from "./RuleAmountSheet.vue";
 import RuleCurrencySheet from "./RuleCurrencySheet.vue";
 import RuleNoteSheet from "./RuleNoteSheet.vue";
-import "./rule-field-sheets.css";
 import RuleCatalogSheet from "./RuleCatalogSheet.vue";
 import EntryPicker from "./EntryPicker.vue";
 import CategorySymbol from "./CategorySymbol.vue";

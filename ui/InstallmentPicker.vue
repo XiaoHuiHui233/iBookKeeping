@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed, ref, onMounted, onBeforeUnmount } from "vue";
+import { useSurfacePlacement } from "./surfaces/placement";
+import { computed, ref } from "vue";
 import { useRulePicker } from "./useRulePicker";
 import { currencies, fmt, write, type Row } from "./store";
 import { accountIcon } from "./assetPreferences";
@@ -132,15 +133,7 @@ function keyboard() {
     panel.value.style.setProperty("--visible-height", v.height + "px");
   }
 }
-onMounted(() => {
-  keyboard();
-  window.visualViewport?.addEventListener("resize", keyboard);
-  window.visualViewport?.addEventListener("scroll", keyboard);
-});
-onBeforeUnmount(() => {
-  window.visualViewport?.removeEventListener("resize", keyboard);
-  window.visualViewport?.removeEventListener("scroll", keyboard);
-});
+useSurfacePlacement(keyboard, "keyboard");
 </script>
 <template>
   <dialog

@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import assert from "node:assert/strict";
 
+const dist = resolve(process.argv[2] || "dist");
 const expense = {};
 for (const [name, children] of Object.entries(
   JSON.parse(readFileSync("ledger/expense_categories.json")),
@@ -74,7 +75,7 @@ try {
       if (!url.pathname.startsWith("/api/"))
         return route.fulfill({
           path: resolve(
-            "dist",
+            dist,
             decodeURIComponent(url.pathname.slice(1)) || "index.html",
           ),
         });
@@ -313,7 +314,11 @@ try {
     await button("编辑").tap();
     await button("模板设置").tap();
     await page.getByLabel("模板名称").fill("示范改名");
-    await button("收起").tap();
+    const writesBeforeEscape = writes.length;
+    await page.keyboard.press("Escape");
+    await expect(button("模板设置")).toBeFocused();
+    await expect(sheet).toBeVisible();
+    assert.equal(writes.length, writesBeforeEscape);
     await button("保存模板").tap();
     await expect(sheet).toHaveCount(0);
     assert.deepEqual(
