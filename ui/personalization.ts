@@ -4,7 +4,7 @@ export const choices = {
   minimumDecimals: [0, 1, 2, 3, 4, 5],
   entryTimeStyle: ["compact", "calendar"],
   categoryStyle: ["popup", "inline"],
-  homeButtonStyle: ["floating", "inline", "separate"],
+  homeButtonStyle: ["floating", "inline"],
   entryOptionsStyle: ["compact", "standard"],
 } as const;
 const tabs = ["books", "assets", "savings", "reports"] as const;

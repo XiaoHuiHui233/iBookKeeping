@@ -694,7 +694,7 @@ async function act(action: string, data: Row) {
 const rootTab = computed(
   () => route.value in tabs && !(route.value === "books" && calendar.value),
 );
-const bottomEntry = computed(() => !tablet.value && rootTab.value && ledgerPage.value && !!s.books.length && personal.value.homeButtonStyle !== "floating");
+const bottomEntry = computed(() => !tablet.value && rootTab.value && ledgerPage.value && !!s.books.length && personal.value.homeButtonStyle === "inline");
 const symbols: Record<string, string> = {
   books: "book",
   assets: "layers",
@@ -1033,7 +1033,7 @@ window.addEventListener("keydown", (e) => {
       </button>
       <div class="rail-actions"><button :aria-label="t('刷新数据')" @click="refreshVisible">↻</button><button v-if="ledgerPage" :aria-label="t('更多')" data-menu-trigger aria-haspopup="dialog" :aria-expanded="menu === 'ledger'" @click="toggleMenu('ledger', $event)"><Icon name="more"/></button></div>
     </nav><nav v-else-if="rootTab && !editor && !detail" class="tabs bottom-tabs"
-      :class="{ 'with-dock-entry': bottomEntry && personal.homeButtonStyle === 'inline', 'with-separate-entry': bottomEntry && personal.homeButtonStyle === 'separate' }"
+      :class="{ 'with-dock-entry': bottomEntry }"
       :style="{ '--tab-index': Object.keys(visibleTabs).indexOf(route), '--tab-count': Object.keys(visibleTabs).length }"
       :aria-label="t('主导航')">
       <span class="tab-track" aria-hidden="true"><i /></span>
@@ -1047,7 +1047,7 @@ window.addEventListener("keydown", (e) => {
         <Icon :name="symbols[k]" />{{ t(name) }}
       </button>
       <button v-if="bottomEntry" ref="templateButton" v-bind="templateButtonBindings" aria-label="记一笔"
-        :class="personal.homeButtonStyle === 'inline' ? 'dock-entry' : 'separate-entry'" @click="addTransaction">
+        class="dock-entry" @click="addTransaction">
         <Icon name="plus" :size="25" />
       </button>
     </nav>
@@ -1178,7 +1178,7 @@ window.addEventListener("keydown", (e) => {
             <section v-if="list.length" class="transaction-list"><LedgerRow v-for="e in list" :key="e.id" :event="e" :active="openRow===e.id" @reveal="openRow=$event ? e.id : undefined" @details="detail=e" @action="rowAction($event,e)"/></section>
             <p v-else class="empty">{{ loadingMonth ? '读取流水中…' : '暂无数据' }}</p>
             <button v-if="after" @click="fetchMonth(true)">加载更多流水</button>
-            <button ref="templateButton" v-bind="templateButtonBindings" class="ipad-fab" :class="{ 'ipad-dock-entry': personal.homeButtonStyle === 'inline', 'ipad-separate-entry': personal.homeButtonStyle === 'separate' }" aria-label="记一笔" @click="addTransaction"><Icon name="plus"/></button>
+            <button ref="templateButton" v-bind="templateButtonBindings" class="ipad-fab" :class="{ 'ipad-dock-entry': personal.homeButtonStyle === 'inline' }" aria-label="记一笔" @click="addTransaction"><Icon name="plus"/></button>
           </div>
         </div>
         <template v-else>

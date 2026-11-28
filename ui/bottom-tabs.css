@@ -42,24 +42,12 @@
 }
 
 .tabs.bottom-tabs.with-dock-entry .tab-track { right: 49px; }
-.tabs.bottom-tabs.with-separate-entry {
-  width: calc(min(350px, 100% - 36px) - 62px);
-  left: calc(50% - 31px);
-}
-.tabs.bottom-tabs :is(.dock-entry, .separate-entry) {
+.tabs.bottom-tabs .dock-entry {
   padding: 0;
   flex: 0 0 44px;
   background: var(--gold);
   color: #302613;
   touch-action: manipulation;
-}
-.tabs.bottom-tabs .separate-entry {
-  position: absolute;
-  left: calc(100% + 9px);
-  bottom: -1px;
-  width: 54px;
-  height: 54px;
-  box-shadow: 0 4px 18px rgb(0 0 0 / 22%);
 }
 
 @media (prefers-reduced-motion: no-preference) {
