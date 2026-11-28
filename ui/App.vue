@@ -59,7 +59,7 @@ import {
   api,
   write,
   reload,
-  fractionDigits, ledgerFmt,
+  ledgerFmt,
   names,
   acct,
   type Row,
@@ -77,7 +77,7 @@ import Mortgages from "./Mortgages.vue";
 import SupplementalHistory from "./SupplementalHistory.vue";
 import PersonalizationPage from "./PersonalizationPage.vue";
 import {usePersonalization} from "./personalization";
-import {amountMatches, copyDraft} from "./personalLedger";
+import {amountMatches, copyDraft, displayAmount} from "./personalLedger";
 const {prefs:personal}=usePersonalization(()=>profileId.value);
 const tabs = {
     books: "账本",
@@ -461,10 +461,7 @@ const matches = computed(() => searchableEvents.value.filter(row =>
 const dayCaption = new Intl.DateTimeFormat("zh-CN", {
   month: "numeric", day: "numeric", weekday: "long",
 });
-const heroMoney = computed(() => new Intl.NumberFormat("zh-CN", {
-  useGrouping:personal.value.groupThousands,minimumFractionDigits:Math.min(fractionDigits(currency.value),personal.value.minimumDecimals),maximumFractionDigits:fractionDigits(currency.value),
-  style: "currency", currency: currency.value, currencyDisplay: "narrowSymbol",
-}));
+const heroMoney = (cents: number) => displayAmount(cents, personal.value, currency.value);
 const collapsedDays = ref(new Set<string>());
 watch([user, profileId, book, month, currency], () => {
   ++monthRequest;
@@ -1218,7 +1215,7 @@ window.addEventListener("keydown", (e) => {
                     <button class="amount-switch" type="button" :aria-label="'切换至' + amounts[(amountMode + 1) % 3].label"
                       @click="amountMode = (amountMode + 1) % 3">⇄</button>
                   </small>
-                  <strong :data-flow="amounts[amountMode].key">{{ heroMoney.format(amounts[amountMode].value / 100) }}</strong>
+                  <strong :data-flow="amounts[amountMode].key">{{ heroMoney(amounts[amountMode].value) }}</strong>
                   <div class="submetrics">
                     <span v-for="item in amounts.filter((_, i) => i !== amountMode)" :key="item.key">{{ item.short }}<b :data-flow="item.key">{{ fmt(item.value) }}</b></span>
                   </div>
@@ -1226,7 +1223,7 @@ window.addEventListener("keydown", (e) => {
                 <template v-if="k === '预算'"
                   ><small>剩余月预算 · {{ currency }}</small
                   ><strong>{{
-                    budget == null ? "未设置" : heroMoney.format((budget - (summaryData.budgetExpense ?? expense)) / 100)
+                    budget == null ? "未设置" : heroMoney(budget - (summaryData.budgetExpense ?? expense))
                   }}</strong>
                   <div class="submetrics">
                     <span
@@ -1246,7 +1243,7 @@ window.addEventListener("keydown", (e) => {
                   ><small
                     >待报销 ·
                     {{ s.settings.allClaims ? "全部时段" : "本" + periodName }}</small
-                  ><strong>{{ heroMoney.format(pending / 100) }}</strong><button @pointerdown.stop @click.stop="nav('claims')">报销管理</button>
+                  ><strong>{{ heroMoney(pending) }}</strong><button @pointerdown.stop @click.stop="nav('claims')">报销管理</button>
                   <div class="submetrics">
                     <span
                       >本月已核销<b>{{ fmt(summaryData.allocated) }}</b></span

@@ -3,17 +3,19 @@ import type { Row } from "./store";
 
 export function displayAmount(
   cents: number,
-  digits: number,
   prefs: Personalization,
+  currencySymbolFor?: string,
 ) {
-  return ((cents || 0) / 100).toLocaleString("zh-CN", {
+  const digits = prefs.minimumDecimals;
+  const amount = (cents || 0) / 100;
+  const roundsToZero = Math.abs(amount) < 0.5 / 10 ** digits;
+  return (roundsToZero ? 0 : amount).toLocaleString("zh-CN", {
     useGrouping: prefs.groupThousands,
-    minimumFractionDigits: Math.min(digits, prefs.minimumDecimals),
-    maximumFractionDigits: Math.max(
-      2,
-      digits,
-      Math.min(15, (String(cents || 0).split(".")[1]?.length || 0) + 2),
-    ),
+    minimumFractionDigits: digits,
+    maximumFractionDigits: digits,
+    ...(currencySymbolFor && {
+      style: "currency", currency: currencySymbolFor, currencyDisplay: "narrowSymbol",
+    }),
   });
 }
 export function amountMatches(cents: number, query: string, fuzzy: boolean) {
