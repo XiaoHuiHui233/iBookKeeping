@@ -1,7 +1,6 @@
 import { computed, shallowReactive, type ComputedRef } from "vue";
 
 export const choices = {
-  completionHaptic: ["none", "single", "double"],
   minimumDecimals: [0, 1, 2],
   entryTimeStyle: ["calendar", "compact"],
   categoryStyle: ["popup", "inline"],
@@ -11,8 +10,6 @@ export const choices = {
 const tabs = ["books", "assets", "savings", "reports"] as const;
 export type Tab = (typeof tabs)[number];
 const switches = {
-  haptics: true,
-  backgroundBlur: true,
   groupThousands: true,
   showSigns: true,
   recommendNotes: true,
@@ -31,7 +28,6 @@ export type Personalization = typeof switches & {
 } & { tabOrder: Tab[] };
 const defaults: Personalization = {
   ...switches,
-  completionHaptic: "double",
   minimumDecimals: 2,
   entryTimeStyle: "calendar",
   categoryStyle: "popup",

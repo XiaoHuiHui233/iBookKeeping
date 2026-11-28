@@ -79,10 +79,6 @@ import PersonalizationPage from "./PersonalizationPage.vue";
 import {usePersonalization} from "./personalization";
 import {amountMatches, copyDraft} from "./personalLedger";
 const {prefs:personal}=usePersonalization(()=>profileId.value);
-function maskBackground(){document.documentElement.classList.toggle('personal-masked',personal.value.backgroundBlur && document.hidden)}
-onMounted(()=>{maskBackground();document.addEventListener('visibilitychange',maskBackground);window.addEventListener('pageshow',maskBackground)});
-onBeforeUnmount(()=>{document.removeEventListener('visibilitychange',maskBackground);window.removeEventListener('pageshow',maskBackground);document.documentElement.classList.remove('personal-masked')});
-watch(()=>personal.value.backgroundBlur,maskBackground);
 const tabs = {
     books: "账本",
     assets: "资产",

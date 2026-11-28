@@ -18,11 +18,6 @@ function onScroll(event: Event) {
 type Key = keyof Personalization;
 const groups: [Key, string, string?][][] = [
   [
-    ["haptics", "震动反馈"],
-    ["completionHaptic", "完成记账时震动"],
-  ],
-  [["backgroundBlur", "后台模糊", "开启后，进入后台会产生模糊背景"]],
-  [
     ["minimumDecimals", "小数点最小位数", "最小会显示的小数点位数"],
     ["groupThousands", "千分位符号"],
     ["showSigns", "显示金额正负号"],
@@ -80,7 +75,6 @@ const groups: [Key, string, string?][][] = [
   ],
 ];
 const labels: Record<keyof typeof choices, string[]> = {
-  completionHaptic: ["不震动", "单次震动", "双次震动"],
   minimumDecimals: ["0 位", "1 位", "2 位"],
   entryTimeStyle: ["日历样式", "紧凑样式"],
   categoryStyle: ["弹窗样式", "内嵌样式"],

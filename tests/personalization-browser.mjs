@@ -106,9 +106,14 @@ try {
     await go("settings");
     await page.getByRole("button", { name: /个性化/ }).click();
     const groups = page.locator(".personalization-group");
-    await expect(groups).toHaveCount(14);
+    await expect(groups).toHaveCount(12);
+    for (const label of ["震动反馈", "完成记账时震动", "后台模糊"])
+      await expect(page.getByText(label, { exact: true })).toHaveCount(0);
+    assert.deepEqual(await groups.evaluateAll((sections) => sections.map((section) =>
+      Array.from(section.querySelectorAll("button"), (button) => button.getAttribute("role") === "switch" ? "s" : "p").join("")
+    )), ["pss", "ss", "s", "s", "s", "ss", "s", "pp", "p", "p", "p", "ss"]);
     if (phone) {
-      for (const [i, y] of [133, 262, 352, 546, 701, 791].entries())
+      for (const [i, y] of [133, 327, 482, 572].entries())
         assert.ok(Math.abs((await groups.nth(i).boundingBox()).y - y) <= 1);
       await groups
         .last()

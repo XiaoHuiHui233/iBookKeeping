@@ -13,15 +13,16 @@ globalThis.localStorage = {
 globalThis.sessionStorage = globalThis.localStorage;
 globalThis.location = { pathname: "/", hash: "#books" };
 globalThis.history = { state: null, pushState() {} };
-const listeners = new Map();
+const windowEvents = new EventTarget();
+const documentEvents = new EventTarget();
 globalThis.window = {
   clearTimeout,
   setTimeout,
   setInterval() {},
   scrollTo() {},
   location,
-  addEventListener() {},
-  removeEventListener() {},
+  addEventListener: windowEvents.addEventListener.bind(windowEvents),
+  removeEventListener: windowEvents.removeEventListener.bind(windowEvents),
   isSecureContext: true,
 };
 globalThis.requestAnimationFrame = (cb) => setImmediate(cb);
@@ -31,8 +32,8 @@ globalThis.ShadowRoot = class {};
 globalThis.document = {
   body: { offsetHeight: 1 },
   cookie: "",
-  addEventListener: (event, fn) => listeners.set(event, fn),
-  removeEventListener() {},
+  addEventListener: documentEvents.addEventListener.bind(documentEvents),
+  removeEventListener: documentEvents.removeEventListener.bind(documentEvents),
   documentElement: {
     style: { setProperty() {} },
     dataset: {},
@@ -267,7 +268,7 @@ const { prefs, set } = personal;
 const page = mount(Page, { owner: 7 });
 assert.equal(
   page.all().filter((e) => e.props.class === "personalization-group").length,
-  14,
+  12,
 );
 for (const toggle of page.all().filter((e) => e.props.role === "switch")) {
   const before = toggle.props["aria-checked"];
@@ -284,7 +285,6 @@ const groupRows = page
 const dialog = page.all().find((e) => e.type === "dialog");
 const pickers = groupRows.filter((b) => b.props.role !== "switch");
 for (const [i, key] of [
-  "completionHaptic",
   "minimumDecimals",
   "entryTimeStyle",
   "categoryStyle",
@@ -347,7 +347,7 @@ assert.deepEqual(prefs.value.tabOrder, [
   "savings",
   "reports",
 ]);
-assert.equal(prefs.value.haptics, true);
+assert.ok(!("haptics" in prefs.value));
 assert.ok(!("extra" in prefs.value));
 owner.value = 7;
 assert.equal(amountMatches(-120050, "200.5", true), true);
@@ -368,6 +368,22 @@ function editor(seed) {
 }
 const fromDisk = await import("../ui/personalization.ts");
 assert.deepEqual(fromDisk.usePersonalization(() => 7).prefs.value, prefs.value);
+const storageKey = "ibook.personalization.7";
+const retained = structuredClone(prefs.value);
+const legacy = JSON.stringify({ ...retained, haptics: true, completionHaptic: "double", backgroundBlur: true });
+function loadLegacy() {
+  storage.set(storageKey, legacy);
+  windowEvents.dispatchEvent(Object.assign(new Event("storage"), { key: storageKey }));
+}
+loadLegacy();
+for (const key of ["haptics", "completionHaptic", "backgroundBlur"])
+  assert.ok(!(key in prefs.value));
+assert.deepEqual(prefs.value, retained);
+assert.equal(storage.get(storageKey), legacy);
+set("minimumDecimals", 1);
+assert.deepEqual(JSON.parse(storage.get(storageKey)), { ...retained, minimumDecimals: 1 });
+assert.equal(storage.get("ibook.personalization.9"), '{"tabOrder":["assets"],"haptics":"bad","extra":1}');
+loadLegacy();
 const backing = globalThis.localStorage;
 globalThis.localStorage = {
   getItem() {
@@ -389,6 +405,10 @@ edit.unmount();
 assert.deepEqual(writes, []);
 assert.deepEqual(vibrations, []);
 edit = editor(d);
+for (const key of ["+", "0"]) {
+  edit.all().find((el) => el.type === "button" && String(el.text).trim() === key).props.onClick();
+}
+assert.deepEqual(vibrations, []);
 await edit
   .all()
   .find((el) => el.props["aria-label"] === "完成")
@@ -412,7 +432,7 @@ assert.deepEqual(writes[0].data, {
   discount: "1200.5",
   location: source.location,
 });
-assert.deepEqual(vibrations, [[20, 55, 20]]);
+assert.deepEqual(vibrations, []);
 assert.deepEqual(source, original);
 edit.unmount();
 const income = {
@@ -696,12 +716,16 @@ assert.deepEqual(
 assert.equal(nav.props.style["--tab-index"], 2);
 await click((e) => e.props.class === "inline-entry");
 await click((e) => e.props.class === "entry-close");
-document.hidden = true;
-listeners.get("visibilitychange")();
-assert.equal(document.documentElement.classList["personal-masked"], true);
-document.hidden = false;
-listeners.get("visibilitychange")();
-assert.equal(document.documentElement.classList["personal-masked"], false);
+storage.set(storageKey, JSON.stringify({ ...prefs.value, backgroundBlur: true }));
+windowEvents.dispatchEvent(Object.assign(new Event("storage"), { key: storageKey }));
+for (const hidden of [true, false]) {
+  document.hidden = hidden;
+  for (const [target, event] of [[documentEvents, "visibilitychange"], [windowEvents, "pageshow"]]) {
+    target.dispatchEvent(new Event(event));
+    await settle();
+    assert.ok(!document.documentElement.classList["personal-masked"]);
+  }
+}
 application.unmount();
 console.log(
   "Application copy, account detail and currency balance checks passed.",
