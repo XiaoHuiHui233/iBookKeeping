@@ -34,10 +34,6 @@ const savingTemplate = templateAction === "saveTemplate";
 const {prefs}=usePersonalization(()=>owner);
 const prefilled = !!seed.copied || editing || (template && !!seed.id);
 const modes: Mode[] = ["expense", "income", "transfer"];
-function vibrate(pattern: number | number[]) {
-  if (!prefs.value.haptics || profileId.value !== owner) return;
-  try { navigator.vibrate?.(pattern); } catch {}
-}
 const defaultMode = templateAction === "entry" && prefs.value.rememberEntryType
   ? lastEntryMode(owner) : "expense";
 const mode = ref<Mode>(prefilled
@@ -161,7 +157,6 @@ const chips = computed(() => [
   ...(prefs.value.billFlags || f.excludeStats || f.excludeBudget ? ["标记"] : []),
 ]);
 function switchMode(m: Mode) {
-  if (!template && !editing) vibrate(8);
   mode.value = m;
   panel.value = "";
   message.value = "";
@@ -202,9 +197,8 @@ async function closeTool(change?:Row) {
   await nextTick();
   opener?.focus();
 }
-function press(k: string, tapped = false) {
+function press(k: string) {
   if (locked.value) return;
-  if (tapped && !template && !editing) vibrate(8);
   if (k === "删除") {
     expression.value = expression.value.slice(0, -1);
     return;
@@ -445,7 +439,6 @@ async function save(again: boolean) {
         committed.value = (await api("write", { action, data, key })).id;
         if (!editing && committed.value && owner===profileId.value) {
           if (prefs.value.rememberEntryType) rememberEntryMode(owner,mode.value);
-          if(prefs.value.completionHaptic!=='none') vibrate(prefs.value.completionHaptic==='double'?[20,55,20]:20);
         }
       }
     }
@@ -680,7 +673,7 @@ async function save(again: boolean) {
           ><button
             v-for="k in row"
             :disabled="locked"
-            @click="press(k, true)"
+            @click="press(k)"
             :aria-label="k"
           >
             {{ k === "删除" ? "⌫" : k }}
@@ -689,7 +682,7 @@ async function save(again: boolean) {
             <button
               v-for="k in operators[i]"
               :disabled="locked"
-              @click="press(k, true)"
+              @click="press(k)"
             >
               {{ k }}
             </button>
