@@ -254,6 +254,38 @@ async function evidence() {
   try {
     await page.goto(base + "#settings");
     await tap("外观");
+    const appearance = page.locator(".appearance-settings");
+    await expect(appearance.getByRole("heading", { name: "外观", exact: true })).toBeVisible();
+    assert.deepEqual(
+      {
+        sections: await appearance.locator("section").evaluateAll((cards) =>
+          cards.map((card) =>
+            Array.from(card.children, (row) => row.firstChild?.textContent.trim()),
+          ),
+        ),
+        iconLabel: await appearance.getByText("主屏幕图标更换", { exact: true }).count(),
+        iconDialog: await appearance.locator('dialog[aria-label="主屏幕图标更换"]').count(),
+        iconPreview: await appearance.locator('img[src$="icon-192.png"]').count(),
+        iconInstructions: await appearance.getByText(
+          "安装或重新安装时，主屏幕图标由浏览器和系统决定。",
+          { exact: true },
+        ).count(),
+      },
+      {
+        sections: [
+          ["主题模式"],
+          ["键盘样式"],
+          ["记账数字字体"],
+          ["收支配色", "账单金额颜色"],
+          ["分类统计图标颜色"],
+          ["收支日历样式"],
+        ],
+        iconLabel: 0,
+        iconDialog: 0,
+        iconPreview: 0,
+        iconInstructions: 0,
+      },
+    );
     await capture("01-appearance");
     for (const [label, name] of [
       ["主题模式", "02-theme"],
@@ -342,7 +374,7 @@ try {
     await cards.evaluateAll((els) =>
       els.map((e) => Math.round(e.getBoundingClientRect().y)),
     ),
-    [133, 210, 287, 364, 493, 570, 647],
+    [133, 210, 287, 364, 493, 570],
   );
   await expect(page.locator(".bottom-tabs")).toBeHidden();
   assert.deepEqual(await stored(), {});
@@ -401,12 +433,6 @@ try {
   await select("分类统计图标颜色", "跟随自定义配色");
   await select("收支日历样式", "热力图");
   await page.getByRole("switch", { name: "账单金额颜色" }).check();
-  await row("主屏幕图标更换").click();
-  await expect(dialog.locator("img")).toHaveAttribute(
-    "src",
-    target.pathname + "icon-192.png",
-  );
-  await button("取消").click();
   await row("键盘样式").click();
   assert.deepEqual(
     await cards.evaluateAll((els) =>
