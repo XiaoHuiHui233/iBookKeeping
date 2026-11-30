@@ -262,6 +262,36 @@ def ordinary(s, action, p, *, retained_category=False, previous=None):
     return event(s, p, action, [[a["id"], n]] if a else [], income=n, **evidence)
 
 
+def apply_account_display(account, p):
+    if "accountDisplay" not in p:
+        return
+    value = p["accountDisplay"]
+    require(type(value) is dict and type(value.get("version")) is int and value["version"] == 1,
+            "账户展示参数版本无效")
+    allowed = {"version"}
+    if account["kind"] in ("借入", "借出"):
+        allowed.add("icon")
+    if account.get("subtype") in ("信用卡", "储蓄卡"):
+        allowed.add("bank")
+    if account["kind"] == "信贷":
+        allowed.update(("statementDay", "repaymentDay", "reminderTime"))
+    if account.get("subtype") == "贷款":
+        allowed.update(("loanRate", "repaymentMethod", "loanTerm"))
+    require(value.keys() <= allowed, "账户展示参数无效")
+    for key, item in value.items():
+        if key in ("statementDay", "repaymentDay"):
+            require(type(item) is int and 1 <= item <= 31, "日期无效")
+        elif key == "icon":
+            require(item in ("transfer", "cash", "wallet", "receipt"), "账户图标无效")
+        elif key == "reminderTime":
+            require(isinstance(item, str) and len(item) == 5 and item[2] == ":"
+                    and item[:2].isascii() and item[:2].isdigit() and int(item[:2]) < 24
+                    and item[3:].isascii() and item[3:].isdigit() and int(item[3:]) < 60, "提醒时间无效")
+        elif key != "version":
+            require(isinstance(item, str) and item.strip() and len(item) <= 120, "账户资料无效")
+    account["accountDisplay"] = dict(value)
+
+
 def mutate(s, action, p, *, protected=(), stamp=None, manual_claim=False, strict_currency=False):
     if action == "assetPreferences":
         from .asset_preferences import update
@@ -308,6 +338,7 @@ def mutate(s, action, p, *, protected=(), stamp=None, manual_claim=False, strict
         if "subtype" in p:
             require(isinstance(p["subtype"], str) and 0 < len(p["subtype"]) <= 120, "账户类型无效")
             a["subtype"] = p["subtype"]
+        apply_account_display(a, p)
         if p.get("assetBook") is not None:
             from .asset_preferences import settings_for
             prefs = settings_for(s, p["book"])
@@ -348,6 +379,10 @@ def mutate(s, action, p, *, protected=(), stamp=None, manual_claim=False, strict
         a = lookup(s["accounts"], p["id"])
         from .asset_preferences import edit_assignment
         edit_assignment(s, a, p)
+        if "accountDisplay" in p:
+            require(type(p.get("book")) is int, "账本无效")
+            lookup(s["books"], p["book"])
+        apply_account_display(a, p)
         require(p["name"].strip(), "请填写名称")
         a.update(
             name=p["name"],
@@ -426,6 +461,8 @@ def amendment_handlers():
 def apply(user, action, p, key, *, executed_at=None, replay=False, calendar_version=None, manual_claim=False, history_proof=None, strict_currency=False):
     from .installments import ACTIONS as installment_actions
     from .historical_installments import RESUME
+    if action in ("account", "editAccount") and "accountDisplay" in p and not replay:
+        require(type(p.get("owner")) is int and p["owner"] == user.pk, "登录账户已切换")
     if action == RESUME:
         from .historical import OWNER
         require(user.get_username() == OWNER, "历史分期授权不符")

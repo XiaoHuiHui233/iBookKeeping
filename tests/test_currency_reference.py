@@ -2,6 +2,7 @@
 import json
 from copy import deepcopy
 from pathlib import Path
+from types import SimpleNamespace
 import subprocess
 import sys
 import unittest
@@ -82,6 +83,96 @@ class ReferenceTest(unittest.TestCase):
         manual = saving(state, {**params, "recordTransfer": False})
         plans.workflow(state, "checkin", {**check, "id": manual["id"]})
         self.assertEqual(len(state["events"]), 1)
+
+    def test_credit_display_replay(self):
+        fields = {"version": 1, "statementDay": 4, "repaymentDay": 18}
+        book = ("book", {"name": "Fixture book"})
+        create = ("account", {"book": 1, "date": DAY, "name": "Fixture card", "kind": "信贷",
+                              "amount": "-10", "currency": "USD", "subtype": "信用卡",
+                              "accountDisplay": fields})
+        state = replay([book, create])
+        account = state["accounts"][-1]
+        self.assertEqual(account["accountDisplay"], fields)
+        edit = ("editAccount", {"book": 1, "id": account["id"], "name": "Fixture edited",
+                                "note": "Fixture note", "visible": True, "included": True,
+                                "accountDisplay": {"version": 1, "repaymentDay": 21}})
+        updated = replay(json.loads(json.dumps([book, create, edit])))
+        self.assertEqual(updated["events"], state["events"])
+        self.assertEqual(updated["accounts"][-1]["accountDisplay"], edit[1]["accountDisplay"])
+        for value in (0, 32, True, "4"):
+            with self.assertRaises(ValueError):
+                replay([book, (create[0], {**create[1], "accountDisplay": {**fields, "statementDay": value}})])
+
+    def test_account_display_logical_backup_and_owner(self):
+        source, target = Mock(pk=7), Mock(pk=9)
+        ledgers = {user.pk: Mock(state=service.initial()) for user in (source, target)}
+        for ledger in ledgers.values():
+            ledger.command_set.all.return_value.exists.return_value = False
+        journal = {}
+        history = SimpleNamespace(ACTION="fixture-history", OWNER="fixture", replay=None)
+        private = SimpleNamespace(RESUME="fixture-resume", ACTION="fixture-installments")
+        modules = {"django.http": Mock(), "django.db.models": Mock(), "django.db.models.functions": Mock(),
+                   "ledger.historical": history, "ledger.historical_installments": private,
+                   "ledger.extras.archive": SimpleNamespace(export=lambda ledger: None)}
+
+        def stored(ledger, key=None):
+            if key is not None:
+                return Mock(first=lambda: journal.get((ledger, key)))
+            return Mock(order_by=lambda *args: [r for (owner, _), r in journal.items() if owner == ledger])
+
+        def record(ledger, key, **row):
+            journal[ledger, key] = SimpleNamespace(key=key, **deepcopy(row))
+
+        with patch.dict(sys.modules, modules), patch.object(service, "locked_ledger", lambda user: ledgers[user.pk]), \
+                patch.object(service, "amendment_handlers", return_value={}), patch.object(service, "Command") as commands:
+            from ledger import attachments
+            commands.objects.create.side_effect = record
+            commands.objects.filter.side_effect = stored
+            with patch.object(attachments, "Command", commands), patch.object(attachments, "Receipt") as receipts, \
+                    patch.object(attachments, "locked_ledger", service.locked_ledger), \
+                    patch.object(attachments, "has_ledger_files", return_value=False):
+                receipts.objects.filter.return_value.order_by.return_value = []
+                service.apply(source, "book", {"name":"Fixture"}, "book")
+                service.apply(source, "currencyPrefs", {"owner":7, "enabled":["CNY","CAD"]}, "currency")
+                card = {"book":1, "owner":7, "date":DAY, "name":"Fixture credit", "amount":"-1",
+                        "kind":"信贷", "subtype":"信用卡", "currency":"CAD",
+                        "accountDisplay":{"version":1, "repaymentDay":12}}
+                first = service.apply(source, "account", card, "card")
+                self.assertEqual(first, service.apply(source, "account", card, "card"))
+                with self.assertRaises(ValueError):
+                    service.apply(target, "account", card, "card")
+                edited = {"book":1, "owner":7, "id":first["id"], "visible":True, "included":True,
+                          "name":"Fixture edited", "note":"Fixture note",
+                          "accountDisplay":{"version":1, "repaymentDay":14}}
+                service.apply(source, "editAccount", edited, "edit")
+                self.assertEqual(len(ledgers[7].state["events"]), 1)
+                backup = json.loads(json.dumps(attachments.backup(source)))
+                self.assertEqual(attachments.restore(target, backup), {"count":4})
+                self.assertEqual(attachments.backup(target), backup)
+                self.assertEqual(ledgers[9].state, ledgers[7].state)
+
+    def test_account_organization_is_scoped_to_book(self):
+        state = replay([("book", {"name": "A"}), ("book", {"name": "B"}),
+                        ("assetPreferences", {"book": 1, "changes": {"assignBook": True}}),
+                        ("account", {"name": "Fixture", "assetBook": 1, "book": 1, "date": DAY})])
+        ident = state["accounts"][0]["id"]
+        original_events = deepcopy(state["events"])
+
+        def organize(book, operation, **args):
+            service.mutate(state, "assetPreferences", {"book": book, "changes": {
+                "organize": {"operation": operation, **args}}})
+
+        organize(1, "create", name="Fixture")
+        organize(1, "move", account=ident, name="Fixture")
+        organize(1, "archive", account=ident)
+        prefs = state["settings"]["assetBooks"]["1"]
+        self.assertEqual(prefs["folders"], {"Fixture": [ident]})
+        self.assertEqual(prefs["archivedAccounts"], [ident])
+        with self.assertRaises(ValueError):
+            organize(2, "archive", account=ident)
+        organize(1, "restore", account=ident)
+        self.assertEqual(prefs["archivedAccounts"], [])
+        self.assertEqual(state["events"], original_events)
 
     def test_bill_images_settings_replay(self):
         self.assertEqual(service.BILL_IMAGE_DEFAULTS, {"billImagesEnabled": True, "showBillImages": False})

@@ -16,6 +16,33 @@ def update(s, p):
     ids = {a["id"] for a in s["accounts"] if a.get("assetBook") in (None, book) and not a.get("placeholder")}
     select_hidden = changes.get("chooseHidden", settings_for(s, book)["chooseHidden"]) is True
     selectable = ids if select_hidden else ids.intersection(a["id"] for a in s["accounts"] if a.get("visible", True))
+    if "organize" in changes:
+        command = changes["organize"]
+        require(len(changes) == 1 and type(command) is dict, "分组操作无效")
+        operation = command.get("operation")
+        settings = s["settings"].setdefault("assetBooks", {}).setdefault(str(book), {})
+        folders = settings.get("folders", {})
+        if operation == "create":
+            name = command.get("name")
+            require(type(name) is str and name == name.strip() and 0 < len(name) <= 60
+                    and name not in ("资金账户", "信用账户", "充值账户", "理财账户", "应收账户", "应付账户")
+                    and name not in folders and all(name != a.get("kind") for a in s["accounts"]), "分组名称无效或已存在")
+            settings["folders"] = {**folders, name: []}
+        else:
+            ident = command.get("account")
+            require(type(ident) is int and ident in ids, "账户无效")
+            if operation == "move":
+                name = command.get("name")
+                require(name is None or type(name) is str and name in folders, "分组无效")
+                updated = {k: [i for i in rows if i != ident] for k, rows in folders.items()}
+                if name is not None:
+                    updated[name].append(ident)
+                settings["folders"] = updated
+            else:
+                require(operation in ("archive", "restore"), "归档操作无效")
+                archived = [i for i in settings.get("archivedAccounts", []) if i != ident]
+                settings["archivedAccounts"] = archived + ([ident] if operation == "archive" else [])
+        return {}
     for key, value in changes.items():
         if key in ("expense", "income"):
             require(value is None or type(value) is int and value in selectable, "账户无效")

@@ -97,7 +97,10 @@ const templates = accountGroups.flatMap((group) => group.items);
 export function accountTemplate(a: Row) {
   return templates.find(t => t.kind === a.kind && t.name === (a.subtype || a.name));
 }
+export const loanIcons = { transfer:"划转", cash:"现金", wallet:"钱包", receipt:"单据" } as const;
 export function accountIcon(a: Row) {
+  const icon = a.accountDisplay?.icon;
+  if (typeof icon === "string" && Object.hasOwn(loanIcons,icon)) return icon as keyof typeof loanIcons;
   return (
     accountTemplate(a)
       ?.glyph ?? iconForAccount(a.name + a.kind)
