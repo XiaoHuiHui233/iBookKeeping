@@ -1,8 +1,8 @@
 *
 !/dist/
-!/dist/assets/BillMap-DZtn4j34.js
-!/dist/assets/index-C2w8qpOo.css
-!/dist/assets/index-DOa7qf3g.js
+!/dist/assets/BillMap-D2d-s1Zp.js
+!/dist/assets/index-D_ujFGAi.css
+!/dist/assets/index-W0fO6pGL.js
 !/dist/assets/
 !/dist/category-art/
 !/dist/category-art/color/
@@ -6273,3 +6273,4 @@
 !/ui/surfaces/placement.ts
 !/ui/surfaces/reorder.ts
 !/ui/surfaces/useFormSurface.ts
+!/tests/savings-creation.mjs

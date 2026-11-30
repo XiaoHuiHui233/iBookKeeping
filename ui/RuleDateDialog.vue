@@ -10,12 +10,14 @@ const props = defineProps<{
   end: string;
   endClock?: string;
   timezone: string;
+  dateOnly?: boolean;
+  requiredEnd?: boolean;
 }>();
 const emit = defineEmits<{
   close: [];
   confirm: [date: string, time: string];
 }>();
-const choosing = ref(props.mode === "end");
+const choosing = ref(props.mode === "end" && !props.requiredEnd);
 const { panel, dismiss, backdrop } = useRulePicker(() => emit("close"));
 
 function localToday() {
@@ -164,7 +166,7 @@ onMounted(() => {
           {{ n }}
         </button>
       </div>
-      <label class="clock"
+      <label v-if="!dateOnly" class="clock"
         >时间<input
           aria-label="24 小时时间"
           v-model="clock"
