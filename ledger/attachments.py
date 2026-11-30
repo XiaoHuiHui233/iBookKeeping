@@ -162,6 +162,9 @@ def backup(user):
         item = dict(action=cmd.action, key=cmd.key, payload=cmd.payload)
         if "calendarVersion" in cmd.result:
             item["calendarVersion"] = cmd.result["calendarVersion"]
+        if cmd.action == "rebuildInstallment" and "journalEvidence" in cmd.result:
+            item["payload"] = {k: v for k, v in cmd.payload.items() if k != "confirmation"}
+            item["payload"]["journalEvidence"] = cmd.result["journalEvidence"]
         if "executedAt" in cmd.result:
             item["executedAt"] = cmd.result["executedAt"]
         if cmd.action in ("linkHistoricalClaims", "resumeHistoricalInstallment"):

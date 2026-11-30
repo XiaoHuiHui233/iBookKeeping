@@ -136,13 +136,17 @@ def api(request, path):
                 ids = set(result.pop("ids"))
                 result["bills"] = posting_rows(state, [e for e in state["events"] if e["id"] in ids], user)
             return JsonResponse(result)
+        if path == "preview" and p.get("action") == "rebuildInstallment":
+            from .installment_rebuild import preview
+            require(isinstance(p.get("data"), dict), "无效期表")
+            return JsonResponse(preview(user, p["data"]))
         if path == "preview":
             require(
                 p["action"]
-                in ("createInstallment", "editInstallment", "installment", "saving", "reviseInstallment", "undoInstallment"),
+                in ("createInstallment", "editInstallment", "renameInstallment", "installment", "saving", "reviseInstallment", "undoInstallment"),
                 "无效预览",
             )
-            if p["action"] in ("createInstallment", "editInstallment"):
+            if p["action"] in ("createInstallment", "editInstallment", "renameInstallment"):
                 require(isinstance(p.get("data"), dict), "分期预览格式无效")
                 require(type(p["data"].get("owner")) is int and p["data"]["owner"] == user.pk, "登录账户已切换")
             return JsonResponse(mutate(snapshot(user), p["action"], p["data"]))

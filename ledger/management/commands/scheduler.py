@@ -24,6 +24,9 @@ class Command(BaseCommand):
                             key = f"schedule/{group}/{item['id']}/{due}"
                             action = "tick"
                             payload = dict(group=group, id=item["id"], due=due)
+                            if group == "installments" and item.get("generation"):
+                                payload["generation"] = item["generation"]
+                                key += f"/{item['generation']}"
                             try:
                                 if (group == "rules" and item["params"]["period"] == "month"
                                         and next_date(item["params"], due) != due):

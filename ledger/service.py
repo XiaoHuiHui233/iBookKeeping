@@ -487,6 +487,8 @@ def apply(user, action, p, key, *, executed_at=None, replay=False, calendar_vers
     if not replay and (action in ACTIONS or action == "settings" and TEMPLATE_DEFAULTS.keys() & p.keys()):
         require(type(p.get("owner")) is int and p["owner"] == user.pk, "登录账户已切换")
     prior = Command.objects.filter(ledger=ledger, key=key).first()
+    if action == "editInstallment" and not replay and (not prior or prior.action != action):
+        action = "renameInstallment"
     if action == "linkHistoricalClaims":
         from .historical import digest
         from .reimbursement_history import approved_replay, proof
@@ -541,7 +543,10 @@ def apply(user, action, p, key, *, executed_at=None, replay=False, calendar_vers
     calendar_token = legacy_month_days.set(legacy)
     token = replaying.set(replay)
     try:
-        if action == RESUME:
+        if action == "rebuildInstallment":
+            from .installment_rebuild import process
+            obj = process(ledger, data, replay=replay)
+        elif action == RESUME:
             from .historical_installments import resume, authorization
             obj = resume(s, data, stamp)
             proof = authorization(obj, key, data, stamp, replay, history_proof)
@@ -553,6 +558,12 @@ def apply(user, action, p, key, *, executed_at=None, replay=False, calendar_vers
     result = {"id": obj.get("id", 0)}
     if calendar_action and not legacy:
         result["calendarVersion"] = 2
+    if action == "rebuildInstallment":
+        from .installment_rebuild import digest
+        if not replay:
+            result["journalEvidence"] = obj["journalEvidence"]
+        result.update(generation=lookup(s["installments"], obj["id"])["generation"],
+                      generated=[[e["id"], digest(e)] for e in obj["added"]])
     if action == "linkHistoricalClaims":
         result["historyProof"] = expected
     if action == RESUME:
@@ -571,6 +582,9 @@ def apply(user, action, p, key, *, executed_at=None, replay=False, calendar_vers
         require(timezone.is_aware(stamp), "实际执行时刻须包含时区")
         result["executedAt"] = stamp.isoformat()
         s["events"][-1]["executedAt"] = result["executedAt"]
+        if p["group"] == "installments" and p.get("generation"):
+            from .installment_rebuild import digest
+            result["eventDigest"] = digest(s["events"][-1])
     ledger.state = s
     ledger.save(update_fields=["state"])
     Command.objects.create(

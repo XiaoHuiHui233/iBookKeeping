@@ -109,7 +109,7 @@ function linkedRows(p: Row): Row[] {
 }
 function openForm(p?: Row) {
   message.value = "";
-  if (p && (p.format !== 2 || p.continuationVersion || p.archived)) {
+  if (p?.archived) {
     message.value = "历史分期及已归档分期保留原期表";
     return;
   }
@@ -217,10 +217,9 @@ async function change(action: string, p: Row) {
           installment
           :readonly="archived && !linkedRows(p).length"
           :links-only="archived"
-          :hide-edit-delete="!!p.continuationVersion"
           :links="!!linkedRows(p).length"
           :disable-edit-delete="
-            busy || p.format !== 2 || !!p.continuationVersion
+            busy
           "
           :finish="!!p.next"
           :disable-toggle="!!p.next && p.format !== 2"
