@@ -1,7 +1,7 @@
 **
-!dist/assets/BillMap-BRijhNIR.js
-!dist/assets/index-OqdULUY5.css
-!dist/assets/index-DPlYiyAr.js
+!dist/assets/BillMap-CVkxT0Av.js
+!dist/assets/index-BLZboPXy.css
+!dist/assets/index-DVHDCyjs.js
 !dist/assets/world-land-D8MPixL-.svg
 !dist/category-art/color/三明治.png
 !dist/category-art/color/元宵.png
@@ -6185,3 +6185,4 @@
 !ui/surfaces/placement.ts
 !ui/surfaces/reorder.ts
 !ui/surfaces/useFormSurface.ts
+!ledger/installment_rebuild.py

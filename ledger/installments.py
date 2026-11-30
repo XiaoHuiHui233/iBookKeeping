@@ -9,6 +9,8 @@ from .tags import catalog
 ACTIONS = {
     "createInstallment",
     "editInstallment",
+    "renameInstallment",
+    "rebuildInstallment",
     "finishInstallment",
     "archiveInstallment",
     "deleteInstallment",
@@ -35,7 +37,7 @@ def allocate(total, count, digits, method, first, quantum):
     return parts[::-1] if first else parts
 
 
-def build(s, p, ident=None, tag_version=None):
+def build(s, p, ident=None, tag_version=None, *, partial=False):
     for key in ("book", "account", "count", "digits", "startOrdinal"):
         require(type(p.get(key)) is int, "编号、精度或期数无效")
     lookup(s["books"], p["book"])
@@ -90,11 +92,11 @@ def build(s, p, ident=None, tag_version=None):
             and source["kind"] == "expense"
             and source["book"] == p["book"]
             and source["date"] <= p["date"]
-            and source["postings"] == [[account["id"], -total]]
-            and source["expense"] == total
+            and source["postings"] == [[account["id"], -source["expense"]]]
+            and (total <= source["expense"] if partial else total == source["expense"])
             and not any(e.get("original") == source["id"] for e in s["events"])
             and not any(c["event"] == source["id"] for c in s["claims"]),
-            "请选择未退款或报销的等额信用消费",
+            "请核对原消费日期、账户、退款或报销状态及本金上限",
         )
         require(
             not any(
@@ -147,6 +149,7 @@ def build(s, p, ident=None, tag_version=None):
 
 
 def change(s, action, data):
+    require(action != "rebuildInstallment", "重建须使用账本锁和确认凭据")
     plan = None
     if action != "createInstallment":
         require(
@@ -164,7 +167,7 @@ def change(s, action, data):
             require(not plan["next"], "还有未入账期次")
             plan.update(archived=True, version=data["version"] + 1)
             return plan
-        require(plan.get("format") == 2, "历史分期保留原期表")
+        require(plan.get("format") == 2 or action == "renameInstallment", "历史分期保留原期表")
         if action == "finishInstallment":
             require(plan["next"], "分期已完成")
             for row in plan["rows"]:
@@ -172,9 +175,13 @@ def change(s, action, data):
                     row["stopped"] = True
             plan.update(next=None, version=plan["version"] + 1)
             return plan
-        require(not plan.get("continuationVersion"), "历史续期的原期表受保护")
+        from .service import replaying
+        metadata = action == "renameInstallment" or action == "editInstallment" and not replaying.get()
+        if metadata:
+            require(set(data) <= {"id", "book", "owner", "version", "name", "note"}, "修改期表须先预览并确认重建")
+        require(metadata or not plan.get("continuationVersion"), "历史续期的原期表受保护")
         has_entries = any(e.get("plan") == plan["id"] for e in s["events"])
-        if (has_entries or not plan["next"]) and action == "editInstallment":
+        if metadata or (has_entries or not plan["next"]) and action == "editInstallment":
             mutable = {"name", "note"}
             current = plan["params"]
             require(
@@ -195,7 +202,7 @@ def change(s, action, data):
                 "name": data["name"],
                 "note": data.get("note", ""),
             }
-            plan["version"] += 1
+            plan["version"] = plan.get("version", 1) + 1
             return plan
         require(not has_entries, "已有欠款或已入账流水，无法删除")
         if action == "deleteInstallment":

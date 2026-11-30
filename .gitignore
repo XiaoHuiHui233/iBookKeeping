@@ -1,8 +1,8 @@
 *
 !/dist/
-!/dist/assets/BillMap-BRijhNIR.js
-!/dist/assets/index-OqdULUY5.css
-!/dist/assets/index-DPlYiyAr.js
+!/dist/assets/BillMap-CVkxT0Av.js
+!/dist/assets/index-BLZboPXy.css
+!/dist/assets/index-DVHDCyjs.js
 !/dist/assets/
 !/dist/category-art/
 !/dist/category-art/color/
@@ -6277,3 +6277,7 @@
 !/tests/test_reimbursement_flow.py
 !/tests/reimbursement-flow-browser.mjs
 !/tests/test_recurring_dates.py
+!/ledger/installment_rebuild.py
+!/docs/installment-rebuild.md
+!/tests/installment-rebuild-browser.mjs
+!/tests/test_installment_rebuild.py

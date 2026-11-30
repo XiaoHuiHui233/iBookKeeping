@@ -151,6 +151,25 @@ def pending_claim(s, e):
     return add(s, "claims", event=e["id"], remaining=balance, settlements=[])
 
 
+def post_term(s, r, q):
+    row = next(x for x in r["rows"] if not x["posted"] and not x.get("skipped") and not x.get("stopped"))
+    principal = row["principal"] if q["mode"] == "purchase" else 0
+    fee = row["interest"]
+    row["posted"] = event(
+        s,
+        q,
+        "installment",
+        [[q["account"], -fee - (0 if q.get("upfront") else principal)]],
+        expense=principal + fee,
+        plan=r["id"],
+    )["id"]
+    if r.get("format") == 2:
+        r["version"] += 1
+        if q.get("reimbursable") and principal + fee:
+            add(s, "claims", event=row["posted"], remaining=principal + fee, settlements=[])
+    r["next"] = next((x["date"] for x in r["rows"] if not x["posted"] and not x.get("skipped") and not x.get("stopped")), None)
+
+
 def workflow(s, action, p, stamp=None):
     from .installments import ACTIONS, change
     if action in ACTIONS:
@@ -259,6 +278,7 @@ def workflow(s, action, p, stamp=None):
     if action in ("reviseInstallment", "undoInstallment"):
         from .revisions import revise
 
+        require(replaying.get(), "请使用重建预览")
         require(lookup(s["installments"], p["id"]).get("format") != 2, "请使用新版分期编辑")
         return revise(s, action, p)
     if action == "installment":
@@ -322,6 +342,7 @@ def workflow(s, action, p, stamp=None):
         r = lookup(s[group], p["id"])
         if r.get("continuationVersion") and replaying.get():
             require(stamp and timezone.is_aware(stamp), "缺少排期执行时刻")
+        require(p.get("generation", 0) == r.get("generation", 0), "期表已重建")
         require(due_now(r["params"], p["due"], stamp), "尚未到期")
         require(r["next"] == p["due"], "期次已改变")
         q = {**r["params"], "date": p["due"]}
@@ -347,22 +368,7 @@ def workflow(s, action, p, stamp=None):
                 else next_date(r["params"], (date.fromisoformat(p["due"]) + timedelta(days=1)).isoformat())
             )
         else:
-            row = next(x for x in r["rows"] if not x["posted"] and not x.get("skipped") and not x.get("stopped"))
-            principal = row["principal"] if q["mode"] == "purchase" else 0
-            fee = row["interest"]
-            row["posted"] = event(
-                s,
-                q,
-                "installment",
-                [[q["account"], -fee - (0 if q.get("upfront") else principal)]],
-                expense=principal + fee,
-                plan=r["id"],
-            )["id"]
-            if r.get("format") == 2:
-                r["version"] += 1
-                if q.get("reimbursable") and principal + fee:
-                    add(s, "claims", event=row["posted"], remaining=principal + fee, settlements=[])
-            r["next"] = next((x["date"] for x in r["rows"] if not x["posted"] and not x.get("skipped") and not x.get("stopped")), None)
+            post_term(s, r, q)
         return r
     if action == "claim":
         e = lookup(s["events"], p["event"])

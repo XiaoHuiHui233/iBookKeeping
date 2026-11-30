@@ -9,7 +9,7 @@ import {
   profileId,
   s,
   today,
-  write,
+  write, reload,
   type Row,
 } from "./store";
 import { describe } from "./currencyCatalog";
@@ -87,7 +87,7 @@ const groups = [
   ...(purchase ? [["", flags]] : []),
   ["", ["tags"]],
   ["分期设置", ["count"]],
-  ["", ["date", "startOrdinal"]],
+  ["", props.plan ? ["date"] : ["date", "startOrdinal"]],
   ["", ["releaseAmount"]],
   ["", ["upfront"]],
   ["利息", ["interest", "interestFirst", "interestQuotaFirst"]],
@@ -163,11 +163,33 @@ const { panel, dismiss } = useRulePicker(
   () => emit("close"),
   () => Boolean(field.value),
 );
-const hasEntries = computed(
-  () =>
-    props.plan &&
-    (!props.plan.next || s.events.some((e) => e.plan === props.plan!.id)),
-);
+const initial = JSON.parse(JSON.stringify(f));
+const openedParams = JSON.stringify(props.plan?.params);
+const openedGeneration = props.plan?.generation;
+const openedStopped = props.plan?.rows.some((r: Row) => r.stopped);
+function paidPrefix(rows: Row[]) {
+  const end = rows.findIndex(r => !r.posted && !r.skipped);
+  return end === -1 ? rows.length : end;
+}
+const inheritedPaid = ref(paidPrefix(props.plan?.rows ?? []));
+const paidCount = ref(inheritedPaid.value), generatePaid = ref(false);
+const paidEdited = ref(false);
+const reopen = ref(false);
+const refresh = ref<{version: number; paid: number}>();
+const blocked = computed(() => pending.value || reopen.value || !!refresh.value);
+function acceptRefresh() {
+  if (!refresh.value) return;
+  inheritedPaid.value = refresh.value.paid;
+  if (!paidEdited.value) paidCount.value = inheritedPaid.value;
+  version.value = refresh.value.version;
+  refresh.value = undefined;
+  message.value = "";
+}
+const forceRebuild = ref(false);
+const rebuilding = computed(() => !!props.plan && (forceRebuild.value || paidCount.value !== inheritedPaid.value || generatePaid.value ||
+  Object.keys(initial).some(k => !["name", "note"].includes(k) && JSON.stringify(initial[k]) !== JSON.stringify(f[k])) ||
+  flags.some(k => !!f[k] !== !!initial[k])));
+const version = ref(props.plan?.version ?? 1);
 function display(k: string) {
   if (k === "account")
     return s.accounts.find((a) => a.id === f.account)?.name || "点此选择";
@@ -202,6 +224,7 @@ function set(k: string, v: any) {
     !purchase &&
     original.value.find((e) => e.id === f.event)?.date > v
   ) {
+    if (props.plan) { message.value = "首期日期不能早于关联消费"; return; }
     f.event = null;
     f.amount = "";
   }
@@ -209,7 +232,7 @@ function set(k: string, v: any) {
     f.amount = (original.value.find((e) => e.id === v)!.expense / 100).toFixed(
       2,
     );
-  if (k === "count" && f.startOrdinal > v) f.startOrdinal = 1;
+  if (!props.plan && k === "count" && f.startOrdinal > v) f.startOrdinal = 1;
   f[k] = v;
   preview.value = undefined;
   message.value = "";
@@ -217,7 +240,7 @@ function set(k: string, v: any) {
 let trigger: HTMLElement | null = null;
 function openField(k: string, event: MouseEvent) {
   trigger = event.currentTarget as HTMLElement;
-  field.value = k === "amount" && !purchase ? "event" : k;
+  field.value = k === "amount" && !purchase && !props.plan ? "event" : k;
 }
 async function closeField() {
   field.value = "";
@@ -234,19 +257,25 @@ function dateOnly() {
   }
 }
 async function submit(save: boolean) {
-  if (pending.value) return;
+  if (blocked.value) return;
   pending.value = true;
   message.value = "";
-  const action = props.plan ? "editInstallment" : "createInstallment";
-  const data = {
-    ...(hasEntries.value ? { book: f.book, name: f.name, note: f.note } : f),
+  const action = rebuilding.value ? "rebuildInstallment" : props.plan ? "renameInstallment" : "createInstallment";
+  const data: Row = {
+    ...(props.plan && !rebuilding.value ? { book: f.book, name: f.name, note: f.note } : f),
     owner,
-    ...(!hasEntries.value && tagVersion.value
-      ? { tagVersion: tagVersion.value }
-      : {}),
-    ...(props.plan ? { id: props.plan.id, version: props.plan.version } : {}),
+    ...((!props.plan || rebuilding.value) && tagVersion.value ? {tagVersion: tagVersion.value} : {}),
+    ...(props.plan ? { id: props.plan.id, version: version.value } : {}),
+    ...(rebuilding.value ? { paidCount: paidCount.value, generatePaid: generatePaid.value } : {}),
   };
   try {
+    if (rebuilding.value && (!save || !preview.value?.confirmation)) {
+      preview.value = await api("preview", { action, data });
+      await nextTick();
+      panel.value?.querySelector<HTMLElement>(".replacement")?.focus();
+      return;
+    }
+    if (rebuilding.value) data.confirmation = preview.value!.confirmation;
     if (save) {
       await write(action, data, requestKey);
       if (multiBookEnabled.value) book.value = f.book;
@@ -255,6 +284,17 @@ async function submit(save: boolean) {
     } else preview.value = await api("preview", { action, data });
   } catch (e) {
     message.value = String(e);
+    if (props.plan && (e as { status?: number }).status === 400) {
+      preview.value = undefined;
+      try { await reload(false, owner); } catch { return; }
+      const latest = s.installments.find(p => p.id === props.plan!.id);
+      if (!latest || latest.archived || JSON.stringify(latest.params) !== openedParams ||
+          latest.generation !== openedGeneration || latest.rows.some((r: Row) => r.stopped) !== openedStopped) {
+        reopen.value = true;
+      } else if ((latest.version ?? 1) !== version.value) {
+        refresh.value = { version: latest.version ?? 1, paid: paidPrefix(latest.rows) };
+      }
+    }
   } finally {
     pending.value = false;
   }
@@ -278,16 +318,22 @@ async function submit(save: boolean) {
         >
           ?</button
         ><small>{{ plan ? "编辑分期" : "新增分期" }}</small></strong
-      ><button aria-label="保存分期" :disabled="pending" @click="submit(true)">
-        ✓
+      ><button aria-label="保存分期" :disabled="blocked" @click="submit(!rebuilding)">
+        {{ rebuilding ? "预览" : "✓" }}
       </button>
     </header>
     <div class="body" :class="{ bill: !purchase }">
       <p v-if="help">
         消费分期将一笔新消费拆成多期；账单分期将已记录的信用卡消费分期，保留原消费记录。
       </p>
-      <p v-if="hasEntries">仅可修改名称与备注。</p>
-      <p v-if="message" role="alert">{{ message }}</p>
+
+      <p v-if="reopen" role="alert">计划配置已变更、归档或删除。请关闭并重新打开。</p>
+      <div v-else-if="refresh" role="alert">
+        当前连续已入账或跳过 {{ refresh.paid }} 期。
+        {{ paidEdited ? '你已手动设置期数，刷新将保留输入值，请核对后重新预览。' : '刷新将继承最新期数，请重新预览。' }}
+        <button @click="acceptRefresh">刷新计划版本</button>
+      </div>
+      <p v-else-if="message" role="alert">{{ message }}</p>
       <template v-for="([heading, keys], index) in groups" :key="index">
         <h3 v-if="heading">{{ heading }}</h3>
         <div class="group">
@@ -298,7 +344,7 @@ async function submit(save: boolean) {
                 type="checkbox"
                 role="switch"
                 :disabled="
-                  hasEntries || (k === 'reimbursable' && !s.settings.claims)
+                  (k === 'reimbursable' && !s.settings.claims)
                 "
                 v-model="f[k]"
                 @change="preview = undefined"
@@ -307,7 +353,7 @@ async function submit(save: boolean) {
               v-else
               class="line"
               :disabled="
-                (hasEntries && !['name', 'note'].includes(k)) ||
+                (!!plan && ['account','currency'].includes(k)) ||
                 (k === 'book' && (!!plan || !multiBookEnabled))
               "
               :aria-label="labels[k] + '，' + display(k)"
@@ -322,14 +368,45 @@ async function submit(save: boolean) {
           </template>
         </div></template
       >
-      <button @click="submit(false)">预览期表</button>
-      <p v-for="r in preview?.rows">
+      <fieldset v-if="plan" :disabled="pending">
+        <legend>已入账期次</legend>
+        <p>仅保存名称和备注会保留现有账单。</p>
+        <label><input type="checkbox" v-model="forceRebuild" @change="preview = undefined">按当前配置重建</label>
+        <label>已入账期数 <input type="number" min="0" :max="f.count" v-model.number="paidCount" @input="paidEdited = true; preview = undefined"></label>
+        <label><input type="checkbox" v-model="generatePaid" @change="preview = undefined">生成已入账账单</label>
+        <p>开关适用于前面全部所选期数。关闭会将其中已有的本地账单替换为跳过标记；开启会补写原先跳过的期次。已关联的真实历史流水保留。</p>
+      </fieldset>
+      <section class="replacement" v-if="preview?.confirmation" tabindex="-1">
+        <h2>确认重建整条分期</h2>
+        <p>原期表</p>
+        <p v-for="r in preview.oldRows">{{ r.date }} · 本金 {{ fmt(r.principal, f.currency) }} · 利息 {{ fmt(r.interest, f.currency) }} {{ r.posted ? '#' + r.posted : r.skipped ? '已跳过' : '未生成' }}</p>
+        <p>替换 {{ preview.removed.length }} 笔流水</p>
+        <p v-for="e in preview.removed">#{{ e.id }} {{ e.date }} {{ e.kind === 'principal' ? '一次性本金' : '分期账单' }} · 账户变动 {{ fmt(e.postings[0][1], f.currency) }}</p>
+        <p v-for="e in preview.added">生成 {{ e.date }} {{ e.kind === 'principal' ? '一次性本金' : '分期账单' }} · 账户变动 {{ fmt(e.postings[0][1], f.currency) }}</p>
+        <p>下一期 {{ preview.next || '已完成' }}。<strong v-if="preview.next && preview.next <= today()">下一期已到期，确认后可能立即补入。</strong></p>
+        <p v-if="preview.reactivated">确认后将重新启用剩余排期</p>
+        <p>新期表本金合计 {{ fmt(preview.rows.reduce((n: number, r: Row) => n + r.principal, 0), f.currency) }} · 利息合计 {{ fmt(preview.rows.reduce((n: number, r: Row) => n + r.interest, 0), f.currency) }}</p>
+        <p>一次性本金{{ preview.added.some((e: Row) => e.kind === 'principal') ? '重新生成' : '不生成' }} · {{ fmt(-(preview.added.find((e: Row) => e.kind === 'principal')?.postings[0][1] || 0), f.currency) }}</p>
+        <p v-for="(value, month) in preview.expenseBefore">{{ month }} · {{ f.currency }} 统计支出 {{ fmt(Number(value), f.currency) }} → {{ fmt(preview.expenseAfter[month], f.currency) }} · 变化 {{ fmt(preview.expenseAfter[month] - Number(value), f.currency) }}</p>
+        <p>统计支出变化 {{ fmt(preview.expenseDelta, f.currency) }}</p>
+        <p v-for="(previous, month) in preview.before">{{ month }} · 当期应还 {{ fmt(previous.statement, f.currency) }} → {{ fmt(preview.after[month].statement, f.currency) }}</p>
+        <p v-if="Object.keys(preview.before).length">欠款 {{ fmt(Object.values<Row>(preview.before)[0].debt, f.currency) }} → {{ fmt(Object.values<Row>(preview.after)[0].debt, f.currency) }}
+          <template v-if="Object.values<Row>(preview.before)[0].available != null"> · 可用额度 {{ fmt(Object.values<Row>(preview.before)[0].available, f.currency) }} → {{ fmt(Object.values<Row>(preview.after)[0].available, f.currency) }}</template></p>
+        <h3>新期表</h3>
+      </section>
+      <button v-if="!preview?.confirmation" :disabled="blocked" @click="submit(false)">预览期表</button>
+      <p v-for="(r, i) in preview?.rows">
+        第 {{ Number(i) + 1 }} 期 ·
         {{ r.date }} · 本金 {{ fmt(r.principal, f.currency) }} · 利息
         {{ fmt(r.interest, f.currency) }}
         {{
-          r.stopped ? "已停止" : r.skipped ? "跳过" : r.posted ? "已入账" : ""
+          r.stopped ? "已停止" : r.skipped ? "已标记，不生成账单" : r.posted ? (preview?.retainedIds?.includes(r.posted) ? "保留历史流水 #" + r.posted : "重新生成账单") : "待入账"
         }}
       </p>
+      <div v-if="preview?.confirmation" class="confirm-actions">
+        <button :disabled="pending" @click="dismiss">取消</button>
+        <button :disabled="blocked" @click="submit(true)">确认替换并保存</button>
+      </div>
     </div>
     <Amount
       v-if="['amount', 'interest', 'releaseAmount'].includes(field)"
@@ -381,6 +458,7 @@ async function submit(save: boolean) {
       :book="f.book"
       :owner="owner"
       :credit-only="!purchase"
+      :existing-tags-only="!!plan"
       :currency="f.currency"
       :date="f.date"
       @tag-version="tagVersion = $event"
@@ -437,6 +515,7 @@ header > button {
   font-size: 26px;
 }
 header > button:last-child {
+  font-size: 16px;
   background: #408ff7;
 }
 header strong {
@@ -467,6 +546,10 @@ header small {
 .body.bill {
   padding-bottom: calc(34px + max(24px, env(safe-area-inset-bottom)));
 }
+fieldset { margin: 16px 0; border: 1px solid #666; border-radius: 14px; }
+fieldset label { display: block; padding: 8px 0; }
+fieldset input[type="number"] { width: 6em; }
+.confirm-actions { display: flex; justify-content: space-between; gap: 12px; }
 .group {
   border-radius: 23px;
   overflow: hidden;

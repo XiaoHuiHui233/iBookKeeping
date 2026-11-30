@@ -9,6 +9,7 @@ import { catalog, sections, tagColor } from "./tagCatalog";
 const props = defineProps<{
   owner: number;
   creditOnly: boolean;
+  existingTagsOnly?: boolean;
   currency: string;
   date: string;
   field: string;
@@ -265,13 +266,13 @@ useSurfacePlacement(keyboard, "keyboard");
         <input
           type="search"
           v-model="query"
-          aria-label="搜索或创建标签"
-          placeholder="搜索或创建标签"
+          :aria-label="existingTagsOnly ? '搜索标签' : '搜索或创建标签'"
+          :placeholder="existingTagsOnly ? '搜索标签' : '搜索或创建标签'"
         />
         <div class="scroll">
           <button
             v-if="
-              current.enabled &&
+              !existingTagsOnly && current.enabled &&
               term &&
               !current.tags.some((t) => t.name === term)
             "
