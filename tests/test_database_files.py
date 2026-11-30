@@ -1,10 +1,76 @@
 """Standalone, synthetic SQLite API test. Private history hooks are inert."""
+from copy import deepcopy
 import sys
 from pathlib import Path
 from types import ModuleType
-from unittest.mock import patch
+from unittest.mock import Mock, patch
+from unittest import TestCase
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+
+ACTION = "importArchivedSavings"
+
+
+def archive_fixture(book):
+    check = {"date": "2020-02-02", "amount": 120}
+    fixed = dict(name="sample", kind="fixed", start="2020-01-31", end="2020-03-15", time="08:12",
+                 endClock="19:30", currency="CNY", initial=0, target=900, saved=300, period="month",
+                 count=2, unit=450, sourceRecordTransfer=True, checks=[check, check.copy()],
+                 icon="coins", iconColor="#ffa238")
+    flexible = fixed | dict(name="second", kind="flexible", initial=300, period=None, count=None,
+                            unit=None, sourceRecordTransfer=None, checks=[], icon="linear:7842-1-2")
+    return dict(version=1, book=book, plans=[fixed, flexible])
+
+
+def test_archived_plans():
+    # Exercise validation without the optional Django persistence environment.
+    db = Mock()
+    db.transaction.atomic = lambda fn: fn
+    with patch.dict(sys.modules, {"django.db": db, "django.utils": Mock(), "ledger.models": Mock()}):
+        from ledger.plans import import_archived_savings
+        from ledger.service import initial, add
+        state = initial()
+        book = add(state, "books", name="fixture")["id"]
+        data = archive_fixture(book)
+        before = deepcopy(state)
+        plan = data["plans"][0]
+        invalid = [dict(icon="https://invalid.test/image"), dict(iconColor="url(x)"),
+                   dict(icon="linear:999999-1-1"), dict(icon="linear:../linear-masks/7842-1-2"),
+                   dict(end=plan["start"], endClock="08:11", checks=[]),
+                   dict(time="8:00"), dict(end="2020-02-30"), dict(count=True), dict(unit=0),
+                   dict(sourceRecordTransfer=1), dict(initial=-1), dict(saved=239),
+                   dict(period="quarter"), dict(recordTransfer=True), dict(kind="flexible"),
+                   dict(checks=[{"date": "2019-01-01", "amount": 10}]),
+                   dict(checks=[{"date": plan["start"], "amount": 1, "event": 1}])]
+        whole = dict(currency="JPY", unit=400, checks=[])
+        for field in ("target", "initial", "saved", "unit"):
+            invalid.append(whole | {field: (plan | whole)[field] + 1})
+        invalid.append(whole | {"checks": [{"date": plan["start"], "amount": 1}]})
+        bad_batches = [data | {"plans": [plan, plan | change]} for change in invalid]
+        # Distinct name ensures a malformed second row cannot fail on identity alone.
+        for batch in bad_batches:
+            batch["plans"][1]["name"] = "bad"
+        for batch in [*bad_batches, data | {"plans": [plan, plan]}, data | {"book": True},
+                      data | {"book": 99}, data | {"version": True}, data | {"extra": 1}]:
+            with TestCase().assertRaises(ValueError):
+                import_archived_savings(state, batch)
+            assert state == before
+        ids = import_archived_savings(state, data)
+        fixed, flexible = state["savings"]
+        assert state == before | {"seq": before["seq"] + 2, "savings": [fixed, flexible]}
+        assert ids == [fixed["id"], flexible["id"]]
+        assert fixed["archived"] and flexible["archived"]
+        assert fixed["checks"] == [dict(**c, event=None) for c in plan["checks"]]
+        assert fixed["historicalUndated"] == 60 and flexible["historicalUndated"] == 0
+        assert fixed["saved"] == 300 and fixed["target"] == 900 and fixed["end"] == plan["end"]
+        params = fixed["parameters"]
+        assert (params["amount"], params["count"], params["initial"]) == ("4.50", 2, "0.00")
+        assert params["recordTransfer"] is False and params["sourceRecordTransfer"] is True
+        assert flexible["parameters"]["icon"] == "linear:7842-1-2"
+        assert flexible["parameters"]["sourceRecordTransfer"] is None
+        with TestCase().assertRaises(ValueError):
+            import_archived_savings(state, data)
 
 
 def run():
@@ -72,22 +138,37 @@ def run():
         state = Ledger.objects.get(owner=source).state
         assert state["events"] == before_events and len(before_events) == 2
         assert state["accounts"][-1]["accountDisplay"] == edit["accountDisplay"]
+        payload = archive_fixture(2)
+        key = "archived-fixture"
+        result = apply(source, ACTION, payload, key, internal_archived_savings=True)
+        assert result["id"] == result["ids"][0] and len(result["ids"]) == 2
+        assert apply(source, ACTION, payload, key, internal_archived_savings=True) == result
+        with TestCase().assertRaises(ValueError):
+            apply(source, ACTION, payload | {"version": True}, key, internal_archived_savings=True)
+        for endpoint in ("write", "preview"):
+            call(source, endpoint, {"action": ACTION, "data": payload, "key": key,
+                                    "internal_archived_savings": True}, status=400)
+        after = Ledger.objects.get(owner=source).state
+        assert after == state | {"savings": after["savings"], "seq": state["seq"] + 2}
+        state = after
         event = Ledger.objects.get(owner=source).state["events"][0]["id"]
         response = receipts(request(source, "/", {"name": "fixture.bin", "data": "YWJj"}), event)
         assert response.status_code == 200, response.content
         file = call(source, "backup", expected=source.pk)
-        assert file["format"] == "ibook-2" and len(file["entries"]) == 7
+        assert file["format"] == "ibook-2" and len(file["entries"]) == 8
         call(target, "backup", expected=source.pk, status=400)
         call(target, "restore", file, expected=source.pk, status=400)
         before = call(target, "backup")
         call(target, "restore", file | {"attachments": [*file["attachments"],
              file["attachments"][0] | {"sha256": "0"*64}]}, status=400)
         assert call(target, "backup") == before
-        assert call(target, "restore", file, expected=target.pk)["count"] == 7
+        assert call(target, "restore", file, expected=target.pk)["count"] == 8
         call(target, "restore", file, status=400)
         assert call(target, "backup") == file
         assert Ledger.objects.get(owner=target).state == state
 
 
 if __name__ == "__main__":
-    run()
+    test_archived_plans()
+    if "--unit" not in sys.argv:
+        run()

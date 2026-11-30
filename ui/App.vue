@@ -1536,6 +1536,7 @@ window.addEventListener("keydown", (e) => {
                     : "进行中"
             }}
           </p>
+          <p v-if="p.archived && p.historicalUndated">其中 {{ fmt(p.historicalUndated, p.currency) }} {{ p.currency }} 的存入日期未记录。</p>
           <details>
             <summary>打卡明细</summary>
             <p v-for="c in p.checks">{{ c.date }}　{{ fmt(c.amount, p.currency) }}</p>
