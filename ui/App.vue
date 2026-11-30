@@ -617,7 +617,7 @@ function planned(p: Row) {
           ? "day"
           : spec.period;
   let periods = Math.floor(elapsed / (period === "week" ? 7 : 1)) + 1;
-  if (period === "month") {
+  if (period === "month" || period === "year") {
     const start = new Date(p.start),
       now = new Date(today());
     periods =
@@ -629,6 +629,7 @@ function planned(p: Row) {
       Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 0),
     ).getUTCDate();
     if (now.getUTCDate() < Math.min(start.getUTCDate(), last)) periods--;
+    if (period === "year") periods = Math.floor((periods - 1) / 12) + 1;
   }
   return Math.min(
     p.target,

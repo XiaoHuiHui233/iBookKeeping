@@ -1,129 +1,223 @@
 <script setup lang="ts">
-import AmountCalculator from "./AmountCalculator.vue";
-import { currencyLabel } from "./currencyCatalog";
-import { computed } from "vue";
+import { computed, nextTick, ref } from "vue";
 import Icon from "./Icon.vue";
-import { s, type Row, currencies } from "./store";
-const { f } = defineProps<{ f: Row }>();
-const cadence = computed(
-  () => ({ day: "天", week: "周", month: "月" })[String(f.period)],
-);
+import { glyphs, iconForPlan } from "./iconTokens";
+import { describe } from "./currencyCatalog";
+import { fractionDigits, s, type Row } from "./store";
+import RuleAmountSheet from "./RuleAmountSheet.vue";
+import RuleCurrencySheet from "./RuleCurrencySheet.vue";
+import RuleDateDialog from "./RuleDateDialog.vue";
+import ChoiceDialog from "./surfaces/ChoiceDialog.vue";
+import FieldSheet from "./surfaces/FieldSheet.vue";
+import type { ChoiceDialogHandle } from "./surfaces/dialog";
+
+const { f, owner } = defineProps<{ f: Row; owner: number }>();
+const units: Record<string, string> = {
+  day: "天",
+  week: "周",
+  month: "月",
+  year: "年",
+};
+const cadence = computed(() => units[f.period]);
 const accounts = computed(() =>
   s.accounts.filter((a) => a.currency === f.currency),
 );
+const sheet = ref("");
+const periods = ref<ChoiceDialogHandle>();
+const duration = ref("");
+const amountTitles = computed<Record<string, string>>(() => ({
+  initial: "起始金额",
+  target: "目标金额",
+  increment: "递增金额",
+  amount: f.kind === "fixed" ? "每" + cadence.value + "存钱" : "首期金额",
+}));
+function currencyChanged(code: string) {
+  if (code === f.currency) return;
+  f.currency = code;
+  f.account = "";
+  f.to = "";
+}
+function setDate(date: string, time: string) {
+  if (sheet.value === "start") {
+    f.date = date;
+    if (f.kind === "flexible") f.time = time;
+  } else {
+    f.end = date;
+    f.endClock = time;
+  }
+}
+const choosingAccounts = ref(false);
+const source = ref<HTMLSelectElement>();
+const icons = ref<ChoiceDialogHandle>();
+const filePicker = ref<HTMLInputElement>();
+const imageError = ref("");
+async function pickImage(event: Event) {
+  const input = event.target as HTMLInputElement;
+  const file = input.files?.[0];
+  input.value = "";
+  if (!file) return;
+  imageError.value = "";
+  try {
+    const bitmap = await createImageBitmap(file);
+    try {
+      const size = Math.min(bitmap.width, bitmap.height);
+      const canvas = document.createElement("canvas");
+      canvas.width = canvas.height = 112;
+      const context = canvas.getContext("2d");
+      if (!context) throw Error();
+      context.drawImage(
+        bitmap,
+        (bitmap.width - size) / 2,
+        (bitmap.height - size) / 2,
+        size,
+        size,
+        0,
+        0,
+        112,
+        112,
+      );
+      f.iconImage = canvas.toDataURL("image/png");
+    } finally {
+      bitmap.close();
+    }
+  } catch {
+    imageError.value = "无法读取图片";
+  }
+}
+function validate() {
+  const required = f.kind === "flexible" ? "target" : "amount";
+  if (!Number(f[required])) {
+    sheet.value = required;
+    return false;
+  }
+  if (!f.recordTransfer || (f.account && f.to && f.account !== f.to))
+    return true;
+  choosingAccounts.value = true;
+  nextTick(() => source.value?.closest("form")?.reportValidity());
+  return false;
+}
+defineExpose({ validate });
 </script>
 <template>
   <div class="saving-fields" :data-kind="f.kind">
     <div class="plan-name">
-      <span class="plan-icon"
-        ><b v-if="f.kind.includes('-')">{{ f.kind.split("-")[0] }}</b
-        ><Icon v-else :name="f.kind === 'fixed' ? 'calendar' : 'drop'"
-      /></span>
+      <button
+        type="button"
+        class="plan-icon"
+        aria-label="选择计划图标"
+        @click="icons?.open($event.currentTarget as HTMLElement)"
+      >
+        <img v-if="f.iconImage" :src="f.iconImage" alt="" /><Icon
+          v-else
+          :name="f.icon || iconForPlan(f.kind)"
+        />
+      </button>
+      <input
+        hidden
+        ref="filePicker"
+        type="file"
+        accept="image/png,image/jpeg"
+        @change="pickImage"
+      />
       <input
         aria-label="计划名称"
         placeholder="计划名称"
-        v-model="f.name"
+        v-model.trim="f.name"
         required
       />
     </div>
+    <p v-if="imageError" role="alert">{{ imageError }}</p>
     <div class="plan-group">
-      <label>开始时间<input type="date" v-model="f.date" required /></label>
-      <label v-if="f.kind === 'flexible'"
-        >结束时间<input type="date" v-model="f.end" :min="f.date" required
-      /></label>
-      <label v-else
-        ><span>起始金额<small>计划开始前已存的金额</small></span
-        ><input
-          type="number" inputmode="decimal"
-          min="0"
-          step=".01"
-          v-model="f.initial"
-          required
-        /><AmountCalculator v-model="f.initial"/>{{ f.currency }}</label
-      >
+      <button type="button" @click="sheet = 'start'">
+        开始时间<span
+          >{{ f.date }} {{ f.kind === "flexible" ? f.time : "" }} ›</span
+        >
+      </button>
+      <button v-if="f.kind === 'flexible'" type="button" @click="sheet = 'end'">
+        结束时间<span>{{ f.end }} {{ f.endClock }} ›</span>
+      </button>
+      <button v-else type="button" @click="sheet = 'initial'">
+        <strong>起始金额<small>创建计划前已经存入的金额</small></strong
+        ><span>{{ Number(f.initial) ? f.initial : "请输入金额" }} ›</span>
+      </button>
     </div>
-    <template v-if="f.kind === 'flexible'">
-      <div class="plan-group">
-        <label
-          >起始金额<input
-            type="number" inputmode="decimal"
-            min="0"
-            step=".01"
-            v-model="f.initial"
-            required
-          /><AmountCalculator v-model="f.initial"/>{{ f.currency }}</label
-        >
-      </div>
-      <div class="plan-group">
-        <label
-          >目标金额<input
-            type="number" inputmode="decimal"
-            min=".01"
-            step=".01"
-            v-model="f.target"
-            required
-          /><AmountCalculator v-model="f.target"/>{{ f.currency }}</label
-        >
-      </div>
-    </template>
-    <div v-else class="plan-group">
-      <label v-if="f.kind === 'fixed'"
-        >计划周期<select v-model="f.period">
-          <option value="day">每天</option>
-          <option value="week">每周</option>
-          <option value="month">每月</option>
-        </select></label
-      >
-      <label
-        >{{ f.kind === "fixed" ? "每" + cadence + "存钱" : "首期金额"
-        }}<input
-          type="number" inputmode="decimal"
-          min=".01"
-          step=".01"
-          v-model="f.amount"
-          required
-        /><AmountCalculator v-model="f.amount"/>{{ f.currency }}</label
-      >
-      <label v-if="f.kind === 'fixed'"
-        >持续时长<input
-          type="number"
-          min="1"
-          max="1200"
-          v-model="f.count"
-          required
-        />{{ cadence }}</label
-      >
-      <label v-else
-        >递增金额<input
-          type="number" inputmode="decimal"
-          min="0"
-          step=".01"
-          :value="f.increment ?? f.amount"
-          @input="f.increment = ($event.target as HTMLInputElement).value"
-          required
-        /><AmountCalculator :model-value="f.increment ?? f.amount" @update:modelValue="f.increment=$event"/>{{ f.currency }}</label
-      >
+    <div v-if="f.kind === 'flexible'" class="plan-group">
+      <button type="button" @click="sheet = 'initial'">
+        <strong>起始金额<small>创建计划前已经存入的金额</small></strong
+        ><span>{{ Number(f.initial) ? f.initial : "请输入金额" }} ›</span>
+      </button>
     </div>
     <div class="plan-group">
-      <label
-        >货币单位<select v-model="f.currency">
-          <option v-for="c in currencies" :key="c" :value="c">{{ currencyLabel(c) }}</option>
-        </select></label
+      <button
+        v-if="f.kind === 'fixed'"
+        type="button"
+        @click="periods?.open($event.currentTarget as HTMLElement)"
       >
+        计划周期<span>每{{ cadence }} ›</span>
+      </button>
+      <button
+        v-for="key in f.kind === 'flexible' ? ['target'] : ['amount']"
+        :key="key"
+        type="button"
+        @click="sheet = key"
+      >
+        <strong
+          >{{ amountTitles[key]
+          }}<small v-if="key === 'amount' && f.kind !== 'fixed'"
+            >首笔存入的金额</small
+          ></strong
+        ><span>{{ f[key] || "请输入金额" }} ›</span>
+      </button>
+      <button
+        v-if="f.kind === 'fixed'"
+        type="button"
+        @click="
+          duration = String(f.count);
+          sheet = 'count';
+        "
+      >
+        持续时长<span>{{ f.count }} {{ cadence }} ›</span>
+      </button>
+      <button
+        v-else-if="f.kind !== 'flexible'"
+        type="button"
+        @click="sheet = 'increment'"
+      >
+        递增金额<span>{{ f.increment ?? "请输入金额" }} ›</span>
+      </button>
+    </div>
+    <div class="plan-group">
+      <button type="button" @click="sheet = 'currency'">
+        货币单位<span>{{ f.currency ? describe(f.currency).name : "请选择" }} ›</span>
+      </button>
       <template v-if="f.kind !== 'flexible'">
         <label
-          >打卡后记录转账<input type="checkbox" v-model="f.recordTransfer"
+          >打卡后记录转账<input
+            role="switch"
+            type="checkbox"
+            v-model="f.recordTransfer"
+            @change="choosingAccounts = f.recordTransfer"
         /></label>
-        <template v-if="f.recordTransfer">
+        <template v-if="f.recordTransfer && choosingAccounts">
           <label
-            >转出账户<select required v-model="f.account">
-              <option v-for="a in accounts" :value="a.id">{{ a.name }}</option>
+            >转出账户<select
+              ref="source"
+              required
+              v-model="f.account"
+              @change="f.to === f.account && (f.to = '')"
+            >
+              <option value="" disabled>请选择</option>
+              <option v-for="a in accounts" :key="a.id" :value="a.id">
+                {{ a.name }}
+              </option>
             </select></label
           >
           <label
             >转入账户<select required v-model="f.to">
+              <option value="" disabled>请选择</option>
               <option
                 v-for="a in accounts.filter((a) => a.id !== f.account)"
+                :key="a.id"
                 :value="a.id"
               >
                 {{ a.name }}
@@ -133,6 +227,112 @@ const accounts = computed(() =>
         </template>
       </template>
     </div>
+    <Teleport to="body">
+      <ChoiceDialog
+        ref="icons"
+        class="saving-periods"
+        :options="['选择系统图标', '选择自定义图片']"
+        :label="(s) => s"
+        cancel-label="取消选择"
+        @select="
+          (s) =>
+            s === '选择系统图标' ? (sheet = 'icons') : filePicker?.click()
+        "
+      />
+      <FieldSheet
+        v-if="sheet === 'icons'"
+        title="选择系统图标"
+        @close="sheet = ''"
+        v-slot="{ dismiss }"
+      >
+        <div class="saving-icon-grid">
+          <button
+            type="button"
+            v-for="(_, name) in glyphs"
+            :key="name"
+            :aria-label="name"
+            @click="
+              f.icon = name;
+              f.iconImage = '';
+              dismiss();
+            "
+          >
+            <Icon :name="name" />
+          </button>
+        </div>
+      </FieldSheet>
+      <ChoiceDialog
+        ref="periods"
+        class="saving-periods"
+        :options="Object.keys(units)"
+        :label="(p) => '每' + units[p]"
+        :selected="f.period"
+        cancel-label="取消"
+        @select="f.period = $event"
+      />
+      <RuleCurrencySheet
+        v-if="sheet === 'currency'"
+        :owner="owner"
+        :date="f.date"
+        :value="f.currency"
+        :locked="false"
+        @confirm="currencyChanged"
+        @close="sheet = ''"
+      />
+      <RuleDateDialog
+        v-else-if="sheet === 'start' || sheet === 'end'"
+        :mode="sheet"
+        :start="f.date"
+        :end="f.kind === 'flexible' ? f.end : ''"
+        :clock="f.time"
+        :end-clock="f.endClock"
+        :timezone="f.timezone"
+        :date-only="f.kind !== 'flexible'"
+        required-end
+        @confirm="setDate"
+        @close="sheet = ''"
+      />
+      <FieldSheet
+        v-else-if="sheet === 'count'"
+        title="持续时长"
+        @close="sheet = ''"
+      >
+        <template #action="{ dismiss }"
+          ><button
+            type="button"
+            :disabled="
+              !/^\d+$/.test(duration) || +duration < 1 || +duration > 1200
+            "
+            @click="
+              f.count = Number(duration);
+              dismiss();
+            "
+          >
+            完成
+          </button></template
+        >
+        <input
+          autofocus
+          aria-label="持续时长"
+          inputmode="numeric"
+          v-model="duration"
+        />
+      </FieldSheet>
+      <RuleAmountSheet
+        v-else-if="amountTitles[sheet]"
+        :title="amountTitles[sheet]"
+        hint="请输入金额"
+        :value="
+          String(
+            sheet === 'initial' && !Number(f.initial) ? '' : (f[sheet] ?? ''),
+          )
+        "
+        :digits="fractionDigits(f.currency)"
+        :allow-zero="sheet === 'initial' || sheet === 'increment'"
+        @confirm="f[sheet] = $event"
+        @close="sheet = ''"
+      />
+    </Teleport>
   </div>
 </template>
 <style scoped>
@@ -211,5 +411,76 @@ const accounts = computed(() =>
   background:
     radial-gradient(circle at 32px center, white 10px, transparent 11px),
     var(--switch);
+}
+
+.plan-group > button {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  min-height: 52px;
+  padding: 0;
+  text-align: left;
+  background: transparent;
+}
+.plan-group > button + *,
+.plan-group label + label {
+  border-top: 1px solid var(--line);
+}
+.plan-group strong {
+  font-weight: normal;
+}
+.plan-group small {
+  display: block;
+  color: var(--muted);
+  font-size: 0.75em;
+}
+.plan-group button:has(small) {
+  min-height: 64px;
+}
+.plan-group button > span {
+  color: var(--muted);
+}
+.plan-icon {
+  background: #89958b;
+  color: white;
+}
+[data-kind="flexible"] .plan-icon {
+  background: #4ab89b;
+}
+[data-kind="52-week"] .plan-icon {
+  background: #df6063;
+}
+[data-kind="365-day"] .plan-icon {
+  background: #45b6ca;
+}
+.saving-periods {
+  width: min(320px, 86vw);
+  padding: 14px;
+  border: 0;
+  border-radius: 24px;
+  background: var(--card);
+}
+.saving-periods :deep(button) {
+  display: block;
+  width: 100%;
+  min-height: 44px;
+  margin: 5px 0;
+  border-radius: 24px;
+}
+.plan-icon img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  border-radius: inherit;
+}
+.saving-icon-grid {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 6px;
+  overflow: auto;
+}
+.saving-icon-grid button {
+  min-height: 44px;
 }
 </style>

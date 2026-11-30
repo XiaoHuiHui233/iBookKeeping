@@ -57,6 +57,32 @@ class ReferenceTest(unittest.TestCase):
             ("currencyPrefs", payload()),
         ]
 
+    def test_saving_currency_and_transfer_on_checkin(self):
+        from ledger.plans import advance, saving
+        from ledger import plans
+
+        state = service.initial()
+        book = service.add(state, "books", name="Fixture")
+        ids = [service.add(state, "accounts", name=code, currency=code, balance=0)["id"]
+               for code in ("EUR", "EUR", "CAD")]
+        params = dict(kind="fixed", name="Fixture", date="2024-02-29", count=2,
+                      amount="7.13", currency="EUR", period="year", book=book["id"],
+                      recordTransfer=True, account=ids[0], to=ids[1])
+        for destination in [ids[0], ids[2]]:
+            with self.assertRaises(ValueError):
+                saving(state, {**params, "to": destination})
+        plan = saving(state, params)
+        self.assertEqual(plan["end"], "2025-02-28")
+        self.assertEqual(advance(plan["start"], "year", 4), "2028-02-29")
+        self.assertEqual(state["events"], [])
+        check = dict(id=plan["id"], date=plan["start"], amount="7.13")
+        plans.workflow(state, "checkin", check)
+        self.assertEqual(state["events"][0]["postings"], [[ids[0], -713], [ids[1], 713]])
+        self.assertEqual(plan["checks"][0]["event"], state["events"][0]["id"])
+        manual = saving(state, {**params, "recordTransfer": False})
+        plans.workflow(state, "checkin", {**check, "id": manual["id"]})
+        self.assertEqual(len(state["events"]), 1)
+
     def test_bill_images_settings_replay(self):
         self.assertEqual(service.BILL_IMAGE_DEFAULTS, {"billImagesEnabled": True, "showBillImages": False})
         commands = [("settings", {"billImagesEnabled": False, "showBillImages": True}),

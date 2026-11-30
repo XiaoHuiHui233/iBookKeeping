@@ -75,12 +75,34 @@ const f = reactive<Row>({
   ...props.seed,
 });
 const phoneWidth = props.action === "saving" && usePhoneSavingsWidth();
-const phoneSaving = computed(() => phoneWidth && phoneWidth.value);
-if (phoneSaving.value && f.kind === "fixed") f.period = "week";
+// Keep the active form and its validation together when the device rotates.
+const phoneSaving = ref(Boolean(phoneWidth && phoneWidth.value));
+const planHelp = ref<HTMLDialogElement>();
+if (phoneSaving.value) {
+  if (f.kind === "fixed") {
+    f.period = props.seed.period ?? "week";
+    f.count = props.seed.count ?? 1;
+  }
+  if (f.kind !== "flexible") {
+    f.recordTransfer = props.seed.recordTransfer ?? true;
+    f.account = props.seed.account ?? "";
+    f.to = props.seed.to ?? "";
+  } else if (!props.seed.end) {
+    const end = new Date(f.date + "T00:00:00Z");
+    const month = end.getUTCMonth();
+    end.setUTCFullYear(end.getUTCFullYear() + 1);
+    if (end.getUTCMonth() !== month) end.setUTCDate(0);
+    f.end = end.toISOString().slice(0, 10);
+    f.endClock = new Intl.DateTimeFormat("en-GB", {
+      timeZone: f.timezone, hour: "2-digit", minute: "2-digit",
+    }).format(new Date());
+  }
+}
 const refundTime = computed({
   get: () => f.date + "T" + f.time,
   set: (value: string) => { [f.date, f.time] = value.split("T"); },
 });
+const savingFields = ref<InstanceType<typeof SavingForm>>();
 const preview = ref<Row | null>(null),
   saving = ref(false),
   key = ref(randomUUID());
@@ -188,6 +210,7 @@ async function submit() {
   error.value = "";
   try {
     const action = props.action;
+    if (savingFields.value && !savingFields.value.validate()) return;
     if (
       action === "saving" &&
       !preview.value
@@ -238,7 +261,9 @@ async function submit() {
           >
             <Icon name="back" />
           </button>
-          <h2 id="editor-title">{{ phoneSaving ? phoneSavingTitles[f.kind] : pageTitle }}</h2>
+          <h2 id="editor-title">{{ phoneSaving ? phoneSavingTitles[f.kind] : pageTitle }}
+            <button v-if="phoneSaving" class="saving-help" type="button" aria-label="计划帮助" @click="planHelp?.showModal()">?</button>
+          </h2>
           <button
             v-if="!choosing"
             class="circle confirm"
@@ -251,6 +276,13 @@ async function submit() {
             <Icon name="check" />
           </button>
         </header>
+        <dialog v-if="phoneSaving" ref="planHelp" aria-label="计划帮助">
+          <h3>{{ phoneSavingTitles[f.kind] }}</h3>
+          <p v-if="f.kind==='fixed'">按选定的周期和持续时长，每期存入固定金额。</p>
+          <p v-else-if="f.kind==='flexible'">设置起止时间和目标金额，打卡时填写存入金额。</p>
+          <p v-else>从首期金额开始，每期增加设定的递增金额，共 {{ f.kind==='52-week' ? '52 周' : '365 天' }}。</p>
+          <button type="button" @click="planHelp?.close()">关闭</button>
+        </dialog>
         <template v-if="choosing">
           <div
             v-for="group in accountGroups"
@@ -296,7 +328,7 @@ async function submit() {
           <p v-if="error" role="alert">{{ error }}</p>
         </form>
         <form v-else id="ledger-editor-form" @submit.prevent="submit">
-          <SavingForm v-if="phoneSaving" :f="f"/>
+          <SavingForm ref="savingFields" v-if="phoneSaving" :f="f" :owner="owner"/>
           <template v-else>
           <div
             v-if="['book', 'saving', 'account', 'editAccount'].includes(action)"
@@ -391,6 +423,7 @@ async function submit() {
                 <option value="day">每天</option>
                 <option value="week">每周</option>
                 <option value="month">每月</option>
+                <option value="year">每年</option>
               </select></label
             >
             <label
@@ -726,4 +759,8 @@ async function submit() {
 .refund-form .refund-fields { margin-top:1px }
 .refund-fields > label { min-height:54px }
 .refund-form .refund-note > label { min-height:51px; padding-block:5px }
+</style>
+
+<style scoped>
+.saving-help { border-radius: 50%; background: var(--blue); color: white; font-size: 12px; width: 17px; height: 17px; min-height: 0; padding: 0; vertical-align: middle; }
 </style>

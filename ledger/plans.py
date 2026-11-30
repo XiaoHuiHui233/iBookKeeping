@@ -21,7 +21,10 @@ def advance(start, period, index):
     d = date.fromisoformat(start)
     if period in ("day", "week"):
         return (d + timedelta(days=index * (7 if period == "week" else 1))).isoformat()
-    require(period == "month", "未知周期")
+    if period == "year":
+        index *= 12
+    else:
+        require(period == "month", "未知周期")
     year, m = divmod(d.year * 12 + d.month - 1 + index, 12)
     return date(year, m + 1, min(d.day, monthrange(year, m + 1)[1])).isoformat()
 
