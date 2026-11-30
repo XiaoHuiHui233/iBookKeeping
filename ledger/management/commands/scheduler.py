@@ -3,6 +3,7 @@ from django.core.management.base import BaseCommand
 from ledger.models import Ledger
 from ledger.service import apply
 from ledger.plans import due_now
+from ledger.recurrence import next_date
 
 
 class Command(BaseCommand):
@@ -21,11 +22,18 @@ class Command(BaseCommand):
                             and due_now(item["params"], due)
                         ):
                             key = f"schedule/{group}/{item['id']}/{due}"
+                            action = "tick"
+                            payload = dict(group=group, id=item["id"], due=due)
                             try:
+                                if (group == "rules" and item["params"]["period"] == "month"
+                                        and next_date(item["params"], due) != due):
+                                    action = "alignRuleDate"
+                                    payload["version"] = item["version"]
+                                    key = f"schedule/align/{item['id']}/{item['version']}/{due}"
                                 apply(
                                     ledger.owner,
-                                    "tick",
-                                    dict(group=group, id=item["id"], due=due),
+                                    action,
+                                    payload,
                                     key,
                                 )
                             except ValueError:

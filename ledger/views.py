@@ -152,7 +152,7 @@ def api(request, path):
                 "写入格式无效",
             )
             require(not str(p["key"]).startswith("schedule/"), "无效的请求编号")
-            require(p["action"] not in ("tick", "marketRates", "resumeHistoricalInstallment"), "仅服务器执行排期")
+            require(p["action"] not in ("tick", "alignRuleDate", "marketRates", "resumeHistoricalInstallment"), "仅服务器执行排期")
             if p["action"] == "settings":
                 require("categories" not in p["data"], "请在当前账本的分类管理中修改分类")
             scoped = p["action"] in ("category", "claim", "settleBatch") or (

@@ -1,10 +1,16 @@
 """Civil-date recurrence, anchored to the inclusive start (Sunday-based weeks)."""
 
 from calendar import monthrange
+from math import gcd
+from contextvars import ContextVar
 from datetime import date, datetime, time, timedelta
 from zoneinfo import ZoneInfo
 
 from .service import require
+
+
+# A journal entry without a calendar version predates exact monthly dates.
+legacy_month_days = ContextVar("legacy_month_days", default=False)
 
 
 def next_date(p, floor):
@@ -12,6 +18,10 @@ def next_date(p, floor):
     day = max(start, date.fromisoformat(floor))
     interval = p.get("interval", 1)
     require(type(interval) is int and 1 <= interval <= 999, "重复间隔无效")
+    cutoff = end_cutoff(p)
+    if cutoff:
+        clock = time.fromisoformat(p.get("time", "00:00"))
+        require(datetime.combine(start, clock) <= cutoff, "结束时间早于开始时间")
     period = p["period"]
     if period == "day":
         day += timedelta(days=(-(day - start).days) % interval)
@@ -31,23 +41,26 @@ def next_date(p, floor):
         anchor = start.year * 12 + start.month - 1
         month = day.year * 12 + day.month - 1
         month += (anchor - month) % interval
-        while True:
+        # Gregorian month lengths repeat every 4800 months. Include one
+        # repeated phase because floor may exclude dates in the first month.
+        for _ in range(4800 // gcd(4800, interval) + 1):
             year, m = divmod(month, 12)
+            if year > date.max.year:
+                return None
             last = monthrange(year, m + 1)[1]
             dates = sorted(
-                {date(year, m + 1, last if n == -1 else min(n, last)) for n in days}
+                {date(year, m + 1, last if n == -1 else min(n, last))
+                 for n in days if n <= last or legacy_month_days.get()}
             )
             candidate = next((d for d in dates if d >= day), None)
             if candidate:
                 day = candidate
                 break
             month += interval
-    cutoff = end_cutoff(p)
-    if cutoff:
-        clock = time.fromisoformat(p.get("time", "00:00"))
-        require(datetime.combine(start, clock) <= cutoff, "结束时间早于开始时间")
-        if datetime.combine(day, clock) > cutoff:
+        else:
             return None
+    if cutoff and datetime.combine(day, clock) > cutoff:
+        return None
     return day.isoformat()
 
 

@@ -44,6 +44,13 @@ def operation_label(state, event):
 
 def display_rule(state, rule):
     params = rule.get("params", {})
+    if params.get("period") == "month" and rule.get("next"):
+        from .recurrence import next_date
+        due = rule["next"]
+        effective = next_date(params, due)
+        rule = {**rule, "effectiveNext": effective}
+        if effective is None and next_date({**params, "endDate": None}, due) is None:
+            rule["noMatchingDate"] = True
     if params.get("operation") in ("transfer", "repayment"):
         return {**rule, "params": without_category(params),
                 "operationLabel": direction(state, params.get("account"), params.get("to"))}

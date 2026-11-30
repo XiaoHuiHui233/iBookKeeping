@@ -32,6 +32,13 @@ async function change(rule: Row, action: string, owner: number) {
     pending.value.delete(rule.id);
   }
 }
+function nextLabel(rule: Row) {
+  if (rule.noMatchingDate) return "没有匹配的执行日期";
+  const next = rule.effectiveNext === undefined ? rule.next : rule.effectiveNext;
+  if (!next) return "已完成";
+  if (rule.paused || !s.settings.recurring) return "暂停执行";
+  return "下一次将在 " + next.replaceAll("-", "/") + " " + (rule.params.time || "00:00") + " 执行";
+}
 function amount(p: Row, accessible = false) {
   const code =
     p.currency ||
@@ -116,17 +123,7 @@ function repeat(p: Row) {
               : "剩余 " + r.remaining + " 次"
           }}</span
         >
-        <span>{{
-          !r.next
-            ? "已完成"
-            : r.paused || !s.settings.recurring
-              ? "暂停执行"
-              : "下一次将在 " +
-                r.next.replaceAll("-", "/") +
-                " " +
-                (r.params.time || "00:00") +
-                " 执行"
-        }}</span>
+        <span>{{ nextLabel(r) }}</span>
       </span>
       <b class="rule-amount" :aria-label="amount(r.params, true)">{{
         amount(r.params)
