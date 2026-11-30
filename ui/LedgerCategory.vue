@@ -13,6 +13,7 @@ const path = computed(
 );
 const rows = computed(() => catalog(props.event.book, operation.value));
 const title = computed(() => {
+  if (props.event.isReimbursementReceipt) return "报销入账";
   if (props.event.operationLabel) return props.event.operationLabel;
   if (["transfer", "repayment"].includes(props.event.kind)) return "转账";
   if (operation.value)

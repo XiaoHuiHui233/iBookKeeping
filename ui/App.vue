@@ -405,7 +405,7 @@ function rowAction(action: "refund" | "correct" | "deleteEntry", row: Row) {
   const owner = profileId.value;
   if (action === "deleteEntry") {
     if (row.canDelete) {
-      deletingReceipt.value = row.kind === "receipt";
+      deletingReceipt.value = row.kind === "receipt" || row.isReimbursementReceipt === true;
       deletion.value = { book:row.book, id: row.id, version: row.version || 1, owner, key: randomUUID(), date: today() };
       deleteError.value = "";
       detail.value = undefined;
@@ -649,7 +649,7 @@ const budgetEnabled = computed(() => s.settings.budgetConfig?.[book.value]?.enab
 const homeMetrics = computed(() => [
   { label:"总支出", icon:"receipt", value:summaryData.value.expense, rows:[["收入",income.value],["结余",income.value-expense.value]] },
   { label:"剩余预算", icon:"target", value:budget.value == null ? null : budget.value-summaryData.value.budgetExpense, rows:[["总预算",budget.value],["剩余日均",budget.value!=null && daysLeft.value ? (budget.value-summaryData.value.budgetExpense)/daysLeft.value : null]] },
-  { label:"待报销", icon:"wallet", value:summaryData.value.pending, rows:[["本月已核销",summaryData.value.allocated],["实际到账",received.value]] },
+  { label:"待报销", icon:"wallet", value:summaryData.value.pending, rows:[["已报销",summaryData.value.allocated],["报销入账",received.value]] },
   { label:"净资产", icon:"layers", value:assets.value-debt.value, rows:[["总资产",assets.value],["总负债",debt.value]] },
 ].filter(item => (item.label !== "剩余预算" || budgetEnabled.value) && (item.label !== "待报销" || s.settings.claims)));
 const lastDay = computed(() =>
@@ -836,6 +836,7 @@ function moveDrag(e: PointerEvent) {
 function endDrag(e: PointerEvent) {
   if (gesture?.id !== e.pointerId) return;
   if (e.type === "pointerup") moveDrag(e);
+  if (gesture && !gesture.horizontal && e.type === "pointerup" && summary.value === "报销") nav("claims");
   const dx = offset.value;
   gesture = undefined;
   if (dx) {
@@ -1412,9 +1413,9 @@ window.addEventListener("keydown", (e) => {
                   ><strong>{{ heroMoney(pending) }}</strong><button @pointerdown.stop @click.stop="nav('claims')">报销管理</button>
                   <div class="submetrics">
                     <span
-                      >本月已核销<b>{{ fmt(summaryData.allocated) }}</b></span
+                      >已报销<b>{{ fmt(summaryData.allocated) }}</b></span
                     ><span
-                      >实际到账<b>{{ fmt(received) }}</b></span
+                      >报销入账<b>{{ fmt(received) }}</b></span
                     >
                   </div></template
                 >
@@ -1825,10 +1826,18 @@ window.addEventListener("keydown", (e) => {
 
 <style scoped>
 .delete-dialog { inset:0; margin:auto; width:min(80vw,310px); padding:22px 18px 16px; color:white; background:#292929; border:0; border-radius:20px; text-align:center }
-.delete-dialog.receipt-delete{background:#292929df;backdrop-filter:blur(18px)}
+.delete-dialog.receipt-delete {
+  width:min(320px,calc(100% - 32px)); min-height:173px; text-align:left; border-radius:33px;
+  padding:22px; color:var(--text); background:color-mix(in srgb,var(--cell) 89%,transparent); backdrop-filter:blur(22px)
+}
+.receipt-delete h2#delete-title {margin:0}
+.delete-dialog.receipt-delete p {color:var(--muted);font-size:14px;line-height:1.4;margin:6px 0 12px}
+@media(max-width:600px) and (min-height:640px) {.delete-dialog.receipt-delete {top:26px}}
+.delete-dialog.receipt-delete button {background:color-mix(in srgb,var(--text) 12%,var(--cell));border-radius:30px;color:var(--text);min-height:48px}
+.delete-dialog.receipt-delete button:last-child {color:light-dark(#a62e2b,#ff8983)}
 .delete-dialog::backdrop { background:#0008 }
 .delete-dialog h2 { font-size:17px; margin:0 0 20px }
 .delete-dialog div { display:flex; gap:10px }
 .delete-dialog button { flex:1; background:#ddd; color:#222; min-height:44px }
-.delete-dialog button:last-child { background:#eb544d; color:white }
+.delete-dialog:not(.receipt-delete) button:last-child { background:#eb544d; color:white }
 </style>
