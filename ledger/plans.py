@@ -1,3 +1,5 @@
+import re
+from pathlib import Path
 from datetime import date, timedelta, datetime, time
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from calendar import monthrange
@@ -55,6 +57,88 @@ def schedule(p, currency=None):
         )
         for i, n in enumerate(principal)
     ]
+
+
+ARCHIVED_PLAN_FIELDS = set(
+    "name kind start end time endClock currency initial target saved period count unit "
+    "sourceRecordTransfer checks icon iconColor".split()
+)
+
+
+def archived_date(value):
+    require(isinstance(value, str) and date.fromisoformat(value).isoformat() == value, "日期格式无效")
+    return value
+
+
+def decimal_amount(cents):
+    return f"{cents // 100}.{cents % 100:02d}"
+
+
+def archived_plan(book, p):
+    require(isinstance(p, dict) and p.keys() == ARCHIVED_PLAN_FIELDS, "历史计划字段无效")
+    require(isinstance(p["name"], str) and p["name"].strip(), "计划名称无效")
+    fixed = p["kind"] == "fixed"
+    require(fixed or p["kind"] == "flexible", "历史计划类型无效")
+    start, end = archived_date(p["start"]), archived_date(p["end"])
+    for clock in (p["time"], p["endClock"]):
+        require(isinstance(clock, str) and re.fullmatch(r"(?:[01][0-9]|2[0-3]):[0-5][0-9]", clock), "时间无效")
+    require((start, p["time"]) <= (end, p["endClock"]), "截止时间无效")
+    require(isinstance(p["currency"], str), "币种无效")
+    supported_currency(p["currency"])
+    for key in ("initial", "saved", "target"):
+        require(type(p[key]) is int and p[key] >= 0, "金额须为非负整数分")
+        check_precision(p[key], p["currency"])
+    require(p["target"] > 0, "计划目标无效")
+    if fixed:
+        require(p["period"] in ("day", "week", "month", "year"), "周期无效")
+        for key in ("count", "unit"):
+            require(type(p[key]) is int and p[key] > 0, "期数或定额无效")
+        check_precision(p["unit"], p["currency"])
+    else:
+        require(all(p[k] is None for k in ("period", "count", "unit")), "灵活计划不能设置定额")
+    require(p["sourceRecordTransfer"] is None or type(p["sourceRecordTransfer"]) is bool, "原转账设置无效")
+    icon = p["icon"]
+    if icon not in ("coins", "legacy:coins", "drop", "legacy:drop"):
+        require(isinstance(icon, str), "不支持该计划图标")
+        match = re.fullmatch(r"linear:([1-9][0-9]*-[1-9][0-9]*-[1-9][0-9]*)", icon)
+        masks = Path(__file__).resolve().parents[1] / "dist" / "linear-masks"
+        require(match and len(match[1]) <= 251 and (masks / (match[1] + ".png")).is_file(), "不支持该计划图标")
+    require(isinstance(p["iconColor"], str) and re.fullmatch(r"#[0-9a-fA-F]{6}", p["iconColor"]), "图标颜色无效")
+    require(isinstance(p["checks"], list), "打卡明细无效")
+    checks = []
+    undated = p["saved"] - p["initial"]
+    for check in p["checks"]:
+        require(isinstance(check, dict) and check.keys() == {"date", "amount"}, "打卡字段无效")
+        require(start <= archived_date(check["date"]) <= end, "打卡日期超出计划范围")
+        require(type(check["amount"]) is int and check["amount"] > 0, "打卡金额无效")
+        check_precision(check["amount"], p["currency"])
+        undated -= check["amount"]
+        checks.append(dict(**check, event=None))
+    require(undated >= 0, "已存金额低于起始金额与打卡之和")
+    params = {k: p[k] for k in ("name", "kind", "currency", "end", "time", "endClock", "period",
+                                 "count", "icon", "iconColor", "sourceRecordTransfer")}
+    params.update(book=book, group="savings", date=start, initial=decimal_amount(p["initial"]),
+                  target=decimal_amount(p["target"]), recordTransfer=False)
+    if fixed:
+        params["amount"] = decimal_amount(p["unit"])
+    return dict(name=p["name"], kind=p["kind"], start=start, end=end, target=p["target"],
+                saved=p["saved"], currency=p["currency"], archived=True, checks=checks,
+                historicalUndated=undated, parameters=params)
+
+
+def import_archived_savings(s, p):
+    require(isinstance(p, dict) and p.keys() == {"version", "book", "plans"}, "导入字段无效")
+    require(type(p["version"]) is int and p["version"] == 1, "不支持的导入版本")
+    require(type(p["book"]) is int, "账本编号无效")
+    lookup(s["books"], p["book"])
+    require(isinstance(p["plans"], list) and p["plans"], "缺少历史计划")
+    rows = [archived_plan(p["book"], plan) for plan in p["plans"]]
+    identities = {(r["name"], r["start"], r["kind"]) for r in s["savings"]}
+    for row in rows:
+        identity = row["name"], row["start"], row["kind"]
+        require(identity not in identities, "历史计划重复")
+        identities.add(identity)
+    return [add(s, "savings", **row)["id"] for row in rows]
 
 
 def saving(s, p):

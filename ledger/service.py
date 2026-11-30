@@ -458,9 +458,11 @@ def amendment_handlers():
 
 
 @transaction.atomic
-def apply(user, action, p, key, *, executed_at=None, replay=False, calendar_version=None, manual_claim=False, history_proof=None, strict_currency=False):
+def apply(user, action, p, key, *, executed_at=None, replay=False, calendar_version=None, manual_claim=False, history_proof=None, strict_currency=False, internal_archived_savings=False):
     from .installments import ACTIONS as installment_actions
     from .historical_installments import RESUME
+    if action == "importArchivedSavings":
+        require(internal_archived_savings is True or replay is True, "历史存钱计划仅限内部导入")
     if action in ("account", "editAccount") and "accountDisplay" in p and not replay:
         require(type(p.get("owner")) is int and p["owner"] == user.pk, "登录账户已切换")
     if action == RESUME:
@@ -536,7 +538,7 @@ def apply(user, action, p, key, *, executed_at=None, replay=False, calendar_vers
         expected = proof(user, s, key, p)
         if replay and not (isinstance(history_proof, str) and constant_time_compare(expected, history_proof)):
             require(approved_replay(ledger, s, key, p), "历史报销签名或批准批次不符")
-    if prior and (action in ("assetPreferences", RESUME) or action in installment_actions):
+    if prior and (action in ("assetPreferences", "importArchivedSavings", RESUME) or action in installment_actions):
         import json
         require(prior.action == action and json.dumps(prior.payload, sort_keys=True) == json.dumps(p, sort_keys=True),
                 "请求编号已用于不同操作")
@@ -580,7 +582,11 @@ def apply(user, action, p, key, *, executed_at=None, replay=False, calendar_vers
     calendar_token = legacy_month_days.set(legacy)
     token = replaying.set(replay)
     try:
-        if action == "rebuildInstallment":
+        if action == "importArchivedSavings":
+            from .plans import import_archived_savings
+            ids = import_archived_savings(s, data)
+            obj = {"id": ids[0]}
+        elif action == "rebuildInstallment":
             from .installment_rebuild import process
             obj = process(ledger, data, replay=replay)
         elif action == RESUME:
@@ -593,6 +599,8 @@ def apply(user, action, p, key, *, executed_at=None, replay=False, calendar_vers
         replaying.reset(token)
         legacy_month_days.reset(calendar_token)
     result = {"id": obj.get("id", 0)}
+    if action == "importArchivedSavings":
+        result["ids"] = ids
     if calendar_action and not legacy:
         result["calendarVersion"] = 2
     if action == "rebuildInstallment":
