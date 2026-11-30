@@ -35,7 +35,7 @@ export function reportMetrics(events: Row[], claims: Row[]) {
     if (balances.has(event.id)) add("待报销", balances.get(event.id));
     if (event.kind === "receipt") {
       add("已报销", event.allocated);
-      add("报销入账", event.postings[0]?.[1]);
+      add("报销入账", event.postings.reduce((sum: number, [, change]: number[]) => sum + change, 0));
       add("报销收入", event.income);
     }
     if (

@@ -302,6 +302,7 @@ document.addEventListener("pointerdown", closeOutside, true);
 document.addEventListener("focusin", closeOutside, true);
 const deleteDialog = ref<HTMLDialogElement>();
 const deletion = ref<{ book:number; id: number; version: number; owner: number; key: string; date: string }>();
+const deletingReceipt = ref(false);
 const deleting = ref(false), deleteError = ref("");
 async function confirmDeletion() {
   if (!deletion.value || deleting.value) return;
@@ -338,6 +339,7 @@ function rowAction(action: "refund" | "correct" | "deleteEntry", row: Row) {
   const owner = profileId.value;
   if (action === "deleteEntry") {
     if (row.canDelete) {
+      deletingReceipt.value = row.kind === "receipt";
       deletion.value = { book:row.book, id: row.id, version: row.version || 1, owner, key: randomUUID(), date: today() };
       deleteError.value = "";
       detail.value = undefined;
@@ -1607,9 +1609,10 @@ window.addEventListener("keydown", (e) => {
       </button>
     </dialog>
   </div>
-  <dialog v-if="deletion" ref="deleteDialog" class="delete-dialog" role="alertdialog" aria-modal="true"
+  <dialog v-if="deletion" ref="deleteDialog" class="delete-dialog" :class="{'receipt-delete':deletingReceipt}" role="alertdialog" aria-modal="true"
     aria-labelledby="delete-title" @cancel="deleting && $event.preventDefault()" @close="deletion = undefined">
     <h2 id="delete-title">确定删除这条数据？</h2>
+    <p v-if="deletingReceipt">删除这条记录，该批次账单的报销状态会恢复为待报销。</p>
     <p v-if="deleteError" role="alert">{{ deleteError }}</p>
     <div><button autofocus :disabled="deleting" @click="deleteDialog?.close()">取消</button>
       <button :disabled="deleting" @click="confirmDeletion">确定删除</button></div>
@@ -1620,6 +1623,7 @@ window.addEventListener("keydown", (e) => {
 
 <style scoped>
 .delete-dialog { inset:0; margin:auto; width:min(80vw,310px); padding:22px 18px 16px; color:white; background:#292929; border:0; border-radius:20px; text-align:center }
+.delete-dialog.receipt-delete{background:#292929df;backdrop-filter:blur(18px)}
 .delete-dialog::backdrop { background:#0008 }
 .delete-dialog h2 { font-size:17px; margin:0 0 20px }
 .delete-dialog div { display:flex; gap:10px }
