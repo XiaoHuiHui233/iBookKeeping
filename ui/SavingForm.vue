@@ -1,7 +1,10 @@
 <script setup lang="ts">
 import { computed, nextTick, ref } from "vue";
 import Icon from "./Icon.vue";
-import { glyphs, iconForPlan } from "./iconTokens";
+import SavingIconPicker from "./SavingIconPicker.vue";
+import CategorySymbol from "./CategorySymbol.vue";
+import { savingSymbol } from "./savingTitles";
+import { iconForPlan } from "./iconTokens";
 import { describe } from "./currencyCatalog";
 import { fractionDigits, s, type Row } from "./store";
 import RuleAmountSheet from "./RuleAmountSheet.vue";
@@ -50,6 +53,12 @@ const choosingAccounts = ref(false);
 const source = ref<HTMLSelectElement>();
 const icons = ref<ChoiceDialogHandle>();
 const filePicker = ref<HTMLInputElement>();
+const symbol = computed(() => savingSymbol(f));
+function applyIcon(icon: string, color: string) {
+  f.icon = icon;
+  f.iconColor = color;
+  f.iconImage = "";
+}
 const imageError = ref("");
 async function pickImage(event: Event) {
   const input = event.target as HTMLInputElement;
@@ -107,9 +116,11 @@ defineExpose({ validate });
         aria-label="选择计划图标"
         @click="icons?.open($event.currentTarget as HTMLElement)"
       >
-        <img v-if="f.iconImage" :src="f.iconImage" alt="" /><Icon
+        <img v-if="f.iconImage?.startsWith('data:image/png;base64,')" :src="f.iconImage" alt="" />
+        <CategorySymbol v-else-if="symbol" :row="symbol" path="" />
+        <Icon
           v-else
-          :name="f.icon || iconForPlan(f.kind)"
+          :name="iconForPlan(f.kind)"
         />
       </button>
       <input
@@ -239,28 +250,8 @@ defineExpose({ validate });
             s === '选择系统图标' ? (sheet = 'icons') : filePicker?.click()
         "
       />
-      <FieldSheet
-        v-if="sheet === 'icons'"
-        title="选择系统图标"
-        @close="sheet = ''"
-        v-slot="{ dismiss }"
-      >
-        <div class="saving-icon-grid">
-          <button
-            type="button"
-            v-for="(_, name) in glyphs"
-            :key="name"
-            :aria-label="name"
-            @click="
-              f.icon = name;
-              f.iconImage = '';
-              dismiss();
-            "
-          >
-            <Icon :name="name" />
-          </button>
-        </div>
-      </FieldSheet>
+      <SavingIconPicker v-if="sheet === 'icons'" :initial="symbol"
+        @confirm="applyIcon" @close="sheet = ''" />
       <ChoiceDialog
         ref="periods"
         class="saving-periods"
@@ -474,13 +465,5 @@ defineExpose({ validate });
   object-fit: cover;
   border-radius: inherit;
 }
-.saving-icon-grid {
-  display: grid;
-  grid-template-columns: repeat(5, 1fr);
-  gap: 6px;
-  overflow: auto;
-}
-.saving-icon-grid button {
-  min-height: 44px;
-}
+.plan-icon:has(.category-symbol) { padding: 0; background: transparent; --symbol-size: 56px; }
 </style>

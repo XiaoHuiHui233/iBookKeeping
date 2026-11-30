@@ -1,8 +1,8 @@
 *
 !/dist/
-!/dist/assets/BillMap-CVkxT0Av.js
-!/dist/assets/index-BLZboPXy.css
-!/dist/assets/index-DVHDCyjs.js
+!/dist/assets/BillMap-CVl0P7Bs.js
+!/dist/assets/index-my3LI4QS.css
+!/dist/assets/index-gX7O0NDl.js
 !/dist/assets/
 !/dist/category-art/
 !/dist/category-art/color/
@@ -6189,6 +6189,7 @@
 !/ui/RuleSwipe.vue
 !/ui/RuleTagSheet.vue
 !/ui/SavingForm.vue
+!/ui/SavingIconPicker.vue
 !/ui/SettingsIdentity.vue
 !/ui/StatisticsSettings.vue
 !/ui/SupplementalHistory.vue

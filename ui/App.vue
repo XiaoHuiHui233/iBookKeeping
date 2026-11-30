@@ -28,7 +28,7 @@ import "./rules.css";
 import DatabaseFiles from "./DatabaseFiles.vue";
 import BillFiles from "./BillFiles.vue";
 import { iconForAccount, iconForPlan } from "./iconTokens";
-import { phoneSavingTitles, usePhoneSavingsWidth } from "./savingTitles";
+import { savingSymbol, phoneSavingTitles, usePhoneSavingsWidth } from "./savingTitles";
 import { readPreference, tablet, writePreference } from "./appearance";
 import { randomUUID } from "./uuid";
 import CategoryManager from "./CategoryManager.vue";
@@ -1441,7 +1441,7 @@ window.addEventListener("keydown", (e) => {
         </div><div class="ipad-pane"><p v-if="tablet && !visiblePlans.some(p=>p.id===projectId)" class="choose-empty">请选择存钱项目</p>
         <section v-for="p in visiblePlans.filter(p=>!tablet || p.id===projectId)">
           <small>{{ names[p.kind] }} · {{ p.end }} 截止</small>
-          <h2>{{ p.name }}</h2>
+          <h2><CategorySymbol v-if="savingSymbol(p.parameters)" :row="savingSymbol(p.parameters)" path="" /> {{ p.name }}</h2>
           <strong
             >{{ fmt(p.saved, p.currency) }} / {{ fmt(p.target, p.currency) }} {{ p.currency }}</strong
           >
