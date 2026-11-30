@@ -292,13 +292,13 @@
 .entry-ops button { background: transparent; }
 .entry-pad .entry-done { color: light-dark(var(--text), white); font-size: 17px; }
 .entry-chips button { background: light-dark(var(--card), #1d1d1d); min-height: 30px; }
-.entry-chips svg { color: light-dark(var(--text), white); border-radius: 4px; padding: 2px; background: #138dfa; }
-.entry-chips [aria-label="账户"] svg { background: #e5a71c; }
-.entry-chips [aria-label="优惠"] svg { background: #34bb62; }
-.entry-chips [aria-label="图片"] svg { background: #ff922c; }
-.entry-chips [aria-label="手续费"] svg { background: #f3636b; }
-.entry-chips [aria-label="标签"] svg { background: #129db1; }
-.entry-chips [aria-label="设置"] svg, .entry-chips [aria-label="报销"] svg { background: transparent; }
+.entry-chips button > svg { color: light-dark(var(--text), white); border-radius: 4px; padding: 2px; background: #138dfa; }
+.entry-chips [aria-label="账户"] > svg { background: #e5a71c; }
+.entry-chips [aria-label="优惠"] > svg { background: #34bb62; }
+.entry-chips [aria-label="图片"] > svg { background: #ff922c; }
+.entry-chips [aria-label="手续费"] > svg { background: #f3636b; }
+.entry-chips [aria-label="标签"] > svg { background: #129db1; }
+.entry-chips [aria-label="设置"] > svg, .entry-chips [aria-label="报销"] > svg { background: transparent; }
 @media (max-height: 480px) {
   .entry-sheet { overflow-y: auto; }
   .entry-scroll { flex: 1 0 120px; }
@@ -310,3 +310,6 @@
 .entry-chips.compact button{padding:2px 6px;min-height:28px;font-size:12px}
 .entry-chips.compact{gap:3px}
 .entry-card input[type=datetime-local]{max-width:52%;font-size:12px}
+
+.entry-chips .account-badge, .entry-transfer .account-badge { width: 20px; height: 20px; flex-basis: 20px; border-width: 1px; vertical-align: middle; }
+.entry-transfer .account-badge { margin-inline-end: 6px; }

@@ -1,0 +1,133 @@
+<script lang="ts">
+import sources from "./accountLogoSources.json";
+import presets from "./presetLogoSources.json";
+import { accountGroups } from "./accountTemplates";
+import { accountSymbols } from "./accountSymbols";
+const logos = new Map(sources.map((source) => [source.label, source]));
+const kinds = new Map(
+  accountGroups.flatMap((group) =>
+    group.items.map((item) => [item.name, item.kind] as const),
+  ),
+);
+const presetArt = new Map(
+  presets.flatMap((source) =>
+    source.labels.map((label) => [label, source] as const),
+  ),
+);
+</script>
+<script setup lang="ts">
+import { computed } from "vue";
+import { appBase } from "./appBase";
+import { glyphs } from "./iconTokens";
+import Icon from "./Icon.vue";
+import type { Row } from "./store";
+
+const props = defineProps<{ bank?: string; account?: Row }>();
+const bankName = computed(() => {
+  const a = props.account;
+  if (props.bank !== undefined) return props.bank;
+  if (
+    (a?.kind === "银行" && a.subtype === "储蓄卡") ||
+    (a?.kind === "信贷" && a.subtype === "信用卡")
+  )
+    return a.accountDisplay?.bank;
+});
+const chosen = computed(() => {
+  const icon = props.account?.accountDisplay?.icon;
+  return typeof icon === "string" && Object.hasOwn(glyphs, icon)
+    ? icon
+    : undefined;
+});
+const subtype = computed(() => {
+  const a = props.account;
+  if (a && kinds.get(a.subtype) === a.kind && kinds.has(a.subtype))
+    return a.subtype as string;
+});
+const bankLogo = computed(() => bankName.value && logos.get(bankName.value));
+const logo = computed(
+  () =>
+    !chosen.value &&
+    (bankName.value ? bankLogo.value : presetArt.get(subtype.value || "")),
+);
+const symbol = computed(
+  () =>
+    !chosen.value &&
+    (bankName.value
+      ? bankName.value === "其他银行" && accountSymbols.其他银行
+      : accountSymbols[subtype.value || ""]),
+);
+const fit = computed(() => {
+  const item = bankLogo.value;
+  const fit = item && item.basis?.comparisonFit104px;
+  if (fit)
+    return {
+      transform: `translate(${(fit[1] / 104) * 100}%, ${(fit[2] / 104) * 100}%) scale(${fit[0] / 104})`,
+    };
+});
+</script>
+
+<template>
+  <span
+    class="account-badge"
+    :class="{ gold: chosen || symbol, brand: logo }"
+    :data-logo="logo ? logo.id : undefined"
+    :data-symbol="symbol ? bankName || subtype : undefined"
+    :data-user-icon="chosen"
+    :title="!logo && !chosen && !symbol ? '暂无已核实标识' : undefined"
+    aria-hidden="true"
+  >
+    <img
+      v-if="logo"
+      :style="fit"
+      :src="appBase + 'account-logos/' + logo.asset"
+      alt=""
+    />
+    <svg v-else-if="symbol" viewBox="0 0 24 24" width="60%" fill="currentColor">
+      <path :d="symbol" fill-rule="evenodd" />
+    </svg>
+    <Icon v-else-if="chosen" :name="chosen" />
+    <span v-else class="empty-mark" />
+  </span>
+</template>
+
+<style scoped>
+.account-badge {
+  box-sizing: border-box;
+  width: 38px;
+  height: 38px;
+  flex: 0 0 38px;
+  display: inline-grid;
+  place-items: center;
+  border-radius: 50%;
+  border: 2px solid light-dark(#dadada, #444);
+  background: light-dark(#eee, #333);
+  color: light-dark(#666, #aaa);
+  overflow: hidden;
+}
+.account-badge.gold {
+  background: #f5c048;
+  color: white;
+}
+.account-badge[data-symbol="现金钱包"],
+.account-badge[data-symbol="储蓄卡"] {
+  background: #ffbd1d;
+}
+.account-badge[data-symbol="其他银行"] {
+  background: #f1c863;
+}
+.account-badge.brand {
+  background: white;
+}
+.account-badge img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  border-radius: 50%;
+}
+.empty-mark {
+  width: 15px;
+  height: 2px;
+  background: currentColor;
+}
+</style>

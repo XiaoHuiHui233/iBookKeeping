@@ -1,9 +1,9 @@
 <script setup lang="ts">
+import AccountBadge from "./AccountBadge.vue";
 import { useSurfacePlacement } from "./surfaces/placement";
 import { computed, ref } from "vue";
 import { useRulePicker } from "./useRulePicker";
 import { currencies, fmt, write, type Row } from "./store";
-import { accountIcon } from "./assetPreferences";
 import Icon from "./Icon.vue";
 import { catalog, sections, tagColor } from "./tagCatalog";
 const props = defineProps<{
@@ -251,7 +251,7 @@ useSurfacePlacement(keyboard, "keyboard");
             :aria-pressed="a.id === value"
             @click="finish(a.id)"
           >
-            <Icon :name="accountIcon(a)" /><span
+            <AccountBadge :account="a" /><span
               >{{ a.name }}<small>{{ a.kind }}</small></span
             >
             <span class="balance"

@@ -1,0 +1,124 @@
+[
+  {
+    "id": "preset-alipay",
+    "labels": [
+      "支付宝"
+    ],
+    "asset": "art/preset-alipay.png",
+    "references": "IMG_8191.PNG",
+    "sourceUrl": "https://github.com/ionic-team/ionicons/blob/89cba595a74a36596b7e3a461474bb517a9685a1/src/svg/logo-alipay.svg",
+    "sourceLicense": "https://github.com/ionic-team/ionicons/blob/89cba595a74a36596b7e3a461474bb517a9685a1/LICENSE",
+    "sourceSha256": "d1738b60ec9fee389f55beb2565e384d3f42013393bb7e00d6511a945c0a079b",
+    "sha256": "f9c0e562a671672fca9483ee5354f91b8cf38ac09c7e8181781cde643d5ef893",
+    "basis": "Independent licensed/PD trace; identifier-only, no endorsement.",
+    "category": "brand",
+    "paint": "Resized centered independent emblem; sampled public backdrop."
+  },
+  {
+    "id": "preset-wechat",
+    "labels": [
+      "微信钱包"
+    ],
+    "asset": "art/preset-wechat.png",
+    "references": "IMG_8191.PNG",
+    "sourceUrl": "https://github.com/ionic-team/ionicons/blob/89cba595a74a36596b7e3a461474bb517a9685a1/src/svg/logo-wechat.svg",
+    "sourceLicense": "https://github.com/ionic-team/ionicons/blob/89cba595a74a36596b7e3a461474bb517a9685a1/LICENSE",
+    "sourceSha256": "ed79b5709863180ac1618af91ede22a54a200a474fd5973286dc3e93b21c2769",
+    "sha256": "c4627554abfeda894431f36619c3b2e853c89a0d6a79f1aa14352465b9c17015",
+    "basis": "Independent licensed/PD trace; identifier-only, no endorsement.",
+    "category": "brand",
+    "paint": "Resized centered independent emblem; sampled public backdrop."
+  },
+  {
+    "id": "preset-douyin",
+    "labels": [
+      "抖音钱包"
+    ],
+    "asset": "art/preset-douyin.png",
+    "references": "IMG_8237.PNG",
+    "sourceUrl": "https://github.com/ionic-team/ionicons/blob/89cba595a74a36596b7e3a461474bb517a9685a1/src/svg/logo-tiktok.svg",
+    "sourceLicense": "https://github.com/ionic-team/ionicons/blob/89cba595a74a36596b7e3a461474bb517a9685a1/LICENSE",
+    "sourceSha256": "03aab6bcf4d56a36c2db85a3a1df7a8e204b2698fa825621f9da16ff4a55d883",
+    "sha256": "6972f413aa57333f1fb766d2ee2b353e3653bca16de8eea67a636502fe09cdf9",
+    "basis": "Independent licensed/PD trace; identifier-only, no endorsement.",
+    "category": "brand",
+    "paint": "Resized centered independent emblem; sampled public backdrop."
+  },
+  {
+    "id": "preset-app-store",
+    "labels": [
+      "Apple ID"
+    ],
+    "asset": "art/preset-app-store.png",
+    "references": "IMG_8295.PNG",
+    "sourceUrl": "https://github.com/ionic-team/ionicons/blob/89cba595a74a36596b7e3a461474bb517a9685a1/src/svg/logo-apple-appstore.svg",
+    "sourceLicense": "https://github.com/ionic-team/ionicons/blob/89cba595a74a36596b7e3a461474bb517a9685a1/LICENSE",
+    "sourceSha256": "244c6dd605896cf8fb12a4e1de973a4488bd45e9348568ff912f5b1e6c5ca0e2",
+    "sha256": "7ab26e0ee8721716cd543992699c4e8726095e197138f72746fd8a37f8cb1815",
+    "basis": "Independent licensed/PD trace; identifier-only, no endorsement.",
+    "category": "brand-symbol-on-generic-plate",
+    "paint": "Resized centered independent emblem; sampled public backdrop."
+  },
+  {
+    "id": "preset-bitcoin",
+    "labels": [
+      "数字货币"
+    ],
+    "asset": "art/preset-bitcoin.png",
+    "references": "IMG_8299.PNG / IMG_8301.PNG",
+    "sourceUrl": "https://github.com/ionic-team/ionicons/blob/89cba595a74a36596b7e3a461474bb517a9685a1/src/svg/logo-bitcoin.svg",
+    "sourceLicense": "https://github.com/ionic-team/ionicons/blob/89cba595a74a36596b7e3a461474bb517a9685a1/LICENSE",
+    "sourceSha256": "1602273be4a6ea4b73d718258b8b2c9173c626d951c2978041b1e409e095432a",
+    "sha256": "8d7988cc26121b578edb404497b310ccbc0b580a182aacc4a9a1cf83e895d80e",
+    "basis": "Independent licensed/PD trace; identifier-only, no endorsement.",
+    "category": "generic-symbol",
+    "paint": "Resized centered independent emblem; sampled public backdrop."
+  },
+  {
+    "id": "preset-paypal",
+    "labels": [
+      "PayPal"
+    ],
+    "asset": "art/preset-paypal.png",
+    "references": "IMG_8238.PNG",
+    "sourceUrl": "https://commons.wikimedia.org/wiki/File:PayPal_Logo_Icon_2014.svg",
+    "sourceLicense": "PD-textlogo per Commons; marks remain PayPal property",
+    "sourceSha256": "af4171718f901888c2d732fa6d082f6fd53284b879c55ed747db1c770e7f0c07",
+    "sha256": "758b7c685dc49cb385469b79bb084e74dae910f0afe2a8d9f3ea177b37dd4717",
+    "basis": "Independent licensed/PD trace; identifier-only, no endorsement.",
+    "category": "brand",
+    "paint": "Resized centered independent emblem; sampled public backdrop."
+  },
+  {
+    "id": "preset-meituan",
+    "labels": [
+      "美团钱包",
+      "美团借钱",
+      "美团月付"
+    ],
+    "asset": "art/preset-meituan.png",
+    "references": "IMG_8237.PNG / IMG_8239.PNG / IMG_8291.PNG / IMG_8294.PNG",
+    "sourceUrl": "https://commons.wikimedia.org/wiki/File:Meituan_Logo.png",
+    "sourceLicense": "PD-textlogo per Commons; marks remain Meituan property",
+    "sourceSha256": "0e86bd9feb4c638442d463bf261350437558159257b6f3a8558803617eba7c04",
+    "sha256": "ce9622620ad71a34e30d3a602e9d9a485e1283effe39ed88e62f71d666f0e0fb",
+    "basis": "Independent licensed/PD trace; identifier-only, no endorsement.",
+    "category": "brand",
+    "paint": "Resized centered independent emblem; sampled public backdrop."
+  },
+  {
+    "id": "preset-tng",
+    "labels": [
+      "TNG eWallet"
+    ],
+    "asset": "art/preset-tng.png",
+    "references": "IMG_8238.PNG",
+    "sourceUrl": "https://commons.wikimedia.org/wiki/File:Touch_%27n_Go_eWallet_logo.svg",
+    "sourceLicense": "PD-textlogo per Commons; marks remain Touch n Go property",
+    "sourceSha256": "43b0ee32d07607d61b7c009c491120663f13331eb2b3449bd1391e26c64abccf",
+    "sha256": "0cdd0a08621638c4481d9644468c821e3c4bd60e41fdc6943e8778f37d433b22",
+    "basis": "Independent licensed/PD trace; identifier-only, no endorsement.",
+    "category": "brand",
+    "paint": "Resized centered independent emblem; sampled public backdrop."
+  }
+]

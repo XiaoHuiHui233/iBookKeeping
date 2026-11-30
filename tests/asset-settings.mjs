@@ -23,6 +23,8 @@ try {
       name,
       currency: "USD",
       kind: "信贷",
+      subtype: "信用卡",
+      accountDisplay: { bank: i ? "工商银行" : "中国银行" },
       visible: true,
     }));
     let version = 0;
@@ -161,6 +163,7 @@ try {
       expect(row.y - (await sheet.boundingBox()).y).toBe(120);
       expect(row.height).toBe(65);
       await page.getByRole("searchbox").fill(name);
+      await expect(sheet.locator(".account img")).toHaveAttribute("src", "/account-logos/art/bank-" + (name === "Alpha" ? "boc" : "icbc") + ".svg");
       await sheet.getByRole("button", { name: new RegExp(name) }).tap();
       await expect.poll(() => prefs[key]).toBe(name === "Alpha" ? 1 : 2);
     }

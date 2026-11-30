@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import AccountBadge from "./AccountBadge.vue";
 import { currencyLabel } from "./currencyCatalog";
 import {bookAccounts} from "./assetPreferences";
 import { appBase } from "./appBase";
@@ -6,7 +7,6 @@ import { computed, nextTick, onMounted, onBeforeUnmount, ref } from "vue";
 import { api, s, fmt, reload, type Row, currencies } from "./store";
 import { useRulePicker } from "./useRulePicker";
 import { randomUUID } from "./uuid";
-import { iconForAccount } from "./iconTokens";
 import { catalog, sections, tagColor } from "./tagCatalog";
 import Icon from "./Icon.vue";
 import PlaceMap from "./PlaceMap.vue";
@@ -276,7 +276,7 @@ function confirm() {
               :disabled="a.id === other"
               @click="choose(a.id)"
             >
-              <Icon :name="iconForAccount(a.kind)" /><span
+              <AccountBadge :account="a" /><span
                 >{{ a.name }}<small>{{ a.kind }}</small></span
               ><span v-if="a.balance != null" class="balance"
                 >{{ a.currency }} {{ fmt(recurring ? a.balance : credits[a.id]?.available ?? a.balance, a.currency) }}
