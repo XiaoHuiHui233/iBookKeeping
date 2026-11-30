@@ -1,8 +1,8 @@
 *
 !/dist/
-!/dist/assets/BillMap-DOfXwIM7.js
+!/dist/assets/BillMap-BRijhNIR.js
 !/dist/assets/index-OqdULUY5.css
-!/dist/assets/index-C9VXUkHK.js
+!/dist/assets/index-DPlYiyAr.js
 !/dist/assets/
 !/dist/category-art/
 !/dist/category-art/color/
@@ -6276,3 +6276,4 @@
 !/tests/savings-creation.mjs
 !/tests/test_reimbursement_flow.py
 !/tests/reimbursement-flow-browser.mjs
+!/tests/test_recurring_dates.py

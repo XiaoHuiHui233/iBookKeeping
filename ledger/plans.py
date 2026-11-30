@@ -2,7 +2,7 @@ from datetime import date, timedelta, datetime, time
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from calendar import monthrange
 from django.utils import timezone
-from .recurrence import end_cutoff, next_date, future_date
+from .recurrence import end_cutoff, next_date, future_date, legacy_month_days
 from .transfers import without_category
 from .service import SETTING_FLAGS, add, check_precision, event, lookup, money, ordinary, replaying, require, supported_currency
 
@@ -115,7 +115,7 @@ def validate_rule(s, p, rule=None):
     require(type(flag) is bool, "是否报销须为开关值")
     if flag:
         require(p["operation"] == "expense", "仅支出可标为待报销")
-        retained = rule and not rule["next"] and previous.get("reimbursable")
+        retained = rule and not rule["next"] and not rule.get("noMatchingDate") and previous.get("reimbursable")
         require(s["settings"].get("claims", True) or retained, "请先启用报销功能")
     if "interval" in p:
         require(time.fromisoformat(p.get("time", "00:00")).tzinfo is None, "执行时刻请使用规则时区")
@@ -128,6 +128,13 @@ def validate_rule(s, p, rule=None):
             require(not choices[p["category"]]["hidden"] if p["category"] in choices else retired, "请选择该账本的可用分类")
     if "interval" in p and p.get("account") and p.get("currency"):
         require(lookup(s["accounts"], p["account"])["currency"] == p["currency"], "账户币种不匹配")
+
+
+def validate_month_pattern(p):
+    if p["period"] == "month":
+        # A cutoff may legitimately end a rule before its first occurrence.
+        require(next_date({**p, "endDate": None}, p["date"]) is not None,
+                "所选月份和日期没有可执行的期次")
 
 
 def pending_claim(s, e):
@@ -173,6 +180,7 @@ def workflow(s, action, p, stamp=None):
         require(not p.get("reimbursable") or entry["expense"] > 0, "无可报销余额")
         count = int(str(p.get("count", 0)))
         due_now(p, p["date"])
+        validate_month_pattern(p)
         return add(
             s,
             "rules",
@@ -210,8 +218,12 @@ def workflow(s, action, p, stamp=None):
                 new.get(k) == r["params"].get(k) for k in ("book", "operation", "category")))
             require(not new.get("reimbursable") or entry["expense"] > 0, "无可报销余额")
             due_now(new, new["date"])
+            active_schedule = r["next"] is not None or r.get("noMatchingDate", False)
+            if active_schedule:
+                validate_month_pattern(new)
             next_date(new, new["date"])
-            if stamp and r["next"]:
+            if stamp and active_schedule:
+                r.pop("noMatchingDate", None)
                 previous = r["params"]
                 cutoff = end_cutoff(previous)
                 zone = ZoneInfo(previous.get("timezone", "Asia/Shanghai"))
@@ -233,6 +245,10 @@ def workflow(s, action, p, stamp=None):
             if "interval" in r["params"] and r["paused"]:
                 r["version"] += 1
             if stamp and r["next"]:
+                if r["params"]["period"] == "month" and next_date(
+                    {**r["params"], "endDate": None}, r["next"]
+                ) is None:
+                    r["noMatchingDate"] = True
                 r["next"] = future_date(r["params"], stamp, r.get("lastDue") or last_due(s, r))
             elif not stamp:
                 while r["next"] and r["next"] < p["date"]:
@@ -289,6 +305,17 @@ def workflow(s, action, p, stamp=None):
                 plan=plan["id"],
             )
         return plan
+    if action == "alignRuleDate":
+        r = lookup(s["rules"], p["id"])
+        require(p.get("version") == r["version"], "规则版本已改变")
+        require(r["params"]["period"] == "month" and r["next"] and r["next"] == p["due"], "期次已改变")
+        require(not r["paused"] and s["settings"]["recurring"], "周期已暂停")
+        corrected = next_date(r["params"], r["next"])
+        require(corrected != r["next"], "期次已匹配")
+        if corrected is None and next_date({**r["params"], "endDate": None}, r["next"]) is None:
+            r["noMatchingDate"] = True
+        r["next"] = corrected
+        return r
     if action == "tick":
         group = p["group"]
         require(group in ("rules", "installments"), "无效计划组")
@@ -300,6 +327,8 @@ def workflow(s, action, p, stamp=None):
         q = {**r["params"], "date": p["due"]}
         if group == "rules":
             require(not r["paused"] and s["settings"]["recurring"], "周期已暂停")
+            if q["period"] == "month" and not legacy_month_days.get():
+                require(next_date(r["params"], p["due"]) == p["due"], "期次已改变")
             entry = ordinary(s, q["operation"], q, retained_category=True)
             if q.get("reimbursable"):
                 pending_claim(s, entry)
@@ -314,7 +343,7 @@ def workflow(s, action, p, stamp=None):
                 r["remaining"] -= 1
             r["next"] = (
                 None
-                if r["remaining"] == 0
+                if r["remaining"] == 0 or p["due"] == date.max.isoformat()
                 else next_date(r["params"], (date.fromisoformat(p["due"]) + timedelta(days=1)).isoformat())
             )
         else:

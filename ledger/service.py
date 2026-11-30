@@ -423,7 +423,7 @@ def amendment_handlers():
 
 
 @transaction.atomic
-def apply(user, action, p, key, *, executed_at=None, replay=False, manual_claim=False, history_proof=None, strict_currency=False):
+def apply(user, action, p, key, *, executed_at=None, replay=False, calendar_version=None, manual_claim=False, history_proof=None, strict_currency=False):
     from .installments import ACTIONS as installment_actions
     from .historical_installments import RESUME
     if action == RESUME:
@@ -533,6 +533,12 @@ def apply(user, action, p, key, *, executed_at=None, replay=False, manual_claim=
     timestamp_schedule = action in ("editRule", "resume") or (action == "rule" and p.get("backfill") is False)
     if (timestamp_schedule or action == RESUME) and not replay:
         stamp = timezone.now()
+    from .recurrence import legacy_month_days
+    calendar_action = action in ("rule", "editRule", "resume", "alignRuleDate") or (
+        action == "tick" and p.get("group") == "rules")
+    require(calendar_version is None or calendar_version == 2 and calendar_action, "周期日历版本无效")
+    legacy = replay and calendar_version is None
+    calendar_token = legacy_month_days.set(legacy)
     token = replaying.set(replay)
     try:
         if action == RESUME:
@@ -543,7 +549,10 @@ def apply(user, action, p, key, *, executed_at=None, replay=False, manual_claim=
             obj = mutate(s, action, deepcopy(data), protected=protected, stamp=stamp, manual_claim=manual_claim, strict_currency=strict_currency)
     finally:
         replaying.reset(token)
+        legacy_month_days.reset(calendar_token)
     result = {"id": obj.get("id", 0)}
+    if calendar_action and not legacy:
+        result["calendarVersion"] = 2
     if action == "linkHistoricalClaims":
         result["historyProof"] = expected
     if action == RESUME:

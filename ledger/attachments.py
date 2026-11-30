@@ -160,6 +160,8 @@ def backup(user):
     entries = []
     for cmd in Command.objects.filter(ledger=ledger).order_by("pk"):
         item = dict(action=cmd.action, key=cmd.key, payload=cmd.payload)
+        if "calendarVersion" in cmd.result:
+            item["calendarVersion"] = cmd.result["calendarVersion"]
         if "executedAt" in cmd.result:
             item["executedAt"] = cmd.result["executedAt"]
         if cmd.action in ("linkHistoricalClaims", "resumeHistoricalInstallment"):
@@ -244,6 +246,7 @@ def restore(user, payload):
             entry["key"],
             executed_at=entry.get("executedAt"),
             replay=True,
+            calendar_version=entry.get("calendarVersion"),
             history_proof=entry.get("historyProof"),
             manual_claim=entry.get("manualClaim") is True,
         )
