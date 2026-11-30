@@ -1,5 +1,8 @@
 <script setup lang="ts">
-import { currencyLabel } from "./currencyCatalog";
+import SavingForm from "./SavingForm.vue";
+import { fmt as currencyAmount } from "./store";
+import { archiveCards, archiveKinds, archivePeriods, chineseDate, type ArchiveCard } from "./savingTitles";
+import { describe, currencyLabel } from "./currencyCatalog";
 import {accountIcon, accountGroup, bookAccounts, preferences, groups as assetGroups, billVisible} from "./assetPreferences";
 import { defineAsyncComponent } from "vue";
 const BillMap = defineAsyncComponent(() => import("./BillMap.vue"));
@@ -136,7 +139,7 @@ const ruleHelp=ref<HTMLDialogElement>();
 const manageCategories=ref(false);
 function routeFromHash() {
   const path = location.hash.slice(1);
-  if (path === "savings" && !savingsEnabled.value) {
+  if ((path === "savings" || path.startsWith("savings/archive/")) && !savingsEnabled.value) {
     history.replaceState(null, "", "#books");
     return "books";
   }
@@ -159,7 +162,6 @@ const route = ref(routeFromHash()),
   ready = ref(false),
   username = ref(""),
   password = ref(""),
-  archived = ref(false),
   feedback = ref("");
 provide("categoryBillDetails", (event:Row) => detail.value = event);
 provide("categoryBillAction", rowAction);
@@ -167,7 +169,69 @@ const detailSystemIcon = computed(() => detail.value && eventSystemIcon(detail.v
 const loanKind=ref("");
 const accountId = ref<number>(), projectId = ref<number>();
 const selectedAccount = computed(() => accounts.value.find(a => a.id === accountId.value && (showHidden.value || a.visible)));
-const visiblePlans = computed(() => s.savings.filter(p => archived.value || !p.archived));
+const visiblePlans = computed(() => s.savings.filter(p => !p.archived));
+const archiveRoot = computed(() => `savings/archive/${profileId.value}/${book.value}`);
+const archivePath = computed(() => route.value.split("/"));
+const archiveScope = computed(() => route.value === archiveRoot.value || route.value.startsWith(archiveRoot.value + "/"));
+const archivePlans = computed(() => archiveScope.value ? s.savings.filter(p => p.archived && p.parameters?.book === book.value) : []);
+const archivePlan = computed(() => archivePath.value.length <= 6 && (archivePath.value.length !== 6 || archivePath.value[5] === "edit")
+  ? archivePlans.value.find(p => String(p.id) === archivePath.value[4]) : undefined);
+const archiveList = computed(() => archivePath.value.length === 4);
+const archiveEdit = computed(() => archivePath.value[5] === "edit");
+const archiveDraft = ref<Row>({});
+const archiveBusy = ref(false);
+const archivePane = ref<HTMLElement>();
+const archiveModal = ref<HTMLDialogElement>();
+const archiveAction = ref("");
+const archiveSelected = ref<ArchiveCard>();
+const archiveSlots = computed(() => archivePlan.value ? archiveCards(archivePlan.value) : []);
+const unmatchedChecks = computed(() => {
+  const matched = new Set(archiveSlots.value.map(slot => slot.check));
+  return archivePlan.value?.checks.filter((check: Row) => !matched.has(check)) ?? [];
+});
+const archiveEvent = computed(() => s.events.find(e => e.id === archiveSelected.value?.check?.event && e.book === book.value));
+function archiveMoney(plan:Row, cents:number) {
+  return describe(plan.currency).symbol + currencyAmount(cents, plan.currency);
+}
+function archivePercent(plan:Row) {
+  return plan.target > 0 ? 100 * plan.saved / plan.target : 0;
+}
+function showArchiveAction(action:string, card?:ArchiveCard) {
+  archiveAction.value = action;
+  archiveSelected.value = card;
+  archiveModal.value?.showModal();
+}
+function enterArchivePlan(plan:Row) {
+  history.replaceState({...history.state, archiveScroll:archivePane.value?.scrollTop}, "");
+  nav(archiveRoot.value + "/" + plan.id);
+}
+watch([route, () => archivePlan.value?.id, ready], async () => {
+  archiveModal.value?.close();
+  archiveSelected.value = undefined;
+  const plan = archivePlan.value;
+  if (plan && archiveEdit.value) archiveDraft.value = {...plan.parameters, name:plan.name, kind:plan.kind,
+    date:plan.start, end:plan.end, currency:plan.currency, target:plan.kind === "flexible" ? plan.parameters.target || plan.target / 100 : plan.target / 100};
+  await nextTick();
+  if (archivePane.value) archivePane.value.scrollTop = archiveList.value ? history.state?.archiveScroll ?? 0 : 0;
+}, {immediate:true});
+async function saveArchive() {
+  const plan = archivePlan.value;
+  if (!plan || archiveBusy.value) return;
+  const path = route.value;
+  const changes:Row = {};
+  const draft = archiveDraft.value;
+  if (draft.name !== plan.name) changes.name = draft.name;
+  if (draft.icon !== plan.parameters.icon || draft.iconColor !== plan.parameters.iconColor || draft.iconImage !== plan.parameters.iconImage) {
+    changes.icon = draft.icon;
+    changes.iconColor = draft.iconColor;
+  }
+  archiveBusy.value = true;
+  try {
+    if (Object.keys(changes).length) await write("editArchivedSaving", {owner:profileId.value, book:book.value, id:plan.id, changes});
+    if (route.value === path) back();
+  } catch (e) { error.value = String(e); }
+  finally { archiveBusy.value = false; }
+}
 const accountFlows = computed(() => {
   const account = selectedAccount.value;
   if (!account) return {};
@@ -270,7 +334,7 @@ function syncLocation(event?: Event) {
 window.addEventListener("hashchange", syncLocation);
 window.addEventListener("popstate", syncLocation);
 watch(savingsEnabled, enabled => {
-  if (!enabled && route.value === "savings") syncLocation();
+  if (!enabled && (route.value === "savings" || route.value.startsWith("savings/archive/"))) syncLocation();
 });
 const bookReset = ref(0);
 watch(book, (_, previous) => {
@@ -968,6 +1032,7 @@ watch(detail, async (value) => {
   if (value && !detailDialog.value?.open) detailDialog.value?.showModal();
 });
 function fallbackParent() {
+  if (route.value.startsWith("savings/archive/")) return archiveList.value || !archiveScope.value ? "savings" : archiveEdit.value ? route.value.slice(0,-5) : archiveRoot.value;
   if (route.value === "personalization/tab-order") return "personalization";
   if (route.value === "theme/keyboard") return "theme";
   if (route.value === "theme") return "settings";
@@ -1042,6 +1107,69 @@ window.addEventListener("keydown", (e) => {
       ><button class="primary">登录</button>
     </form>
   </main>
+  <div v-else-if="route.startsWith('savings/archive/') && savingsEnabled" ref="archivePane" class="saving-archive">
+    <header class="archive-bar">
+      <button aria-label="返回" @click="back"><Icon name="back"/></button>
+      <h1>{{ archiveEdit && archivePlan ? phoneSavingTitles[archivePlan.kind] : archivePlan?.name || '已归档计划' }}</h1>
+      <button v-if="archiveEdit && archivePlan" form="archive-form" aria-label="确认" :disabled="archiveBusy"><Icon name="check"/></button>
+      <button v-else-if="archivePlan" aria-label="添加" @click="showArchiveAction('guidance')"><Icon name="plus"/></button>
+    </header>
+    <form v-if="archiveEdit && archivePlan" id="archive-form" @submit.prevent="saveArchive">
+      <SavingForm :f="archiveDraft" :owner="profileId" archived />
+      <p class="archive-info">{{ chineseDate(archivePlan.start) }} - {{ chineseDate(archivePlan.end) }}<br>目标金额：{{ archiveMoney(archivePlan,archivePlan.target) }}</p>
+    </form>
+    <template v-else>
+      <div class="archive-group">
+        <component :is="archiveList ? 'button' : 'article'" class="archive-summary"
+          v-for="p in archiveList ? archivePlans : archivePlan ? [archivePlan] : []" :key="p.id"
+          @click="archiveList && enterArchivePlan(p)">
+          <div class="archive-top">
+            <span class="archive-icon"><img v-if="p.parameters.iconImage?.startsWith('data:image/png;base64,')" :src="p.parameters.iconImage" alt="">
+              <CategorySymbol v-else-if="savingSymbol(p.parameters)" :row="savingSymbol(p.parameters)" path="" />
+              <Icon v-else :name="iconForPlan(p.kind)" /></span>
+            <div class="archive-heading"><div class="archive-title"><b>{{ p.name }}</b><div class="archive-pills"><small>{{ archiveKinds[p.kind] }}</small>
+              <small v-if="p.kind !== 'flexible'">{{ archivePeriods[p.kind==='52-week'?'week':p.kind==='365-day'?'day':p.parameters.period ?? 'month'] }}</small></div></div>
+              <div class="archive-range">{{ chineseDate(p.start) }} - {{ chineseDate(p.end) }}</div>
+            </div>
+            <button v-if="!archiveList" class="archive-more" @click="showArchiveAction('more')">更多</button>
+          </div>
+          <div>目标金额：{{ archiveMoney(p,p.target) }}</div>
+          <div class="archive-metrics"><div class="archive-tile"><span>已存金额<strong>{{ archiveMoney(p,p.saved) }}</strong></span>
+            <span>剩余未存<strong>{{ archiveMoney(p,Math.max(0,p.target-p.saved)) }}</strong></span></div>
+          <div class="archive-progress">进度: <i><u :style="{width:Math.min(100,archivePercent(p))+'%'}"/></i>{{ archivePercent(p).toFixed(2) }}%</div></div>
+          <span v-if="archiveList" class="archive-chevron">›</span>
+        </component>
+      </div>
+      <p v-if="archiveList ? !archivePlans.length : !archivePlan" class="archive-empty">暂无数据</p>
+      <template v-if="archivePlan">
+        <h2>{{ archivePlan.kind==='flexible'?'存钱账单':'存钱卡片' }}</h2>
+        <p v-if="archivePlan.historicalUndated">其中 {{ archiveMoney(archivePlan,archivePlan.historicalUndated) }} 的存入日期未记录。</p>
+        <div class="archive-slots"><button v-for="(card,i) in archiveSlots" :key="i" @click="showArchiveAction('card',card)">
+          <b>{{ archiveMoney(archivePlan,card.amount) }}</b><small>{{ chineseDate(card.date) }}</small>
+          <i :class="{checked:card.check}" :aria-label="card.check?'已打卡':'未打卡'">{{ card.check?'✓':'' }}</i>
+        </button></div>
+        <template v-if="unmatchedChecks.length"><h2>其他打卡记录</h2>
+          <button v-for="(check,i) in unmatchedChecks" :key="i" @click="showArchiveAction('card',{...check,date:check.date,amount:check.amount,check})">
+            {{ chineseDate(check.date) }}　{{ archiveMoney(archivePlan,check.amount) }}</button></template>
+      </template>
+    </template>
+    <dialog ref="archiveModal" class="archive-dialog" v-if="archivePlan">
+      <button v-if="archiveAction==='more'" @click="archiveModal?.close(); nav(route+'/edit')">编辑</button>
+      <p v-else-if="archiveAction==='guidance'">此计划已归档，无法补记存钱。</p>
+      <template v-else-if="archiveAction==='transaction' && archiveEvent">
+        <h2>关联流水 #{{ archiveEvent.id }}</h2><p>{{ chineseDate(archiveEvent.date) }} {{ archiveEvent.time }}</p>
+        <p>{{ archiveEvent.operationLabel || names[archiveEvent.kind] }}</p>
+        <p v-for="[accountId,delta] in archiveEvent.postings" :key="accountId">{{ acct(accountId) }}　{{ currencyAmount(delta,archiveEvent.currency) }} {{ archiveEvent.currency }}</p>
+        <p v-if="archiveEvent.note">{{ archiveEvent.note }}</p>
+      </template>
+      <template v-else-if="archiveSelected"><h2>{{ archiveSelected.check?'已打卡':'未打卡' }}</h2>
+        <p>{{ chineseDate(archiveSelected.date) }}</p>
+        <p>{{ archiveSelected.check ? archiveMoney(archivePlan,archiveSelected.check.amount) : '尚未存入金额' }}</p>
+        <button v-if="archiveEvent" @click="archiveAction='transaction'">查看关联流水</button>
+      </template>
+      <button @click="archiveModal?.close()">取消</button>
+    </dialog>
+  </div>
   <BillMap v-else-if="route === 'billMap'" :key="profileId+'/'+book" :rows="mapEvents" @back="back" />
   <PersonalizationPage v-else-if="route === 'personalization' || route === 'personalization/tab-order'" :key="profileId"
     :owner="profileId" :sorting="route === 'personalization/tab-order'" @sort="nav('personalization/tab-order')" @back="back" />
@@ -1107,7 +1235,7 @@ window.addEventListener("keydown", (e) => {
           <template v-if="settingsSplit || route==='rules'"><button class="round" :aria-label="t('新增周期')" @click="open('rule')"><Icon name="plus"/></button></template>
           <button v-if="tablet && route==='assets' && selectedAccount" @click="open('entry',{account:selectedAccount.id})">记一笔</button>
           <button v-if="!tablet && ledgerPage" class="round" :aria-label="t('更多')" data-menu-trigger aria-haspopup="dialog" :aria-expanded="menu === 'ledger'" @click="toggleMenu('ledger', $event)"><Icon name="more"/></button>
-          <button v-if="(route==='assets' && !tablet) || (route==='savings' && (tablet || phoneSavingsWidth))" class="round" :aria-label="t('更多')" data-menu-trigger aria-haspopup="dialog" :aria-expanded="menu === 'context'" @click="toggleMenu('context', $event)"><Icon name="more"/></button>
+          <button v-if="(route==='assets' && !tablet) || route==='savings'" class="round" :aria-label="t('更多')" data-menu-trigger aria-haspopup="dialog" :aria-expanded="menu === 'context'" @click="toggleMenu('context', $event)"><Icon name="more"/></button>
           <button
             v-if="!ruleBillsPage && !['settings','rules','currencySettings','refundSettings','billImageSettings','accountTemplates','templateList'].includes(route)" class="round avatar"
             :aria-label="t('打开设置')" data-menu-trigger @click="nav('settings')"
@@ -1136,7 +1264,7 @@ window.addEventListener("keydown", (e) => {
               <button @click="hidden=!hidden">{{ hidden ? "显示" : "遮蔽" }}金额</button>
               <button @click="showHidden=!showHidden">{{ showHidden ? "收起" : "查看" }}隐藏账户</button>
             </template>
-            <label v-else>包含归档<input type="checkbox" v-model="archived"/></label>
+            <button v-else @click="nav(archiveRoot)"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M3 4h18v5H3zM5 9v11h14V9M9 13h6"/></svg> 已归档计划</button>
 
         </div>
       </template>
@@ -1511,7 +1639,6 @@ window.addEventListener("keydown", (e) => {
           </button>
         </div>
 
-        <label v-if="!tablet && !phoneSavingsWidth"><input type="checkbox" v-model="archived" />包含归档</label>
         <section v-if="tablet && visiblePlans.length"><button class="project-choice" :aria-pressed="projectId===p.id" v-for="p in visiblePlans" @click="projectId=p.id">{{ p.name }}</button></section><p v-else-if="tablet" class="savings-empty">暂无数据</p>
         </div><div class="ipad-pane"><p v-if="tablet && !visiblePlans.some(p=>p.id===projectId)" class="choose-empty">请选择存钱项目</p>
         <section v-for="p in visiblePlans.filter(p=>!tablet || p.id===projectId)">
@@ -1536,7 +1663,6 @@ window.addEventListener("keydown", (e) => {
                     : "进行中"
             }}
           </p>
-          <p v-if="p.archived && p.historicalUndated">其中 {{ fmt(p.historicalUndated, p.currency) }} {{ p.currency }} 的存入日期未记录。</p>
           <details>
             <summary>打卡明细</summary>
             <p v-for="c in p.checks">{{ c.date }}　{{ fmt(c.amount, p.currency) }}</p>

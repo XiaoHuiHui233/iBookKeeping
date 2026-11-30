@@ -75,6 +75,28 @@ class Journal(unittest.TestCase):
         from django.core.management import call_command
         call_command("scheduler", once=True)
 
+    def test_archived_saving_metadata_edit(self):
+        from ledger.service import apply
+        source = dict(name="归档样本", kind="fixed", start="2024-01-31", end="2024-05-01",
+                      time="08:10", endClock="21:30", currency="CNY", initial=100, target=1100,
+                      saved=510, period="month", count=3, unit=250, icon="coins", iconColor="#123456",
+                      checks=[dict(date="2024-02-29", amount=250)], sourceRecordTransfer=True)
+        result = apply(self.user, "importArchivedSavings", dict(book=1, version=1, plans=[source]),
+                       "synthetic-import", internal_archived_savings=True)
+        edit = dict(owner=self.user.pk, book=1, id=result["id"], changes={"name": "归档样本乙",
+                    "icon": "linear:7842-1-1", "iconColor": "#123456"})
+        before = self.state()
+        for invalid in (dict(owner=self.user.pk + 1), dict(book=2), dict(changes={"saved": 0}),
+                        dict(changes={"recordTransfer": True})):
+            with self.assertRaises(ValueError):
+                apply(self.user, "editArchivedSaving", {**edit, **invalid}, "invalid")
+        self.assertEqual(before, self.state())
+        apply(self.user, "editArchivedSaving", edit, "metadata")
+        apply(self.user, "editArchivedSaving", edit, "metadata")
+        before["savings"][0]["name"] = edit["changes"]["name"]
+        before["savings"][0]["parameters"].update(edit["changes"])
+        self.assertEqual(before, self.state())
+
     def test_claim_reactivation(self):
         from ledger.service import apply
         p = {**self.params, "date": "2023-02-01", "interval": 12, "reimbursable": True}

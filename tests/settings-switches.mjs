@@ -81,10 +81,17 @@ try {
       window.dispatchEvent(new PopStateEvent("popstate"));
     });
     await expect(page).toHaveURL(/#books$/);
+    await go("savings/archive/7/1/8/edit");
+    await expect(page).toHaveURL(/#books$/);
     await go("settings");
     await savings.click();
     await check(false,true);
     await go("savings");
+    await page.getByRole("button", { name:"更多", exact:true }).click();
+    await page.getByRole("button", { name:"已归档计划", exact:true }).click();
+    await expect(page.locator(".archive-empty")).toHaveText("暂无数据");
+    await page.getByRole("button", { name:"返回" }).click();
+    await expect(page).toHaveURL(/#savings$/);
     if (width > 960) await page.getByRole("button", {name:plan.name}).click();
     await expect(page.locator("progress")).toHaveAttribute("value", "1234");
     await go("settings");
