@@ -10,11 +10,12 @@ from .entries import (
     latest_adjustments,
     linked_events,
     protected_events,
+    reversible_batches,
 )
 from .budgets import enabled, spending, total
 from .categories import display_event
 from .extras.models import HistoryItem
-from .reports import month_bounds
+from .reports import month_bounds, received_minor
 from .service import lookup, snapshot, require, supported_currency
 
 
@@ -66,6 +67,7 @@ def posting_rows(state, rows, owner):
     adjusted = latest_adjustments(state)
     linked = linked_events(state)
     protected = protected_events(owner) if owner else set()
+    reversible = reversible_batches(state, linked, protected, adjusted)
     claimed = {c["event"] for c in state["claims"]}
     refunded = defaultdict(int)
     for entry in state["events"]:
@@ -75,6 +77,8 @@ def posting_rows(state, rows, owner):
     def action_flags(row):
         edit_reason = edit_block_reason(row, linked)
         delete_reason = delete_block_reason(row, edit_reason, protected, adjusted)
+        if row.get("settlementBatch") in reversible:
+            delete_reason = ""
         return {
             "canEdit": not edit_reason,
             "editBlockReason": edit_reason,
@@ -166,7 +170,7 @@ def month_page(s, book, p, owner=None):
         income=sum(e["income"] for e in events if not e.get("excludeStats")),
         budget=total(s["settings"], book, "month", first, currency) if enabled(s["settings"], book) else None,
         pending=sum(c["remaining"] for c in s["claims"] if c["event"] in claim_ids) if s["settings"].get("claims", True) else 0,
-        received=sum(e["postings"][0][1] for e in receipts),
+        received=sum(received_minor(e) for e in receipts),
         allocated=sum(e["allocated"] for e in receipts),
     )
 

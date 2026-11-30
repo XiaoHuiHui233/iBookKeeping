@@ -19,7 +19,7 @@ const emit = defineEmits<{
   details: [];
   action: ["refund" | "correct" | "deleteEntry"];
 }>();
-const width = computed(() => tablet.value ? 156 : 180);
+const width = computed(() => props.event.isReimbursementReceipt || props.event.kind === "receipt" ? 60 : tablet.value ? 156 : 180);
 const drag = ref<number>();
 const offset = computed(() => drag.value ?? (props.active ? -width.value : 0));
 let start: { id: number; x: number; y: number; open: boolean } | undefined;
@@ -134,9 +134,9 @@ const actions = [
         <small>{{ event.postings.length ? acct(event.postings[0][0]) : "无账户" }}</small>
       </span>
     </button>
-    <div class="swipe-actions" :inert="!active || drag !== undefined">
+    <div class="swipe-actions" :style="{width:width+'px'}" :inert="!active || drag !== undefined">
       <button
-        v-for="a in actions"
+        v-for="a in (event.isReimbursementReceipt || event.kind === 'receipt' ? [actions[2]] : actions)"
         :key="a.key"
         type="button"
         :class="a.key"

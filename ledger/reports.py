@@ -7,6 +7,10 @@ from .service import require, supported_currency
 from .valuation import value_accounts
 
 
+def received_minor(receipt):
+    return sum(change for _, change in receipt["postings"])
+
+
 def month_anchor(day, start):
     return day.replace(day=min(start, monthrange(day.year, day.month)[1]))
 
@@ -112,7 +116,7 @@ def report(s, p, compare=True):
         if e["kind"] == "refund":
             components["refundIncome"] += e["income"]
         if e["kind"] == "receipt":
-            receipts += e["postings"][0][1]
+            receipts += received_minor(e)
     for dt, row in days.items():
         for ident, delta in changes.get(dt, []):
             accounts[ident] += delta

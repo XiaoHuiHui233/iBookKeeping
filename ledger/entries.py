@@ -120,9 +120,43 @@ def delete_block_reason(row, edit_reason, protected, adjusted):
     return ""
 
 
+def reversible_batches(s, linked, protected, adjusted):
+    """Only new native batches carry the exact amount to reopen on every claim."""
+    groups = {}
+    claims = {c["id"]: c for c in s["claims"]}
+    for row in s["events"]:
+        if row["kind"] == "receipt" and "settlementBatch" in row:
+            groups.setdefault(row["settlementBatch"], []).append(row)
+    safe = {}
+    for batch, rows in groups.items():
+        for row in rows:
+            claim = claims.get(row.get("claim"))
+            if (not claim or row["id"] not in claim.get("settlements", [])
+                    or row["id"] in linked or row["id"] in protected
+                    or not after_adjustments(row, adjusted)):
+                break
+        else:
+            safe[batch] = rows
+    return safe
+
+
 def delete_entry(s, p, protected=()):
     row = lookup(s["events"], p["id"])
     require(row.get("version", 1) == p["version"], "流水已更改，请重新打开")
+    if "settlementBatch" in row:
+        batches = reversible_batches(s, linked_events(s), protected, latest_adjustments(s))
+        batch = batches.get(row["settlementBatch"])
+        require(batch, "批次有关联或后续余额调整，无法撤销")
+        for receipt in batch:
+            claim = lookup(s["claims"], receipt["claim"])
+            claim["remaining"] += receipt["settledMinor"]
+            claim["settlements"].remove(receipt["id"])
+            if "status" in claim:
+                claim["status"] = "pending"
+            for ident, delta in receipt["postings"]:
+                lookup(s["accounts"], ident)["balance"] -= delta
+            s["events"].remove(receipt)
+        return row
     reason = delete_block_reason(
         row, edit_block_reason(row, linked_events(s)), protected, latest_adjustments(s)
     )

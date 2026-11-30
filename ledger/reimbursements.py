@@ -8,9 +8,13 @@ from .service import currency_quantum, event, lookup, money, require, snapshot, 
 
 
 def validate_batch(p):
-    require(set(p) == {"owner", "book", "currency", "account", "date", "items"}, "结算字段无效")
-    require(all(type(p[k]) is int for k in ("owner", "book", "account")), "编号无效")
+    require(set(p) - {"time"} == {"owner", "book", "currency", "account", "date", "items"}, "结算字段无效")
+    require(all(type(p[k]) is int for k in ("owner", "book")), "编号无效")
     require(isinstance(p["date"], str) and date.fromisoformat(p["date"]).isoformat() == p["date"], "日期无效")
+    require(type(p["account"]) is int or ("time" in p and p["account"] is None), "账户无效")
+    if "time" in p:
+        from datetime import time
+        require(isinstance(p["time"], str) and len(p["time"]) == 5 and time.fromisoformat(p["time"]).isoformat(timespec="minutes") == p["time"], "时间无效")
     currency = supported_currency(p["currency"])
     items = p["items"]
     require(isinstance(items, list) and 1 <= len(items) <= 500, "请选择1至500条报销")
@@ -26,23 +30,34 @@ def validate_batch(p):
 
 
 def settle_batch(s, p):
-    account = lookup(s["accounts"], p["account"])
-    require(s["settings"].get("claims", True) and account["currency"] == p["currency"], "功能已关闭或账户币种不符")
+    require(s["settings"].get("claims", True), "报销已关闭")
+    if p["account"] is not None:
+        account = lookup(s["accounts"], p["account"])
+        require(account["currency"] == p["currency"] and ("time" not in p or not account.get("placeholder"))
+                and account.get("assetBook") in (None, p["book"]), "账户范围或币种不符")
+    batch = s["seq"] + 1 if "time" in p else None
+    pending = []
     for item in p["items"]:
         claim = lookup(s["claims"], item["id"])
         source = lookup(s["events"], claim["event"])
         require(source["kind"] in ("expense", "installment") and source["book"] == p["book"] and source["currency"] == p["currency"], "原支出范围不符")
         require(p["date"] >= source["date"] and claim["remaining"] == item["remaining"], "日期或余额已变化")
+        if "time" in p and p["date"] == source["date"]:
+            require(p["time"] >= source.get("time", "00:00"), "报销时间早于原单")
         amount = money(item["amount"], signed=True, currency=p["currency"])
-        post_settlement(s, claim, source, p, amount, item["close"])
+        pending.append((claim, source, amount, item["close"]))
+    for claim, source, amount, close in pending:
+        post_settlement(s, claim, source, p, amount, close, batch=batch)
     return {}
 
 
-def post_settlement(s, claim, source, p, amount, close):
+def post_settlement(s, claim, source, p, amount, close, batch=None):
     covered = min(amount, claim["remaining"])
+    restored = claim["remaining"] if close else covered
     receipt = event(s, {**p, "book": source["book"], "category": source["category"], "tags": source["tags"]},
-                    "receipt", [[p["account"], amount]], expense=-covered, income=amount - covered,
-                    claim=claim["id"], allocated=covered)
+                    "receipt", [[p["account"], amount]] if p["account"] is not None else [], expense=-covered, income=amount - covered,
+                    claim=claim["id"], allocated=covered,
+                    **({"settlementBatch": batch, "settledMinor": restored} if batch is not None else {}))
     claim["remaining"] = 0 if close else claim["remaining"] - covered
     claim.setdefault("settlements", []).append(receipt["id"])
     if "status" in claim:
@@ -86,7 +101,7 @@ def reimbursement_list(s, book, p):
         if e.get("original"):
             refunds[e["original"]] += e.get("refunded", 0)
     rows = []
-    from .reports import bounds
+    from .reports import bounds, received_minor
     prefs = s["settings"].get("timePreferences", {})
     months = {}
     query = p.get("q", "").strip().casefold()
@@ -101,9 +116,11 @@ def reimbursement_list(s, book, p):
                     and events[i].get("claim", c["id"]) == c["id"] and events[i]["book"] == book
                     and events[i]["currency"] == currency]
         actual = c.get("actual")
+        received = actual
         unknown_prior = actual is None and bool(c.get("receiptEvents"))
         if receipts and not unknown_prior:
-            actual = (actual or 0) + sum(r["postings"][0][1] for r in receipts)
+            received = (received or 0) + sum(received_minor(r) for r in receipts)
+            actual = (actual or 0) + sum(r["allocated"] + r["income"] for r in receipts)
         original = c.get("original", e.get("gross", e["expense"]))
         expense = c.get("expense", e["expense"] - refunds[e["id"]])
         display = c.get("displayMinor", c["remaining"] if current == "pending" else actual)
@@ -116,11 +133,11 @@ def reimbursement_list(s, book, p):
         historical_ids = c.get("receiptEvents", [])
         dest_ids = list(c.get("destinationAccounts", []))
         dest_ids.extend(events[i]["postings"][0][0] for i in historical_ids)
-        dest_ids.extend(r["postings"][0][0] for r in receipts)
+        dest_ids.extend(ident for r in receipts for ident, _ in r["postings"])
         dest = [accounts[i] for i in dict.fromkeys(dest_ids)]
         category = event_path(s, e)
         note = e.get("note", "")
-        amounts = [original, expense, actual, display, paren, c["remaining"]]
+        amounts = [original, expense, actual, received, display, paren, c["remaining"]]
         numbers = [f"{n//100}.{n%100:02}" for n in amounts if n is not None]
         numeric_query = query.strip("¥￥$€£₩ ").replace(",", "")
         if query and not any(query in t.casefold() for t in [category, note, *(a["name"] for a in source + dest)]) and not (
@@ -129,13 +146,14 @@ def reimbursement_list(s, book, p):
             continue
         rows.append(dict(id=c["id"], event=e["id"], book=book, date=e["date"], category=category,
                          note=note, currency=currency, status=current, original=original, expense=expense,
-                         actual=actual, remaining=c["remaining"], sourceAccounts=source, destinationAccounts=dest,
+                         receivedMinor=received, actual=actual, remaining=c["remaining"], sourceAccounts=source, destinationAccounts=dest,
                          receiptEvents=historical_ids + [r["id"] for r in receipts], displayMinor=display,
                          parenMinor=paren, canSettle=current == "pending" and s["settings"].get("claims", True)))
         group = months.setdefault(period, dict(month=period, count=0, pending=0, actual=0,
-                                               unknownActual=0, displayMinor=0, expense=0))
+                                               receivedMinor=0, unknownActual=0, displayMinor=0, expense=0))
         group["count"] += 1
         group["pending"] += c["remaining"]
+        group["receivedMinor"] += received or 0
         group["actual"] += actual or 0
         group["unknownActual"] += current == "settled" and actual is None
         group["displayMinor"] += display

@@ -1,7 +1,7 @@
 import type { Row } from "./store";
 
 export function matchesClaim(row: Row, query: string) {
-  const amounts = [row.original, row.expense, row.remaining, row.actual, row.displayMinor, row.parenMinor]
+  const amounts = [row.original, row.expense, row.remaining, row.actual, row.receivedMinor, row.displayMinor, row.parenMinor]
     .filter(n => n != null).map(n => (n / 100).toFixed(2));
   const names = [...row.sourceAccounts || [], ...row.destinationAccounts || []].map(a => a.name);
   const text = [row.category, row.note, ...names, ...amounts].join(" ").toLocaleLowerCase();
