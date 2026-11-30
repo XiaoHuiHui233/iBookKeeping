@@ -689,6 +689,14 @@ td {
   background: transparent;
   padding-inline: 4px;
 }
+@media (max-width: 767px) {
+  .assets .asset-account-group { padding:0; background:transparent; }
+  .assets .asset-account-group h2 { padding:0 6px; }
+  .assets .asset-account-group .row { min-height:64px; padding:10px 14px; margin:0; background:var(--card); border-radius:0; }
+  .assets .asset-account-group .row:nth-child(2) { border-start-start-radius:20px; border-start-end-radius:20px; }
+  .assets .asset-account-group .row:last-child { border-end-start-radius:20px; border-end-end-radius:20px; }
+  .assets .asset-account-group .badge { border-radius:50%; }
+}
 .assets .account-edit {
   color: var(--muted);
 }
@@ -981,3 +989,11 @@ html[data-large-pad="true"] .rule-pad {min-height:248px;grid-template-rows:repea
 .page .grid button.active:not([data-heat]) :is(.calendar-income,.calendar-expense) {color:inherit}
 .page .grid .calendar-income,.page .grid .calendar-expense,.rule-amount,.reports .totals strong,.reports .ranklabel b:last-child,.reports .donut b,.bookkeeping-number {font-family:var(--amount-font)}
 .inline-entry{position:static;min-width:44px;min-height:44px;touch-action:manipulation}
+
+.asset-organization > header,.asset-folder-dialog header {display:grid;grid-template-columns:1fr auto 1fr;align-items:center}
+.asset-organization > header button,.asset-folder-dialog header button:first-child {justify-self:start}
+.asset-folder-dialog header button:last-child {justify-self:end}
+.asset-folder-dialog {width:min(100%,30rem);box-sizing:border-box;border:0;background:var(--card);color:var(--text);border-radius:16px;padding:1rem}
+.asset-folder-dialog::backdrop {background:rgba(0,0,0,.54)}
+.asset-folder-dialog label {display:grid;gap:.5rem;margin-block:1rem}
+@media(max-width:600px){.asset-folder-dialog {min-height:54dvh;margin:auto auto 0;border-radius:16px 16px 0 0;padding-bottom:max(1rem,env(safe-area-inset-bottom))}}

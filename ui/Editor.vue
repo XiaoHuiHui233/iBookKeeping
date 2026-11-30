@@ -9,9 +9,10 @@ import { phoneSavingTitles, usePhoneSavingsWidth } from "./savingTitles";
 import SavingForm from "./SavingForm.vue";
 import EntrySheet from "./EntrySheet.vue";
 import Icon from "./Icon.vue";
-import {bookAccounts,preferences} from "./assetPreferences";
+import {loanIcons,accountIcon,bookAccounts,preferences} from "./assetPreferences";
+import catalogs from "./bankCatalogs.json";
 import { accountGroups } from "./accountTemplates";
-import { iconForAccount, iconForPlan } from "./iconTokens";
+import { iconForPlan } from "./iconTokens";
 import { randomUUID } from "./uuid";
 import {
   reactive,
@@ -19,6 +20,7 @@ import {
   computed,
   watch,
   onBeforeUnmount,
+  onMounted,
   nextTick,
 } from "vue";
 import {
@@ -139,9 +141,43 @@ const templates = accountGroups.flatMap(group => group.items);
 const selected = ref(templates.find(item => item.kind === f.kind) ?? templates[0]);
 if (props.action === "account" && !f.name) f.name = selected.value.name;
 const accountEditor = ["account", "editAccount"].includes(props.action);
-const formGlyph = computed(() => props.action === "account" ? selected.value.glyph
-  : props.action === "editAccount" ? iconForAccount(f.kind) : iconForPlan(f.kind));
+const subtype = computed(() => props.action === "editAccount" ? f.subtype : selected.value.name);
+const displayFields = reactive<Row>({...props.seed.accountDisplay});
+const openingDebt = ref("");
+watch([displayFields, openingDebt], () => { key.value = randomUUID(); }, {deep:true, flush:"sync"});
+const formGlyph = computed(() => accountEditor && displayFields.icon && ["借出","借入"].includes(f.kind) ? displayFields.icon : props.action === "account" ? selected.value.glyph
+  : props.action === "editAccount" ? accountIcon(f) : iconForPlan(f.kind));
 let pickerScroll = 0;
+const directory = ref(false);
+const search = ref("");
+const bankIndex = ref(-1);
+let bankScroll = 0;
+let defaultName = selected.value.name;
+const groups = computed(() => selected.value.name === "信用卡" ? catalogs.credit : catalogs.savings);
+const filteredBanks = computed(() => {
+  const query = search.value.trim().toLowerCase();
+  let position = 0;
+  return groups.value.map(group => ({
+    title: group.title,
+    rows: group.rows.map(name => ({name, position: position++}))
+      .filter(row => row.name.toLowerCase().includes(query)),
+  })).filter(group => group.rows.length);
+});
+function setDefaultName(name: string) {
+  if (!f.name || f.name === defaultName) f.name = name;
+  defaultName = name;
+}
+function pickBank(row: {name: string; position: number}) {
+  bankScroll = page.value?.scrollTop ?? 0;
+  bankIndex.value = row.position;
+  setDefaultName(row.name);
+  displayFields.bank = row.name;
+  directory.value = false;
+  choosing.value = false;
+}
+function jumpToGroup(index: number) {
+  page.value?.querySelectorAll(".bank-section")[index]?.scrollIntoView({block:"start"});
+}
 const tones: Record<string, string> = {
   钱包: "#ba8546",
   银行: "#527dc1",
@@ -156,7 +192,7 @@ const tones: Record<string, string> = {
 };
 const pageTitle = computed(() =>
   choosing.value
-    ? "选择类型"
+    ? directory.value ? "选择银行" : "选择类型"
     : props.action === "saving"
       ? names[f.kind] + "存钱法"
       : title[props.action],
@@ -168,24 +204,32 @@ const saveLabel = computed(() =>
 );
 function choose(item: typeof templates[number]) {
   pickerScroll = page.value?.scrollTop ?? 0;
-  if (!f.name || f.name === selected.value.name) f.name = item.name;
+  search.value = "";
+  bankIndex.value = -1;
+  bankScroll = 0;
+  setDefaultName(item.name);
   selected.value = item;
   f.kind = item.kind;
+  if (["储蓄卡","信用卡"].includes(item.name)) {
+    directory.value = true;
+    return;
+  }
   choosing.value = false;
 }
 function back() {
   if (props.action === "refund" && saving.value) return;
-  if (props.action === "account" && !choosing.value) choosing.value = true;
-  else emit("close");
+  if (directory.value) directory.value = false;
+  else if (props.action === "account" && !choosing.value) {
+    directory.value = bankIndex.value >= 0;
+    choosing.value = true;
+  } else emit("close");
 }
-watch(choosing, async (value) => {
+watch([choosing, directory], async () => {
   await nextTick();
-  page.value?.scrollTo(0, value ? pickerScroll : 0);
-  const target = value
-    ? page.value?.querySelector<HTMLButtonElement>(
-        '[data-template="' + selected.value.name + '"]',
-      )
-    : backButton.value;
+  page.value?.scrollTo(0, directory.value ? bankScroll : choosing.value ? pickerScroll : 0);
+  const target = directory.value
+    ? page.value?.querySelector<HTMLElement>('[data-position="' + bankIndex.value + '"]') ?? backButton.value
+    : choosing.value ? page.value?.querySelector<HTMLElement>('[data-template="' + selected.value.name + '"]') : backButton.value;
   target?.focus({ preventScroll: true });
 });
 watch(preview, async (value) => {
@@ -201,7 +245,26 @@ function keyboard(event: KeyboardEvent) {
     back();
   }
 }
+// Keep browser Back in the open account flow while preserving its live draft.
+const entryUrl = location.href;
+const historyToken = randomUUID();
+function armHistory() {
+  history.pushState({...history.state, accountEditor: historyToken}, "", entryUrl);
+}
+function browserBack(event: PopStateEvent) {
+  if (location.href !== entryUrl || event.state?.accountEditor === historyToken) return;
+  event.stopImmediatePropagation();
+  if (props.action === "account" && (!choosing.value || directory.value)) armHistory();
+  back();
+}
+onMounted(() => {
+  if (!accountEditor) return;
+  armHistory();
+  window.addEventListener("popstate", browserBack, true);
+});
 onBeforeUnmount(() => {
+  window.removeEventListener("popstate", browserBack, true);
+  if (accountEditor && history.state?.accountEditor === historyToken && location.href === entryUrl) history.back();
   nextTick(() => origin?.focus());
 });
 async function submit() {
@@ -222,6 +285,19 @@ async function submit() {
     }
     const data = { ...f, owner:props.owner } as Row;
     if (action === "account") data.subtype = selected.value.name;
+    if (accountEditor) {
+      const fields: Row = { version: 1 };
+      const keys = [];
+      if (["借出", "借入"].includes(f.kind)) keys.push("icon");
+      if (["储蓄卡", "信用卡"].includes(subtype.value)) keys.push("bank");
+      if (f.kind === "信贷") keys.push("statementDay", "repaymentDay", "reminderTime");
+      if (subtype.value === "贷款") keys.push("loanRate", "repaymentMethod", "loanTerm");
+      for (const field of keys)
+        if (displayFields[field] != null && displayFields[field] !== "") fields[field] = displayFields[field];
+      if (Object.keys(fields).length > 1 || props.seed.accountDisplay) data.accountDisplay = fields;
+      if (action === "account" && f.kind === "信贷")
+        data.amount = openingDebt.value.startsWith("-") ? openingDebt.value.slice(1) : openingDebt.value ? "-" + openingDebt.value : "0";
+    }
     if (action === "refund") delete data.original;
     delete data.operationLabel;
     delete data.revisions;
@@ -264,6 +340,7 @@ async function submit() {
           <h2 id="editor-title">{{ phoneSaving ? phoneSavingTitles[f.kind] : pageTitle }}
             <button v-if="phoneSaving" class="saving-help" type="button" aria-label="计划帮助" @click="planHelp?.showModal()">?</button>
           </h2>
+          <button v-if="choosing" type="button" @click="emit('close')">取消</button>
           <button
             v-if="!choosing"
             class="circle confirm"
@@ -283,7 +360,22 @@ async function submit() {
           <p v-else>从首期金额开始，每期增加设定的递增金额，共 {{ f.kind==='52-week' ? '52 周' : '365 天' }}。</p>
           <button type="button" @click="planHelp?.close()">关闭</button>
         </dialog>
-        <template v-if="choosing">
+        <div v-if="directory" class="bank-directory">
+          <input v-model="search" type="search" aria-label="搜索银行" placeholder="搜索银行" />
+          <p v-if="!filteredBanks.length" role="status">没有找到银行</p>
+          <section v-for="group in filteredBanks" :key="group.title" class="type-group bank-section">
+            <h3>{{ group.title }}</h3>
+            <div class="editor-group">
+              <button v-for="row in group.rows" :key="row.position" class="type-row" :data-bank="row.name" :data-position="row.position" @click="pickBank(row)">
+                <span class="glyph bank-icon"><Icon name="bank" /></span><span>{{ row.name }}</span>
+              </button>
+            </div>
+          </section>
+          <nav v-if="!search.trim()" class="bank-index" aria-label="银行索引">
+            <button v-for="(group,i) in groups" :key="group.title" @click="jumpToGroup(i)">{{ i ? group.title : "🔥" }}</button>
+          </nav>
+        </div>
+        <template v-else-if="choosing">
           <div
             v-for="group in accountGroups"
             :key="group.title"
@@ -341,7 +433,7 @@ async function submit() {
                 :style="{ background: action === 'account' ? selected.color : tones[f.kind] || '#5d7389' }"
                 ><Icon :name="formGlyph"
               /></span>
-              <span v-else>名称</span>
+              <span v-else>名称</span><span v-if="accountEditor">账户名称</span>
               <input
                 v-model.trim="f.name"
                 aria-label="名称"
@@ -349,17 +441,19 @@ async function submit() {
                 required
               />
             </label>
+            <label v-if="accountEditor">账户备注<input v-model="f.note" /></label>
           </div>
           <div class="editor-group">
             <button
               v-if="action === 'account'"
               type="button"
               class="kind-row"
-              @click="choosing = true"
+              @click="back"
             >
               账户类型<span>{{ selected.title }} · {{ selected.name }}　›</span>
             </button>
-            <label v-if="action !== 'book'"
+            <p v-if="accountEditor && displayFields.bank && ['储蓄卡','信用卡'].includes(subtype)">{{ displayFields.bank }}</p>
+            <label v-if="action !== 'book' && !accountEditor"
               >{{ action === "saving" ? "开始日期" : "日期"
               }}<input type="date" v-model="f.date" required
             /></label>
@@ -370,21 +464,36 @@ async function submit() {
                 </option>
               </select></label
             >
+            <label v-if="accountEditor && ['借出','借入'].includes(f.kind)">图标<select v-model="displayFields.icon" aria-label="图标">
+              <option :value="undefined">默认</option><option v-for="(label,key) in loanIcons" :key="key" :value="key">{{ label }}</option>
+            </select></label>
             <label v-if="accountEditor && preferences(f.book).enabled && preferences(f.book).assignBook">归属账本<select v-model="f.assetBook"><option :value="null">所有账本</option><option v-for="b in selectableBooks.filter(b=>action==='account' || b.id===f.book)" :key="b.id" :value="b.id">{{ b.name }}</option></select></label>
+
+            <label v-if="action === 'account' && f.kind === '信贷'">{{ subtype === "贷款" ? "贷款金额" : "欠款" }}<input v-model="openingDebt" inputmode="decimal" pattern="-?[0-9]+([.][0-9]+)?" placeholder="0.00" /></label>
             <label v-if="action === 'account' && f.kind === '信贷'"
               >信用额度<input v-model="f.limit" inputmode="decimal" /><AmountCalculator v-model="f.limit"/></label
             >
+            <template v-if="accountEditor && f.kind === '信贷'">
+              <template v-if="subtype === '贷款'">
+                <label>利率<input v-model.trim="displayFields.loanRate" maxlength="120" /></label>
+                <label>还款方式<input v-model.trim="displayFields.repaymentMethod" maxlength="120" /></label>
+                <label>贷款期<input v-model.trim="displayFields.loanTerm" maxlength="120" /></label>
+              </template>
+              <label v-else>账单日<input v-model.number="displayFields.statementDay" type="number" min="1" max="31" /></label>
+              <label>还款日期<input v-model.number="displayFields.repaymentDay" type="number" min="1" max="31" /></label>
+              <label>提醒时间（仅记录）<input type="time" v-model="displayFields.reminderTime" /></label>
+            </template>
             <label
               v-if="
                 ![
                   'book',
                   'editAccount',
                 ].includes(action) &&
-                !(action === 'saving' && f.kind === 'flexible')
+                !(action === 'account' && f.kind === '信贷') && !(action === 'saving' && f.kind === 'flexible')
               "
               >{{
                 action === "account"
-                  ? "期初余额"
+                  ? f.kind === "借出" || f.kind === "借入" ? f.kind + "金额" : "账户余额"
                   : action === "adjust"
                     ? "调整后余额"
                     : action === "saving"
@@ -402,19 +511,12 @@ async function submit() {
               v-if="
                 ['account', 'saving', 'budget'].includes(action)
               "
-              >币种<select v-model="f.currency">
+              >币种<select aria-label="币种" v-model="f.currency">
                 <option v-for="c in currencies" :key="c" :value="c">{{ currencyLabel(c) }}</option>
               </select></label
             >
-            <label
-              v-if="
-                [
-                  'editAccount',
-                  'account',
-                ].includes(action)
-              "
-              >备注<input v-model="f.note"
-            /></label>
+            <label v-if="action === 'account'">期初日期<input type="date" v-model="f.date" required /></label>
+            <p v-if="action === 'editAccount'">币种 {{ f.currency }}</p>
             <label
               v-if="
                 action === 'saving' && f.kind === 'fixed'
@@ -472,7 +574,7 @@ async function submit() {
             class="editor-group"
           >
             <label
-              ><input type="checkbox" v-model="f.included" />纳入资产统计</label
+              ><input type="checkbox" v-model="f.included" />计入总资产</label
             >
             <label><input type="checkbox" v-model="f.visible" />显示账户</label>
           </div>
@@ -511,6 +613,15 @@ async function submit() {
   >
 </template>
 <style scoped>
+.bank-directory { padding-right: 16px; }
+.bank-directory input { width:100%; }
+.bank-directory .type-row { font-weight:600; }
+.bank-section { background: transparent; padding:0; margin:0; scroll-margin-top:calc(72px + env(safe-area-inset-top)); }
+.bank-icon { background:#527dc1; }
+.bank-index { position:fixed; right:max(1px,calc((100vw - 640px)/2)); top:50%; transform:translateY(-50%); display:grid; max-height:75dvh; overflow:auto; z-index:2; }
+.bank-index button { color:#0091ff; border:0; background:transparent; min-height:0; font-size:11px; line-height:1.2; padding:1px 5px; }
+:global(html[data-theme="dark"]) .bank-section .editor-group { background:#1c1c1c; }
+:global(html[data-theme="dark"]) .bank-section { --line:#2b2b2b; }
 .phone-saving .editor-inner {padding-top:max(40px,env(safe-area-inset-top))}
 .phone-saving .editor-bar {margin-bottom:16px}
 

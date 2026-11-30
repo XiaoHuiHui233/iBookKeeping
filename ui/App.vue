@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { currencyLabel } from "./currencyCatalog";
-import {accountGroup, bookAccounts, preferences, groups as assetGroups, billVisible} from "./assetPreferences";
+import {accountIcon, accountGroup, bookAccounts, preferences, groups as assetGroups, billVisible} from "./assetPreferences";
 import { defineAsyncComponent } from "vue";
 const BillMap = defineAsyncComponent(() => import("./BillMap.vue"));
 import LocationSettings from "./LocationSettings.vue";
@@ -27,7 +27,7 @@ import RuleEditor from "./RuleEditor.vue";
 import "./rules.css";
 import DatabaseFiles from "./DatabaseFiles.vue";
 import BillFiles from "./BillFiles.vue";
-import { iconForAccount, iconForPlan } from "./iconTokens";
+import { iconForPlan } from "./iconTokens";
 import { savingSymbol, phoneSavingTitles, usePhoneSavingsWidth } from "./savingTitles";
 import { readPreference, tablet, writePreference } from "./appearance";
 import { randomUUID } from "./uuid";
@@ -258,7 +258,9 @@ function openCalendar() {
   calendar.value = true;
   window.scrollTo(0, 0);
 }
-function syncLocation() {
+function syncLocation(event?: Event) {
+  if (event?.type === "popstate" && ["account", "editAccount"].includes(editor.value)
+      && route.value === routeFromHash()) return;
   calendar.value = location.hash === "#calendar";
   route.value = routeFromHash();
   menu.value = false;
@@ -320,7 +322,7 @@ async function confirmDeletion() {
 }
 watch([book,profileId,user],()=>{
   detail.value=undefined;
-  if(seed.value.copied){editor.value="";seed.value={};editorGeneration.value++}
+  if(seed.value.copied || ["account","editAccount"].includes(editor.value)){editor.value="";seed.value={};editorGeneration.value++}
 },{flush:"sync"});
 function draftFor(row:Row){
   if (!user.value || !profileId.value || !visibleReceipt(row) || (row.owner != null && row.owner !== profileId.value)) return;
@@ -572,7 +574,7 @@ watch([() => s.events, month, route, currency, user, book], async () => {
 });
 const prefs = computed(()=>preferences(book.value));
 const accounts = computed(() => bookAccounts(book.value)),
-  included = computed(() => accounts.value.filter((a) => a.included && a.currency===currency.value).map((a):Row=>({...a,balance:valuation.value?.balances[a.id] ?? 0}))),
+  included = computed(() => accounts.value.filter((a) => a.included && a.currency===currency.value).map((a):Row=>({...a,balance:valuation.value?.balances?.[a.id] ?? 0}))),
   assets = computed(() =>
     included.value.reduce((a, x) => a + Math.max(0, x.balance), 0),
   ),
@@ -639,10 +641,41 @@ function planned(p: Row) {
       unit * periods + (p.kind === "fixed" ? 0 : Math.round(Number(spec.increment ?? spec.amount) * 100) * periods * (periods - 1) / 2),
   );
 }
-const orderedGroups=computed(()=>{
-  const shown=new Set(accounts.value.filter(a=>a.visible || showHidden.value).map(a=>accountGroup(a.kind)));
-  return [...new Set<string>([...(prefs.value.enabled?prefs.value.groups:assetGroups),...shown])].filter(k=>shown.has(k));
+const assetPanel = ref<"groups" | "archive" | "">("");
+const folderName = ref("");
+const folderDialog = ref<HTMLDialogElement>();
+const organizing = ref(false);
+watch([route, book, profileId], () => {
+  assetPanel.value = "";
+  folderDialog.value?.close();
+  folderName.value = "";
 });
+const archivedIds = computed(() => new Set<number>(prefs.value.archivedAccounts ?? []));
+const folders = computed<Record<string, number[]>>(() => prefs.value.folders ?? {});
+const listedAccounts = computed(() => accounts.value.filter(a => !archivedIds.value.has(a.id)));
+function folderFor(id: number) {
+  return Object.entries(folders.value).find(([, ids]) => ids.includes(id))?.[0];
+}
+async function organize(operation: string, account?: number, name?: string | null) {
+  if (organizing.value) return;
+  organizing.value = true;
+  try {
+    await write("assetPreferences", {book:book.value, owner:profileId.value, changes:{organize:{operation, account, name}}});
+    if (operation === "create") { folderDialog.value?.close(); folderName.value = ""; }
+  } catch (e) { error.value = String(e); }
+  finally { organizing.value = false; }
+}
+function groupFor(account: Row) {
+  return folderFor(account.id) ?? accountGroup(account.kind);
+}
+function orderedGroupNames(rows: Row[]) {
+  const shown = new Set(rows.map(groupFor));
+  const order = prefs.value.enabled ? prefs.value.groups : assetGroups;
+  return [...new Set<string>([...order, ...shown])].filter(name => shown.has(name));
+}
+const orderedGroups = computed(() => orderedGroupNames(listedAccounts.value.filter(a => a.visible || showHidden.value)));
+const archivedAccounts = computed(() => accounts.value.filter(a => archivedIds.value.has(a.id)));
+const archivedGroups = computed(() => orderedGroupNames(archivedAccounts.value));
 const phoneSavingsWidth = usePhoneSavingsWidth();
 const savingMethods: Record<string,string> = {fixed:"定额存钱法", flexible:"灵活存钱法", "52-week":"52周存钱法", "365-day":"365存钱法"};
 function selectMonth(e: Event) {
@@ -1074,7 +1107,7 @@ window.addEventListener("keydown", (e) => {
           <template v-if="settingsSplit || route==='rules'"><button class="round" :aria-label="t('新增周期')" @click="open('rule')"><Icon name="plus"/></button></template>
           <button v-if="tablet && route==='assets' && selectedAccount" @click="open('entry',{account:selectedAccount.id})">记一笔</button>
           <button v-if="!tablet && ledgerPage" class="round" :aria-label="t('更多')" data-menu-trigger aria-haspopup="dialog" :aria-expanded="menu === 'ledger'" @click="toggleMenu('ledger', $event)"><Icon name="more"/></button>
-          <button v-if="route==='savings' && (tablet || phoneSavingsWidth)" class="round" :aria-label="t('更多')" data-menu-trigger aria-haspopup="dialog" :aria-expanded="menu === 'context'" @click="toggleMenu('context', $event)"><Icon name="more"/></button>
+          <button v-if="(route==='assets' && !tablet) || (route==='savings' && (tablet || phoneSavingsWidth))" class="round" :aria-label="t('更多')" data-menu-trigger aria-haspopup="dialog" :aria-expanded="menu === 'context'" @click="toggleMenu('context', $event)"><Icon name="more"/></button>
           <button
             v-if="!ruleBillsPage && !['settings','rules','currencySettings','refundSettings','billImageSettings','accountTemplates','templateList'].includes(route)" class="round avatar"
             :aria-label="t('打开设置')" data-menu-trigger @click="nav('settings')"
@@ -1098,6 +1131,8 @@ window.addEventListener("keydown", (e) => {
       <template v-else-if="menu">
         <div ref="popover" class="popover" role="dialog" :aria-label="t('更多')" :style="menuPosition">
             <template v-if="route === 'assets'">
+              <button @click="assetPanel='groups'; dismissMenu()">分组</button>
+              <button @click="assetPanel='archive'; dismissMenu()">归档</button>
               <button @click="hidden=!hidden">{{ hidden ? "显示" : "遮蔽" }}金额</button>
               <button @click="showHidden=!showHidden">{{ showHidden ? "收起" : "查看" }}隐藏账户</button>
             </template>
@@ -1316,7 +1351,37 @@ window.addEventListener("keydown", (e) => {
         </template>
       </template>
       <template v-else-if="route === 'assets'"
-        ><div class="ipad-split"><div class="ipad-pane"><article class="hero">
+        ><section v-if="assetPanel" class="asset-organization">
+          <header><button @click="assetPanel=''">返回</button><h2>{{ assetPanel === "groups" ? "资产分组" : "归档" }}</h2></header>
+          <template v-if="assetPanel === 'groups'">
+            <button @click="folderDialog?.showModal()">创建分组</button>
+            <dialog ref="folderDialog" class="asset-folder-dialog" aria-labelledby="folder-title" @close="folderName=''">
+            <form @submit.prevent="organize('create', undefined, folderName.trim())">
+              <header><button type="button" @click="folderDialog?.close()">取消</button><h2 id="folder-title">创建新分组</h2><button :disabled="organizing || !folderName.trim()">完成</button></header>
+              <label>分组名称<input v-model="folderName" required maxlength="60" /></label>
+            </form>
+            </dialog>
+            <section v-for="group in new Set([...orderedGroupNames(listedAccounts), ...Object.keys(folders)])" :key="group">
+              <h3>{{ group }}</h3>
+              <div class="row" v-for="a in listedAccounts.filter(account => groupFor(account) === group)" :key="a.id">
+                <label>{{ a.name }}<select :value="folderFor(a.id) ?? ''" :disabled="organizing" @change="organize('move', a.id, ($event.target as HTMLSelectElement).value || null)">
+                  <option value="">{{ accountGroup(a.kind) }}</option>
+                  <option v-for="(_,name) in folders" :key="name">{{ name }}</option>
+                </select></label>
+                <button :disabled="organizing" @click="organize('archive', a.id)">归档</button>
+              </div>
+            </section>
+          </template>
+          <template v-else>
+            <p v-if="!archivedGroups.length">暂无归档账户</p>
+            <section v-for="group in archivedGroups" :key="group">
+              <h3>{{ group }}</h3>
+              <div class="row" v-for="a in archivedAccounts.filter(a => groupFor(a) === group)" :key="a.id">
+                {{ a.name }}<button :disabled="organizing" @click="organize('restore',a.id)">恢复</button>
+              </div>
+            </section>
+          </template>
+        </section><div v-else class="ipad-split"><div class="ipad-pane"><article class="hero">
           <button v-if="tablet" class="asset-more" data-menu-trigger aria-haspopup="dialog" :aria-expanded="menu === 'context'" @click="toggleMenu('context', $event)">更多</button><small>{{ tablet ? "净资产" : "纳入汇总的净资产" }} · {{ currency }}</small><button v-if="tablet" class="asset-eye" :aria-label="hidden?'显示金额':'遮蔽金额'" @click="hidden=!hidden"><Icon name="eye" :size="19"/></button
           ><strong>{{ display(assets - debt) }}</strong>
           <div class="submetrics">
@@ -1327,6 +1392,53 @@ window.addEventListener("keydown", (e) => {
             >
           </div>
         </article>
+        <section
+          class="asset-account-group" :key="k" v-for="k in orderedGroups"
+        >
+          <h2>
+            {{ k }} <span v-if="tablet">({{ listedAccounts.filter(a=>groupFor(a)===k && (a.visible || showHidden)).length }})</span>
+            <small
+              >纳入小计
+              {{
+                display(
+                  included
+                    .filter((a) => !archivedIds.has(a.id) && groupFor(a) === k)
+                    .reduce((n, a) => n + a.balance, 0),
+                )
+              }}</small
+            >
+          </h2>
+          <div
+            class="row"
+            v-for="a in listedAccounts.filter(
+              (a) => groupFor(a) === k && (a.visible || showHidden),
+            )"
+          >
+            <span class="badge blue"
+              ><Icon :name="accountIcon(a)" /></span
+            ><span class="grow"
+              ><button :aria-label="a.name+'详情'" class="account-name" :aria-pressed="accountId===a.id" @click="accountId=a.id">{{ a.name }}</button><small
+                >{{ a.note }} {{ a.included ? "已纳入" : "未纳入" }}</small
+              ><small v-if="credit[a.id]"
+                >欠款 {{ display(credit[a.id].debt,a.currency) }} · {{ month }} 账单
+                {{ display(credit[a.id].statement,a.currency) }} · 可用额度
+                {{
+                  credit[a.id].available === null
+                    ? "未设置"
+                    : display(credit[a.id].available,a.currency)
+                }}</small
+              ></span
+            ><button
+              class="account-edit"
+              :aria-label="'编辑' + a.name"
+              @click="open('editAccount', { ...a })"
+            >
+              <Icon name="edit" :size="16" /></button
+            ><button @click="tablet ? accountId=a.id : open('adjust', { account: a.id, assetScope:true })">
+              {{ display(a.balance, a.currency) }} ›
+            </button>
+          </div>
+        </section>
         <button @click="nav('valuation')">资产设置</button>
         <label>展示币种<select v-model="currency"><option v-for="c in currencies" :key="c" :value="c">{{ currencyLabel(c) }}</option></select></label>
         <button @click="nav('currencySettings')">货币和汇率</button>
@@ -1366,54 +1478,17 @@ window.addEventListener("keydown", (e) => {
                 : "读取中"
           }}
         </p>
-        <section
-          v-for="k in orderedGroups"
-        >
-          <h2>
-            {{ k }} <span v-if="tablet">({{ accounts.filter(a=>accountGroup(a.kind)===k && (a.visible || showHidden)).length }})</span>
-            <small
-              >纳入小计
-              {{
-                display(
-                  included
-                    .filter((a) => accountGroup(a.kind) === k)
-                    .reduce((n, a) => n + a.balance, 0),
-                )
-              }}</small
-            >
-          </h2>
-          <div
-            class="row"
-            v-for="a in accounts.filter(
-              (a) => accountGroup(a.kind) === k && (a.visible || showHidden),
-            )"
-          >
-            <span class="badge blue"
-              ><Icon :name="iconForAccount(a.name + a.kind)" /></span
-            ><span class="grow"
-              ><button :aria-label="a.name+'详情'" class="account-name" :aria-pressed="accountId===a.id" @click="accountId=a.id">{{ a.name }}</button><small
-                >{{ a.note }} {{ a.included ? "已纳入" : "未纳入" }}</small
-              ><small v-if="credit[a.id]"
-                >欠款 {{ display(credit[a.id].debt,a.currency) }} · {{ month }} 账单
-                {{ display(credit[a.id].statement,a.currency) }} · 可用额度
-                {{
-                  credit[a.id].available === null
-                    ? "未设置"
-                    : display(credit[a.id].available,a.currency)
-                }}</small
-              ></span
-            ><button
-              class="account-edit"
-              :aria-label="'编辑' + a.name"
-              @click="open('editAccount', { ...a })"
-            >
-              <Icon name="edit" :size="16" /></button
-            ><button @click="tablet ? accountId=a.id : open('adjust', { account: a.id, assetScope:true })">
-              {{ display(a.balance, a.currency) }} ›
-            </button>
-          </div>
-        </section></div><div v-if="tablet || selectedAccount" class="ipad-pane account-flow" :key="selectedAccount?.id">
+        </div><div v-if="tablet || selectedAccount" class="ipad-pane account-flow" :key="selectedAccount?.id">
           <template v-if="selectedAccount"><section class="hero"><small>{{ selectedAccount.name }} · 当前余额 · {{ selectedAccount.currency }}</small><strong>{{ display(selectedAccount.balance, selectedAccount.currency) }}</strong>
+          <p v-if="selectedAccount.subtype">{{ selectedAccount.subtype }} {{ selectedAccount.accountDisplay?.bank }}</p>
+          <p v-if="selectedAccount.note">{{ selectedAccount.note }}</p>
+          <p v-if="selectedAccount.accountDisplay?.statementDay">账单日 {{ selectedAccount.accountDisplay.statementDay }}</p>
+          <p v-if="selectedAccount.accountDisplay?.reminderTime">提醒时间（仅记录） {{ selectedAccount.accountDisplay.reminderTime }}</p>
+          <p v-if="selectedAccount.accountDisplay?.repaymentDay">还款日期 {{ selectedAccount.accountDisplay.repaymentDay }}</p>
+          <p v-if="credit[selectedAccount.id]?.available != null">可用额度 {{ display(credit[selectedAccount.id].available, selectedAccount.currency) }}</p>
+          <p v-if="selectedAccount.accountDisplay?.loanRate">利率 {{ selectedAccount.accountDisplay.loanRate }}</p>
+          <p v-if="selectedAccount.accountDisplay?.repaymentMethod">还款方式 {{ selectedAccount.accountDisplay.repaymentMethod }}</p>
+          <p v-if="selectedAccount.accountDisplay?.loanTerm">贷款期 {{ selectedAccount.accountDisplay.loanTerm }}</p>
           <button v-if="selectedAccount.kind==='信贷' && prefs.enabled && prefs.repayment && (selectedAccount.visible || prefs.chooseHidden)" @click="open('entry',{repayTo:selectedAccount.id})">本期还款</button>
           <button @click="open('adjust',{account:selectedAccount.id,assetScope:true})">调整余额</button></section>
           <section v-for="(rows,m,index) in accountFlows" :key="m"><details :open="index===0"><summary>{{ m }} · {{ rows.length }} 笔

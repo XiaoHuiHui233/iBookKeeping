@@ -1,7 +1,7 @@
 **
-!dist/assets/BillMap-CVl0P7Bs.js
-!dist/assets/index-my3LI4QS.css
-!dist/assets/index-gX7O0NDl.js
+!dist/assets/BillMap-AXN39Ndn.js
+!dist/assets/index-CWisP7Do.css
+!dist/assets/index-Dv7XSEgx.js
 !dist/assets/world-land-D8MPixL-.svg
 !dist/category-art/color/三明治.png
 !dist/category-art/color/元宵.png
@@ -6125,6 +6125,7 @@
 !ui/TagManagement.vue
 !ui/TransactionTemplates.vue
 !ui/template-settings.css
+!ui/bankCatalogs.json
 !ui/accountTemplates.ts
 !ui/amount.ts
 !ui/appBase.ts
