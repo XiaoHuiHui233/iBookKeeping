@@ -1,9 +1,10 @@
 <script setup lang="ts">
+import AccountBadge from "./AccountBadge.vue";
 import SavingForm from "./SavingForm.vue";
 import { fmt as currencyAmount } from "./store";
 import { archiveCards, archiveKinds, archivePeriods, chineseDate, type ArchiveCard } from "./savingTitles";
 import { describe, currencyLabel } from "./currencyCatalog";
-import {accountIcon, accountGroup, bookAccounts, preferences, groups as assetGroups, billVisible} from "./assetPreferences";
+import { accountGroup, bookAccounts, preferences, groups as assetGroups, billVisible} from "./assetPreferences";
 import { defineAsyncComponent } from "vue";
 const BillMap = defineAsyncComponent(() => import("./BillMap.vue"));
 import LocationSettings from "./LocationSettings.vue";
@@ -1543,9 +1544,7 @@ window.addEventListener("keydown", (e) => {
               (a) => groupFor(a) === k && (a.visible || showHidden),
             )"
           >
-            <span class="badge blue"
-              ><Icon :name="accountIcon(a)" /></span
-            ><span class="grow"
+            <AccountBadge :account="a" /><span class="grow"
               ><button :aria-label="a.name+'详情'" class="account-name" :aria-pressed="accountId===a.id" @click="accountId=a.id">{{ a.name }}</button><small
                 >{{ a.note }} {{ a.included ? "已纳入" : "未纳入" }}</small
               ><small v-if="credit[a.id]"
@@ -1608,7 +1607,7 @@ window.addEventListener("keydown", (e) => {
           }}
         </p>
         </div><div v-if="tablet || selectedAccount" class="ipad-pane account-flow" :key="selectedAccount?.id">
-          <template v-if="selectedAccount"><section class="hero"><small>{{ selectedAccount.name }} · 当前余额 · {{ selectedAccount.currency }}</small><strong>{{ display(selectedAccount.balance, selectedAccount.currency) }}</strong>
+          <template v-if="selectedAccount"><section class="hero"><AccountBadge :account="selectedAccount" /><small>{{ selectedAccount.name }} · 当前余额 · {{ selectedAccount.currency }}</small><strong>{{ display(selectedAccount.balance, selectedAccount.currency) }}</strong>
           <p v-if="selectedAccount.subtype">{{ selectedAccount.subtype }} {{ selectedAccount.accountDisplay?.bank }}</p>
           <p v-if="selectedAccount.note">{{ selectedAccount.note }}</p>
           <p v-if="selectedAccount.accountDisplay?.statementDay">账单日 {{ selectedAccount.accountDisplay.statementDay }}</p>

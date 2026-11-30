@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import AccountBadge from "./AccountBadge.vue";
 import { useFormSurface } from "./surfaces/useFormSurface";
 import AmountCalculator from "./AmountCalculator.vue";
 import { billClock } from "./store";
@@ -9,7 +10,7 @@ import { phoneSavingTitles, usePhoneSavingsWidth } from "./savingTitles";
 import SavingForm from "./SavingForm.vue";
 import EntrySheet from "./EntrySheet.vue";
 import Icon from "./Icon.vue";
-import {loanIcons,accountIcon,bookAccounts,preferences} from "./assetPreferences";
+import {loanIcons,bookAccounts,preferences} from "./assetPreferences";
 import catalogs from "./bankCatalogs.json";
 import { accountGroups } from "./accountTemplates";
 import { iconForPlan } from "./iconTokens";
@@ -143,10 +144,11 @@ if (props.action === "account" && !f.name) f.name = selected.value.name;
 const accountEditor = ["account", "editAccount"].includes(props.action);
 const subtype = computed(() => props.action === "editAccount" ? f.subtype : selected.value.name);
 const displayFields = reactive<Row>({...props.seed.accountDisplay});
+// The creation wizard retains drafts when the user revisits another preset.
+const formDisplay = computed(() => props.action === "editAccount" || ["借入","借出"].includes(f.kind)
+  ? displayFields : { bank: displayFields.bank });
 const openingDebt = ref("");
 watch([displayFields, openingDebt], () => { key.value = randomUUID(); }, {deep:true, flush:"sync"});
-const formGlyph = computed(() => accountEditor && displayFields.icon && ["借出","借入"].includes(f.kind) ? displayFields.icon : props.action === "account" ? selected.value.glyph
-  : props.action === "editAccount" ? accountIcon(f) : iconForPlan(f.kind));
 let pickerScroll = 0;
 const directory = ref(false);
 const search = ref("");
@@ -192,7 +194,7 @@ const tones: Record<string, string> = {
 };
 const pageTitle = computed(() =>
   choosing.value
-    ? directory.value ? "选择银行" : "选择类型"
+    ? directory.value ? selected.value.name : "选择类型"
     : props.action === "saving"
       ? names[f.kind] + "存钱法"
       : title[props.action],
@@ -367,7 +369,7 @@ async function submit() {
             <h3>{{ group.title }}</h3>
             <div class="editor-group">
               <button v-for="row in group.rows" :key="row.position" class="type-row" :data-bank="row.name" :data-position="row.position" @click="pickBank(row)">
-                <span class="glyph bank-icon"><Icon name="bank" /></span><span>{{ row.name }}</span>
+                <AccountBadge :bank="row.name" /><span>{{ row.name }}</span>
               </button>
             </div>
           </section>
@@ -391,10 +393,8 @@ async function submit() {
                 :data-template="item.name"
                 @click="choose(item)"
               >
-                <span class="glyph" :style="{ background: item.color }"
-                  ><Icon :name="item.glyph"
-                /></span>
-                <span>{{ item.name }}</span><Icon name="right" :size="15" />
+                <AccountBadge :account="{ kind:item.kind, subtype:item.name }" />
+                <span>{{ item.name }}</span>
               </button>
             </div>
           </div>
@@ -427,11 +427,12 @@ async function submit() {
             class="editor-group"
           >
             <label class="name-row">
+              <AccountBadge v-if="accountEditor" :account="{ kind:f.kind, subtype, accountDisplay:formDisplay }" />
               <span
-                v-if="(accountEditor || tones[f.kind]) && action !== 'book'"
+                v-else-if="tones[f.kind] && action !== 'book'"
                 class="glyph"
-                :style="{ background: action === 'account' ? selected.color : tones[f.kind] || '#5d7389' }"
-                ><Icon :name="formGlyph"
+                :style="{ background: tones[f.kind] }"
+                ><Icon :name="iconForPlan(f.kind)"
               /></span>
               <span v-else>名称</span><span v-if="accountEditor">账户名称</span>
               <input
@@ -615,10 +616,9 @@ async function submit() {
 <style scoped>
 .bank-directory { padding-right: 16px; }
 .bank-directory input { width:100%; }
-.bank-directory .type-row { font-weight:600; }
 .bank-section { background: transparent; padding:0; margin:0; scroll-margin-top:calc(72px + env(safe-area-inset-top)); }
-.bank-icon { background:#527dc1; }
-.bank-index { position:fixed; right:max(1px,calc((100vw - 640px)/2)); top:50%; transform:translateY(-50%); display:grid; max-height:75dvh; overflow:auto; z-index:2; }
+
+.bank-index { position:fixed; right:max(8px,calc((100vw - 640px)/2)); top:50%; transform:translateY(-50%); display:grid; max-height:75dvh; overflow:auto; z-index:2; }
 .bank-index button { color:#0091ff; border:0; background:transparent; min-height:0; font-size:11px; line-height:1.2; padding:1px 5px; }
 :global(html[data-theme="dark"]) .bank-section .editor-group { background:#1c1c1c; }
 :global(html[data-theme="dark"]) .bank-section { --line:#2b2b2b; }
@@ -683,15 +683,17 @@ async function submit() {
   justify-self: end;
 }
 .account-editor .editor-inner {
-  padding-inline: max(16px, env(safe-area-inset-left)) max(16px, env(safe-area-inset-right));
+  padding-inline: max(18px, env(safe-area-inset-left)) max(18px, env(safe-area-inset-right));
 }
+.account-editor .editor-bar > button { white-space:nowrap; padding-inline:0; }
 .account-editor .editor-bar { padding-top: calc(14px + env(safe-area-inset-top)); }
 .account-editor form .editor-group { margin: 20px 0; }
 .account-editor .editor-group .type-row { min-height: 60px; scroll-margin-top: calc(70px + env(safe-area-inset-top)); }
+.account-editor .editor-group .type-row { gap:10px; font-weight:600; }
 .account-editor .type-row:last-child { border-bottom: 0; }
 .account-editor .type-row:focus-visible { outline: 2px solid var(--blue); outline-offset: -3px; }
 .type-group h3 {
-  margin: 18px 12px 7px;
+  margin: 18px 0 9px;
   color: var(--muted, #999);
   font-size: 13px;
   font-weight: 500;
@@ -706,6 +708,7 @@ async function submit() {
   overflow: hidden;
 }
 .type-group .editor-group {
+  border-radius:30px; padding-right:0;
   margin-top: 0;
 }
 .editor-group > label,

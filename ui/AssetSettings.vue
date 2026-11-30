@@ -1,10 +1,9 @@
 <script setup lang="ts">
+import AccountBadge from "./AccountBadge.vue";
 import { computed, ref, watch, nextTick } from "vue";
 import { api, book, month, fmt, write, type Row } from "./store";
 import {
   accountGroup,
-  accountIcon,
-  accountTemplate,
   bookAccounts,
   groups,
   preferences,
@@ -275,12 +274,7 @@ function drop(e: PointerEvent, from: number) {
           :disabled="sheet && (saving || !prefs.enabled)"
           @click="sheet && choose(a.id)"
         >
-          <span
-            v-if="!groupSort"
-            class="badge"
-            :style="{ background: accountTemplate(a)?.color || 'var(--blue)' }"
-            ><Icon :name="accountIcon(a)"
-          /></span>
+          <AccountBadge v-if="!groupSort" :account="a" />
           <span class="name"
             >{{ a.name
             }}<small v-if="!groupSort">{{ a.subtype || a.kind }}</small></span

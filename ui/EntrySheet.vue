@@ -24,6 +24,7 @@ import { draftTransferTitle } from "./store";
 import {available, catalog, categoryLabel} from './categoryCatalog'
 import EntryCategories from "./EntryCategories.vue";
 import Icon from "./Icon.vue";
+import AccountBadge from "./AccountBadge.vue";
 import EntryPicker from "./EntryPicker.vue";
 import "./entry.css";
 import {book as activeBook} from "./store";
@@ -48,6 +49,9 @@ if (!prefilled) {
 }
 const source = ref<number|undefined>(prefilled ? seed.account : undefined),
   target = ref<number|undefined>(prefilled ? seed.to : seed.repayTo);
+const selectedAccount = computed(() => s.accounts.find(a => a.id === f.account));
+const outgoingAccount = computed(() => s.accounts.find(a => a.id === source.value));
+const incomingAccount = computed(() => s.accounts.find(a => a.id === target.value));
 const moneySymbol = computed(() => {
   const account = mode.value === "transfer" ? source.value : f.account;
   const code = s.accounts.find(a => a.id === account)?.currency || f.currency;
@@ -548,14 +552,14 @@ async function save(again: boolean) {
         <template v-else
           ><div class="entry-transfer">
             <label
-              ><button aria-label="转出账户" @click="openPanel('转出账户')">{{s.accounts.find(a=>a.id===source)?.name || '请选择转出账户'}}</button></label
+              ><button aria-label="转出账户" @click="openPanel('转出账户')"><AccountBadge v-if="outgoingAccount" :account="outgoingAccount" />{{outgoingAccount?.name || '请选择转出账户'}}</button></label
             ><button
               aria-label="交换账户"
               @click="[source, target] = [target, source]"
             >
               <span aria-hidden="true">⇅</span></button
             ><label
-              ><button aria-label="转入账户" @click="openPanel('转入账户')">{{s.accounts.find(a=>a.id===target)?.name || '请选择转入账户'}}</button></label
+              ><button aria-label="转入账户" @click="openPanel('转入账户')"><AccountBadge v-if="incomingAccount" :account="incomingAccount" />{{incomingAccount?.name || '请选择转入账户'}}</button></label
             >
           </div>
           <output>{{ transferTitle }}</output>
@@ -575,9 +579,10 @@ async function save(again: boolean) {
           @click="openPanel(chip)"
           :aria-label="chip"
         >
-          <Icon :name="chipIcons[chip]" :size="15" />{{
+          <AccountBadge v-if="chip === '账户' && selectedAccount" :account="selectedAccount" />
+          <Icon v-else :name="chipIcons[chip]" :size="15" />{{
             chip === "账户"
-              ? s.accounts.find((a) => a.id === f.account)?.name || "无账户"
+              ? selectedAccount?.name || "无账户"
               : chip
           }}<span
             v-if="
