@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { eventCategoryLabel } from "./categoryCatalog";
 import { billFlow } from "./appearanceOptions";
 import { prefs as devicePrefs } from "./deviceAppearance";
 import { tablet } from "./appearance";
@@ -110,7 +111,7 @@ const actions = [
     >
       <LedgerCategory :event="event" :note-first="prefs.notesFirst && !!event.note?.trim()" v-slot="{title}">
         <small>{{
-          [showDateAndCurrency && event.date, billClock(event.time), prefs.notesFirst && event.note?.trim() ? title : event.note]
+          [showDateAndCurrency && event.date, billClock(event.time), event.isReimbursementReceipt && eventCategoryLabel(event), prefs.notesFirst && event.note?.trim() ? title : event.note]
             .filter(Boolean)
             .join(" · ")
         }}</small>
@@ -134,7 +135,7 @@ const actions = [
         <small>{{ event.postings.length ? acct(event.postings[0][0]) : "无账户" }}</small>
       </span>
     </button>
-    <div class="swipe-actions" :style="{width:width+'px'}" :inert="!active || drag !== undefined">
+    <div class="swipe-actions" :class="{'receipt-actions':event.isReimbursementReceipt || event.kind==='receipt'}" :style="{width:width+'px'}" :inert="!active || drag !== undefined">
       <button
         v-for="a in (event.isReimbursementReceipt || event.kind === 'receipt' ? [actions[2]] : actions)"
         :key="a.key"
@@ -228,6 +229,8 @@ const actions = [
   .correct svg { background:#444 }
   .deleteEntry svg { background:#eb544d }
 }
+.receipt-actions button {color:var(--muted)}
+.receipt-actions .deleteEntry svg {width:52px;height:36px;border-radius:22px;padding:8px;background:#eb544d}
 @media (prefers-reduced-motion: reduce) {
   .row {
     transition: none;
