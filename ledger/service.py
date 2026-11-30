@@ -486,7 +486,7 @@ def apply(user, action, p, key, *, executed_at=None, replay=False, calendar_vers
     # Python compares 0/1 equal to False/True during idempotency checks.
     if action in ("rule", "editRule") and not replay and "reimbursable" in p:
         require(type(p["reimbursable"]) is bool, "是否报销须为开关值")
-    if action in ("tag", "categoryMerge", "manageBudget", "assetPreferences", "currencyPrefs", "marketRates") and not replay:
+    if action in ("tag", "categoryMerge", "manageBudget", "assetPreferences", "currencyPrefs", "marketRates", "editArchivedSaving") and not replay:
         require(type(p.get("owner")) is int and p["owner"] == user.pk, "登录账户已切换")
     if action in ("claim", "settle", "settings", "expense", "rule", "editRule") and not replay and "owner" in p:
         require(type(p["owner"]) is int and p["owner"] == user.pk, "登录账户已切换")
@@ -538,7 +538,7 @@ def apply(user, action, p, key, *, executed_at=None, replay=False, calendar_vers
         expected = proof(user, s, key, p)
         if replay and not (isinstance(history_proof, str) and constant_time_compare(expected, history_proof)):
             require(approved_replay(ledger, s, key, p), "历史报销签名或批准批次不符")
-    if prior and (action in ("assetPreferences", "importArchivedSavings", RESUME) or action in installment_actions):
+    if prior and (action in ("assetPreferences", "editArchivedSaving", "importArchivedSavings", RESUME) or action in installment_actions):
         import json
         require(prior.action == action and json.dumps(prior.payload, sort_keys=True) == json.dumps(p, sort_keys=True),
                 "请求编号已用于不同操作")

@@ -3,9 +3,9 @@ import { computed, nextTick, ref } from "vue";
 import Icon from "./Icon.vue";
 import SavingIconPicker from "./SavingIconPicker.vue";
 import CategorySymbol from "./CategorySymbol.vue";
-import { savingSymbol } from "./savingTitles";
+import { archivePeriods, savingSymbol } from "./savingTitles";
 import { iconForPlan } from "./iconTokens";
-import { describe } from "./currencyCatalog";
+import { describe, currencyLabel } from "./currencyCatalog";
 import { fractionDigits, s, type Row } from "./store";
 import RuleAmountSheet from "./RuleAmountSheet.vue";
 import RuleCurrencySheet from "./RuleCurrencySheet.vue";
@@ -14,7 +14,7 @@ import ChoiceDialog from "./surfaces/ChoiceDialog.vue";
 import FieldSheet from "./surfaces/FieldSheet.vue";
 import type { ChoiceDialogHandle } from "./surfaces/dialog";
 
-const { f, owner } = defineProps<{ f: Row; owner: number }>();
+const { f, owner } = defineProps<{ f: Row; owner: number; archived?: boolean }>();
 const units: Record<string, string> = {
   day: "天",
   week: "周",
@@ -34,6 +34,24 @@ const amountTitles = computed<Record<string, string>>(() => ({
   increment: "递增金额",
   amount: f.kind === "fixed" ? "每" + cadence.value + "存钱" : "首期金额",
 }));
+const archivedFields = computed(() => {
+  const period = f.kind === "52-week" ? "week" : f.kind === "365-day" ? "day" : f.period;
+  const count = f.kind === "52-week" ? 52 : f.kind === "365-day" ? 365 : f.count;
+  const transfer = "sourceRecordTransfer" in f ? f.sourceRecordTransfer : f.recordTransfer;
+  const fields = [
+    ["开始时间", [f.date, f.time].filter(Boolean).join(" ")],
+    ["结束时间", [f.end, f.endClock].filter(Boolean).join(" ")],
+    ["起始金额", f.initial], ["目标金额", f.target],
+  ];
+  if (f.kind !== "flexible") {
+    fields.push(["计划周期", archivePeriods[period]], ["持续时长", count == null ? undefined : count + (units[period] || "期")],
+      [amountTitles.value.amount, f.amount]);
+    if (f.kind !== "fixed") fields.push(["递增金额", f.increment ?? f.amount]);
+  }
+  fields.push(["货币单位", currencyLabel(f.currency)]);
+  if (transfer != null) fields.push(["打卡后记录转账", transfer ? "开启" : "关闭"]);
+  return fields.filter(([, value]) => value != null && value !== "");
+});
 function currencyChanged(code: string) {
   if (code === f.currency) return;
   f.currency = code;
@@ -114,7 +132,7 @@ defineExpose({ validate });
         type="button"
         class="plan-icon"
         aria-label="选择计划图标"
-        @click="icons?.open($event.currentTarget as HTMLElement)"
+        @click="archived ? sheet = 'icons' : icons?.open($event.currentTarget as HTMLElement)"
       >
         <img v-if="f.iconImage?.startsWith('data:image/png;base64,')" :src="f.iconImage" alt="" />
         <CategorySymbol v-else-if="symbol" :row="symbol" path="" />
@@ -138,6 +156,13 @@ defineExpose({ validate });
       />
     </div>
     <p v-if="imageError" role="alert">{{ imageError }}</p>
+    <template v-if="archived">
+      <p>仅名称和图标可编辑</p>
+      <div class="plan-group">
+        <label v-for="[key, value] in archivedFields" :key="key">{{ key }}<span>{{ value }}</span></label>
+      </div>
+    </template>
+    <template v-else>
     <div class="plan-group">
       <button type="button" @click="sheet = 'start'">
         开始时间<span
@@ -238,6 +263,7 @@ defineExpose({ validate });
         </template>
       </template>
     </div>
+    </template>
     <Teleport to="body">
       <ChoiceDialog
         ref="icons"

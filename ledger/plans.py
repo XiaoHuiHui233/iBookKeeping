@@ -476,6 +476,27 @@ def workflow(s, action, p, stamp=None):
         return post_settlement(s, c, e, p, n, p.get("close", False))
     if action == "saving":
         return saving(s, p)
+    if action == "editArchivedSaving":
+        require(s["settings"].get("savingsEnabled", True), "存钱功能已关闭")
+        require(p.keys() == {"owner", "book", "id", "changes"} and
+                all(type(p[k]) is int for k in ("owner", "book", "id")), "归档编辑范围无效")
+        plan = lookup(s["savings"], p["id"])
+        lookup(s["books"], p["book"])
+        require(s["settings"].get("multiBookEnabled") or s["books"][0]["id"] == p["book"], "账本不可用")
+        params = plan["parameters"]
+        require(plan["archived"] and params.get("book") == p["book"], "归档计划范围不符")
+        changes = p["changes"]
+        require(isinstance(changes, dict) and changes and changes.keys() <= {"name", "icon", "iconColor"}, "归档编辑字段无效")
+        if "name" in changes:
+            require(isinstance(changes["name"], str) and changes["name"].strip(), "计划名称无效")
+        if "icon" in changes or "iconColor" in changes:
+            from .category_files import valid_icon
+            require((valid_icon(changes.get("icon")) or changes.get("icon") in ("legacy:coins", "legacy:drop")) and isinstance(changes.get("iconColor"), str)
+                    and re.fullmatch(r"#[0-9a-fA-F]{6}", changes["iconColor"]), "计划图标无效")
+            params.pop("iconImage", None)
+        params.update(changes)
+        plan["name"] = params["name"]
+        return plan
     if action == "checkin":
         plan = lookup(s["savings"], p["id"])
         n = money(p["amount"], currency=plan["currency"])

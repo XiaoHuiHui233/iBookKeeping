@@ -174,7 +174,7 @@ export async function write(
   key: string = randomUUID(),
 ) {
   const result = await api("write", { action, data, key });
-  await reload(false, (action === "settings" && (data.location || data.timePreferences)) || data.multiBookEnabled !== undefined || data.savingsEnabled !== undefined || data.statistics || ["assetPreferences","deleteTemplate","saveTemplate","postTemplate"].includes(action) || action==="currencyPrefs" || action==="exchangeRate" || action==="manageBudget" || action==="tag" || data.tagVersion ? data.owner : undefined);
+  await reload(false, (action === "settings" && (data.location || data.timePreferences)) || data.multiBookEnabled !== undefined || data.savingsEnabled !== undefined || data.statistics || ["editArchivedSaving","assetPreferences","deleteTemplate","saveTemplate","postTemplate"].includes(action) || action==="currencyPrefs" || action==="exchangeRate" || action==="manageBudget" || action==="tag" || data.tagVersion ? data.owner : undefined);
   return result;
 }
 export function download(data: unknown, name: string, indent = 2) {

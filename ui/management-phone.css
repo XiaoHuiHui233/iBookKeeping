@@ -96,3 +96,60 @@
     margin-top: 18px;
   }
 }
+
+.saving-archive {
+  position: fixed; inset: 0; overflow-y: auto; overscroll-behavior: contain;
+  padding: env(safe-area-inset-top) 16px calc(28px + env(safe-area-inset-bottom));
+  background: #111; color: #eee; color-scheme: dark;
+}
+.saving-archive > *:not(dialog) { max-width: 720px; margin-inline: auto; }
+.saving-archive .archive-bar {
+  position: sticky; top: 0; z-index: 1; height: 92px; margin-bottom: 31px;
+  display: grid; grid-template-columns: 44px 1fr 44px; align-items: center;
+  background: #111; padding: 0; border: 0;
+}
+.archive-bar button { border: 0; border-radius: 50%; background: #282828; color: white; width: 44px; height: 44px; padding: 0; font-size: 27px; }
+.archive-bar h1 { text-align: center; font-size: 19px; margin: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.archive-group { overflow: hidden; border-radius: 26px; background: #1c1c1c; }
+.saving-archive .archive-summary {
+  display: flex; flex-direction: column; justify-content: center; gap: 4px; position: relative;
+  width: 100%; min-height: 190px; margin: 0; padding: 12px 30px 12px 18px; box-sizing: border-box;
+  border: none; border-radius: 0; text-align: left; background: transparent; color: #aaa; font-size: 13px;
+}
+.archive-summary + .archive-summary::before { content: ''; position: absolute; inset: 0 14px auto; border-top: 1px solid #333; }
+.archive-top { display: flex; align-items: center; gap: 9px; }
+.archive-heading { min-width: 0; }
+.archive-title { display: flex; align-items: center; gap: 5px; }
+.archive-top b { color: #fafafa; font-size: 17px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.archive-icon { display: grid; place-items: center; width: 35px; height: 35px; flex: none; border-radius: 50%; overflow: hidden; background: #414141; }
+.archive-icon img,.archive-icon .category-symbol { width: 100%; height: 100%; object-fit: cover; }
+.archive-pills { display: flex; flex: none; white-space: nowrap; gap: 4px; }
+.archive-pills small,.archive-more { background: #343434; color: #ccc; padding: 1px 6px; border-radius: 12px; font-size: 10px; }
+.archive-more { margin-left: auto; padding: 4px 11px; font-size: 13px; }
+.archive-metrics { width: max-content; min-width: min(221px,100%); max-width: 100%; }
+.archive-tile { margin-block: 4px; padding: 8px 10px; border-radius: 9px; display: grid; grid-template-columns: 1fr 1fr; background: #272727; font-size: 12px; }
+.archive-tile span + span { padding-left: 12px; border-left: 1px solid #444; }
+.archive-tile strong { display: block; font-size: 17px; color: #eee; }
+.archive-progress { display: flex; align-items: center; gap: 6px; font-size: 11.5px; }
+.archive-progress i { height: 10px; flex: 1; border-radius: 6px; background: #393939; overflow: hidden; }
+.archive-progress u { display: block; height: 100%; background: #2ccd59; }
+.archive-chevron { position: absolute; right: 11px; top: 50%; transform: translateY(-50%); font-size: 22px; }
+.archive-empty { text-align: center; color: #999; }
+.saving-archive h2 { font-size: 18px; }
+.archive-slots { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 12px; }
+.archive-slots button { display: grid; grid-template-columns: minmax(0,1fr) 20px; align-content: center; gap: 3px 8px; height: 68px; padding: 8px 14px; text-align: left; border: none; border-radius: 16px; background: #222; color: #eee; }
+.archive-slots b { font-size: 17.5px; font-weight: 400; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.archive-slots small { grid-column: 1; color: #aaa; }
+.archive-slots i { grid-column: 2; grid-row: 1 / 3; align-self: center; display: grid; place-items: center; box-sizing: border-box; width: 20px; height: 20px; border: 2px solid #666; border-radius: 50%; font-style: normal; }
+.archive-slots i.checked { color: #58a6ff; border-color: currentColor; }
+.archive-dialog { background: #272727; color: white; border: 0; border-radius: 16px; width: min(86vw,360px); padding: 20px; text-align: center; }
+.archive-dialog button { display: block; width: 100%; margin-top: 8px; }
+.archive-tile span::before { content: ''; display: inline-block; width: 7px; height: 7px; border-radius: 50%; margin-right: 5px; background: #f1c64a; }
+.archive-tile span + span::before { background: #999; }
+.saving-archive > h2 { margin-block: 22px 12px; }
+.saving-archive .archive-more { min-height: 28px; }
+.saving-archive .plan-group label { justify-content: space-between; }
+
+.archive-bar button[form="archive-form"] { background: #007aff; }
+.archive-group:has(article.archive-summary) { border-radius: 30px; background: #191919; }
+.archive-info { color: #aaa; font-size: 13px; }
