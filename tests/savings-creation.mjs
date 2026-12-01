@@ -35,6 +35,7 @@ if (process.argv.includes("--icons-unit")) {
 const browser = await chromium.launch({ executablePath: process.env.REPORT_CHROMIUM });
 try {
   const page = await browser.newPage({
+      locale: "zh-CN",
     viewport: { width: 393, height: 852 }, hasTouch: true, serviceWorkers: "block",
   });
   const responses = {

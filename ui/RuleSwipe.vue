@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, ref } from "vue";
+import { phone } from "./appearance";
 const props = defineProps<{
   compact?: boolean;
   installment?: boolean;
@@ -28,7 +29,13 @@ const emit = defineEmits<{
 }>();
 const front = ref<HTMLButtonElement>();
 const directional = computed(() => props.installment || props.templateRow);
-const distance = props.templateRow ? 132 : props.installment ? 180 : props.compact ? 112 : 224;
+const distance = computed(() => {
+  if (props.templateRow) return 132;
+  if (!props.installment) return props.compact ? 112 : 224;
+  if (!phone.value) return 180;
+  const standardActions = props.linksOnly ? 0 : props.hideEditDelete ? 1 : 3;
+  return standardActions * 60 + (props.links ? 80 : 0);
+});
 const offset = ref<number>();
 let gesture: { id: number; x: number; y: number; open: boolean } | undefined;
 let swallow = false;
@@ -56,10 +63,10 @@ function move(e: PointerEvent) {
     emit("reveal", true);
   }
   offset.value = Math.min(
-    distance,
+    distance.value,
     Math.max(
       0,
-      gesture.open ? distance - dx : directional.value ? -dx : Math.abs(dx),
+      gesture.open ? distance.value - dx : directional.value ? -dx : Math.abs(dx),
     ),
   );
 }
@@ -73,7 +80,7 @@ function end(e: PointerEvent) {
       "reveal",
       e.type !== "pointerup"
         ? gesture.open
-        : offset.value > (gesture.open ? distance - 24 : 24),
+        : offset.value > (gesture.open ? distance.value - 24 : 24),
     );
   gesture = undefined;
   offset.value = undefined;

@@ -24,6 +24,7 @@ try {
     [1280, 0],
   ]) {
     const page = await browser.newPage({
+      locale: "zh-CN",
       viewport: { width, height: 852 },
       deviceScaleFactor: width === 393 ? 3 : 1,
       hasTouch: width === 393,

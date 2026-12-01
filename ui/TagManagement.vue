@@ -141,6 +141,12 @@ function move(from: number, to: number) {
 const dragging = ref<number | null>(null);
 const sortList = ref<HTMLElement>();
 const pointer = useReorderPointer();
+// A handle can move in the DOM before touchend. Suppress the native tap
+// gesture on that handle so the next tap reaches the toolbar.
+function guardReorderTouch(event: TouchEvent) {
+  if (event.touches.length === 1 && matchMedia("(max-width: 600px)").matches)
+    event.preventDefault();
+}
 function endDrag(event: PointerEvent) {
   if (!pointer.owns(event)) return;
   pointer.release();
@@ -233,6 +239,7 @@ function fold(id: number) {
           :label="'移动' + g.name"
           @keydown.up.prevent="move(i, i - 1)"
           @keydown.down.prevent="move(i, i + 1)"
+          @touchstart="guardReorderTouch"
           @pointerdown="pointer.begin($event, sortList) && (dragging = g.id)"
         >
           ☰

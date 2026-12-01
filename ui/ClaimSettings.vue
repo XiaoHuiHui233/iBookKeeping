@@ -17,7 +17,7 @@ async function toggle(key:string) {
 <template>
   <div class="reimb-settings">
     <header class="topline"><button class="round" aria-label="返回" @click="$emit('back')"><Icon name="back"/></button>
-      <div class="heading"><h2>报销设置</h2><button class="help" aria-label="报销帮助" @click="help?.showModal()">?</button></div>
+      <div class="heading"><h2>报销设置</h2><button class="help heading-help-target" aria-label="报销帮助" @click="help?.showModal()">?</button></div>
     </header>
     <section v-for="group in groups" :key="group[0][0]">
       <label v-for="[key,title] in group" :key="key">
