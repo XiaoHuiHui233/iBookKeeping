@@ -1222,11 +1222,11 @@ window.addEventListener("keydown", (e) => {
         >
           <Icon name="plus" />
         </button>
-        <div v-if="tablet || !rootTab" class="page-title">
-          <h2 tabindex="-1" ref="pageTitle">
+        <div v-if="tablet || !rootTab" class="page-title" :class="{ 'rule-bills-title': ruleBillsPage }">
+          <h2 tabindex="-1" ref="pageTitle" :title="ruleBillsPage ? billsRule?.params.name : undefined">
             {{ ruleBillsPage ? (billsRule?.params.name || paramsCategoryLabel(billsRule?.params) || names[billsRule?.params.operation] || t("周期账单")) : calendar ? t("收支日历") : t(titles[route]) }}
           </h2>
-          <button v-if="route==='accountTemplates'" aria-label="模板帮助" @click="templateHelp?.showModal()">?</button>
+          <button v-if="route==='accountTemplates'" class="heading-help-target" aria-label="模板帮助" @click="templateHelp?.showModal()">?</button>
           <button v-if="settingsSplit || route==='rules'" class="rule-help" :aria-label="t('周期帮助')" @click="ruleHelp?.showModal()">?</button>
         </div>
         <button v-if="calendar" class="round" aria-label="记一笔" @click="addTransaction"><Icon name="plus" /></button>

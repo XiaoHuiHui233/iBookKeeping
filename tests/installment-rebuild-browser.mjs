@@ -70,6 +70,20 @@ try {
       page.getByRole("heading", { name: "确认重建整条分期" }),
     ).toBeVisible();
   }
+  const firstPlan = page.locator(".rule-item").first();
+  await expect(firstPlan).toBeVisible();
+  const box = await firstPlan.boundingBox();
+  const touch = await context.newCDPSession(page);
+  for (const [start, end, expanded] of [[260, 80, "true"], [40, 140, "false"]]) {
+    for (const [type, x] of [["touchStart", start], ["touchMove", (start+end)/2], ["touchMove", end], ["touchEnd", 0]]) {
+      await touch.send("Input.dispatchTouchEvent", {
+        type, touchPoints: x ? [{x, y: box.y + box.height / 2}] : [],
+      });
+    }
+    await expect(firstPlan).toHaveAttribute("aria-expanded", expanded);
+  }
+  await touch.detach();
+  assert.equal(writes.length, 0);
   await edit(page);
   await expect(page.getByText("替换 3 笔流水")).toBeVisible();
   await page.getByRole("button", { name: "取消", exact: true }).click();

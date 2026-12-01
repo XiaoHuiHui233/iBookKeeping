@@ -33,3 +33,7 @@ watchEffect(() => {
 const landscape = matchMedia("(min-width: 960px) and (orientation: landscape)");
 export const tablet = ref(landscape.matches);
 landscape.addEventListener("change", (e) => (tablet.value = e.matches));
+
+const phoneWidth = matchMedia("(max-width: 600px)");
+export const phone = ref(phoneWidth.matches);
+phoneWidth.addEventListener("change", (e) => (phone.value = e.matches));

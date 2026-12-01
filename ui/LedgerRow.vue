@@ -231,6 +231,18 @@ const actions = [
 }
 .receipt-actions button {color:var(--muted)}
 .receipt-actions .deleteEntry svg {width:52px;height:36px;border-radius:22px;padding:8px;background:#eb544d}
+@media (max-width: 600px) {
+  .swipe-row > .row {
+    flex-wrap: wrap;
+  }
+  .row > :deep(.grow) {
+    flex-basis: 6em;
+  }
+  .row > .amount {
+    max-width: 100%;
+    margin-inline-start: auto;
+  }
+}
 @media (prefers-reduced-motion: reduce) {
   .row {
     transition: none;

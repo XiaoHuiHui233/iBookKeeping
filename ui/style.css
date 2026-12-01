@@ -997,3 +997,19 @@ html[data-large-pad="true"] .rule-pad {min-height:248px;grid-template-rows:repea
 .asset-folder-dialog::backdrop {background:rgba(0,0,0,.54)}
 .asset-folder-dialog label {display:grid;gap:.5rem;margin-block:1rem}
 @media(max-width:600px){.asset-folder-dialog {min-height:54dvh;margin:auto auto 0;border-radius:16px 16px 0 0;padding-bottom:max(1rem,env(safe-area-inset-bottom))}}
+
+@media (max-width: 600px) {
+  .heading-help-target {
+    position: relative;
+    flex-shrink: 0;
+  }
+  .heading-help-target::after {
+    content: "";
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    width: 44px;
+    height: 44px;
+    transform: translate(-50%, -50%);
+  }
+}
