@@ -4,6 +4,7 @@ export function amount(
   allowZero = false,
   places = 2,
   signed = false,
+  precisionError?: string,
 ): string {
   if (![0, 2, 8, 10].includes(places)) throw Error("不支持的精度");
   if (signed && /^[-−]/.test(text)) text = "0−" + text.slice(1);
@@ -39,6 +40,7 @@ export function amount(
   const unit = 10n ** BigInt(places);
   const cents = (sum * d + sign * n * denominator) * unit,
     scale = denominator * d;
+  if (cents % scale && precisionError) throw Error(precisionError);
   if ((!allowZero && cents === 0n) || (!signed && cents < 0n) || cents % scale)
     throw Error(
       places > 2

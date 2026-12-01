@@ -52,6 +52,14 @@ def exercise(users, apply, factory, api):
         return dict(status=response.status_code, body=json.loads(response.content))
 
     if "--browser" in sys.argv:
+        from ledger.currency_catalog import CODES
+        first = ["JPY", "USD", "EUR", "CNY"]
+        apply(user, "currencyPrefs", dict(owner=user.pk, base="EUR", precision=9,
+              enabled=first, order=first + [code for code in CODES if code not in first]), "fixture-prefs")
+        apply(user, "exchangeRate", dict(owner=user.pk, currency="USD", target="EUR",
+              rate="3.1415926535", date=today), "fixture-rate")
+        apply(user, "exchangeRate", dict(owner=user.pk, currency="USD", target="CNY",
+              rate="7.126", date=today), "fixture-cny-rate")
         for name, visible in (("Legacy hidden", False), ("Legacy wallet", True)):
             apply(user, "account", dict(name=name, book=book, date=today, visible=visible), name)
         for line in sys.stdin:

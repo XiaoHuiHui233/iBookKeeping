@@ -58,7 +58,10 @@ try {
   });
   const context = page.context();
   await context.routeWebSocket("**/*", (socket) => socket.close());
+  let alternateState = false;
   const errors = [];
+  const writes = [];
+  const longLabel = "合成测试" + "CurrencyLabel".repeat(6);
   page.on("pageerror", (e) => errors.push(e.message));
   await context.route("**/*", async (route) => {
     const req = route.request(),
@@ -72,7 +75,15 @@ try {
         path: "/" + path + url.search,
         body: req.postDataJSON(),
       };
+      if (path.endsWith("/write")) writes.push(packet.body);
       const result = await query(packet);
+      if (path.endsWith("/state") && result.body.currencyPrefs) {
+        if (alternateState) Object.assign(result.body.currencyPrefs, {base: "CNY", precision: 2});
+        result.body.currencyPrefs.labels = {
+          ...result.body.currencyPrefs.labels,
+          USD: { name: alternateState ? longLabel : "美元", symbol: "FixtureSymbol" },
+        };
+      }
       if (result.status >= 400) errors.push([path, result]);
       return route.fulfill({ status: result.status, json: result.body });
     }
@@ -227,6 +238,21 @@ try {
   await name.fill("Fixture debit");
   const bank = form.getByRole("button", { name: "中国银行", exact: true });
   const type = form.getByRole("button", { name: "储蓄卡", exact: true });
+  const note = page.getByRole("button", { name: /账户备注/ });
+  const amount = page.getByRole("button", { name: /账户余额/ });
+  const dialog = page.locator("dialog[open]");
+  const currency = form.getByRole("button", { name: /账户币种/ });
+  const editor = page.locator(".debit-page");
+  for (const control of [bank, type, note, amount, currency])
+    await expect(control).toHaveCSS("-webkit-tap-highlight-color", "rgba(0, 0, 0, 0)");
+  const opened = [];
+  for (const opener of [amount, currency]) {
+    await opener.tap();
+    opened.push(await dialog.getAttribute("aria-label"));
+    await page.keyboard.press("Escape");
+    await expect(opener).toBeFocused();
+  }
+  assert.deepEqual(opened, ["余额调整", "选择货币"]);
   await type.tap();
   await page.goBack();
   await expect(name).toHaveValue("Fixture debit");
@@ -248,24 +274,16 @@ try {
   await shot("bank");
   await button("招商银行").first().tap();
   await expect(name).toHaveValue("Fixture debit");
-  const note = page.getByRole("button", { name: /账户备注/ });
-  const amount = page.getByRole("button", { name: /账户余额/ });
-  const dialog = page.locator("dialog[open]");
-  const currency = form.getByRole("button", { name: /账户币种/ });
-  const editor = page.locator(".debit-page");
   for (const opener of [note, amount, currency]) {
     const original = await opener.innerText();
     const scroll = await editor.evaluate((el) => el.scrollTop);
-    for (const dismiss of ["Escape", "Back"]) {
+    for (const dismiss of opener === note ? ["Escape", "Back"] : ["Escape", "Back", "关闭", "backdrop"]) {
+      await expect(opener).toHaveCSS("-webkit-tap-highlight-color", "rgba(0, 0, 0, 0)");
       await opener.tap();
-      await expect(opener).toHaveCSS(
-        "-webkit-tap-highlight-color",
-        "rgba(0, 0, 0, 0)",
-      );
-      if (opener === currency)
-        await dialog.getByRole("combobox").selectOption("USD");
-      else await dialog.getByRole("textbox").fill("9");
+      if (opener !== currency) await dialog.getByRole("textbox").fill("9");
       if (dismiss === "Back") await page.goBack();
+      else if (dismiss === "关闭") await button("关闭").tap();
+      else if (dismiss === "backdrop") await page.touchscreen.tap(12, 112);
       else await page.keyboard.press("Escape");
       await expect(opener).toBeFocused();
       assert.equal(await opener.innerText(), original);
@@ -282,40 +300,158 @@ try {
   await dialog.getByRole("textbox").fill("synthetic note");
   await shot("note");
   await button("确定").tap();
+  const entryField = dialog.getByRole("textbox");
+  const done = dialog.getByRole("button", { name: "完成", exact: true });
+  async function geometry(width, height, expectedHeight) {
+    const box = await dialog.boundingBox();
+    assert.deepEqual([box.x, box.width, box.y + box.height],
+      [(width - Math.min(width, 520)) / 2, Math.min(width, 520), height]);
+    if (expectedHeight) assert.equal(box.height, expectedHeight);
+    const grip = await dialog.evaluate(el => {
+      const css = getComputedStyle(el, "::before");
+      return [css.width, css.height, getComputedStyle(el).paddingTop];
+    });
+    assert.deepEqual(grip, ["36px", "3px", "7px"], "sheet grip geometry");
+    const titleBox = await dialog.locator(".field-bar strong").boundingBox();
+    assert.ok(Math.abs(titleBox.y + titleBox.height / 2 - box.y - 30) <= 2);
+    const closeBox = await dialog.getByLabel("关闭").boundingBox();
+    assert.ok(closeBox.width >= 44 && closeBox.height >= 44);
+    await expect(dialog).toHaveCSS("-webkit-tap-highlight-color", "rgba(0, 0, 0, 0)");
+    await expect(dialog).toHaveCSS("border-top-left-radius", "29px");
+    await expect(dialog).toHaveCSS("background-color", "rgb(28, 28, 28)");
+    assert.ok(await dialog.evaluate(el => {
+      const r = el.getBoundingClientRect();
+      return el.matches(":modal") && el.contains(document.elementFromPoint(r.left + 3, r.bottom - 2))
+        && document.documentElement.scrollWidth === innerWidth;
+    }));
+    if (width === 393 && height === 852) {
+      const saveBehind = page.locator(".debit-page .circle.confirm");
+      await expect(saveBehind).toBeInViewport();
+      assert.ok(await saveBehind.evaluate(el => {
+        const r = el.getBoundingClientRect();
+        return !el.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2));
+      }));
+    }
+    await writeFile(resolve(output, (await dialog.getAttribute("aria-label")) + "-" + width + ".json"), JSON.stringify(box));
+  }
   await amount.tap();
-  await button("确定").tap();
+  await geometry(393, 852, 392);
+  await expect(entryField).toBeFocused();
+  await expect(entryField).toHaveCSS("outline-style", "none");
+  await expect(entryField).toHaveValue("");
+  await shot("amount-empty");
+  async function bounds(locator, expected) {
+    const box = await locator.boundingBox();
+    for (const [key, target] of Object.entries(expected))
+      assert.ok(Math.abs(box[key] - target) <= 1, key + ": " + box[key] + " vs " + target);
+  }
+  await bounds(entryField, {x: 15, y: 520, width: 363, height: 45});
+  await bounds(dialog.locator(".rule-pad"), {x: 10, y: 582, width: 373, height: 226});
+  await expect(entryField).toHaveAttribute("inputmode", "none");
+  await expect(done.last()).toHaveCSS("background-color", "rgb(255, 189, 30)");
+  await expect(entryField).toHaveAttribute("placeholder", "请输入金额");
+  await expect(done.first()).toHaveCSS("color", "rgb(85, 176, 249)");
+  await done.first().tap();
+  await expect(amount).toBeFocused();
   await expect(amount).toContainText("请输入账户余额");
   await amount.tap();
-  await dialog.getByRole("textbox").fill("0");
-  await button("确定").tap();
+  await button("0").tap();
+  await done.last().tap();
+  await expect(amount).toBeFocused();
   await expect(amount).toContainText("0");
   await amount.tap();
-  await dialog.getByRole("textbox").fill("1.001");
-  await button("确定").tap();
-  await expect(dialog.getByRole("alert")).toBeVisible();
-  await page.keyboard.press("Escape");
-  await expect(amount).toBeFocused();
+  await button("清空").tap();
+  await done.first().tap();
+  await expect(amount).toContainText("请输入账户余额");
+  const row = code => dialog.getByRole("button", { name: new RegExp(code + " [(]") });
+  await currency.tap();
+  await row("JPY").tap();
   await amount.tap();
-  await shot("amount");
-  await dialog.getByRole("textbox").fill("12.34");
-  await button("切换金额正负号").tap();
-  await expect(dialog.getByRole("textbox")).toHaveValue("-12.34");
-  await button("切换金额正负号").tap();
-  await expect(dialog.getByRole("textbox")).toHaveValue("12.34");
-  await dialog.getByRole("textbox").fill("-12.34");
-  await button("确定").tap();
-  await page.getByRole("button", { name: /账户币种/ }).tap();
-  await shot("currency-touch");
-  await dialog.getByRole("combobox").selectOption("JPY");
-  await button("确定").tap();
+  await entryField.fill("3/2");
+  await done.first().tap();
   await expect(dialog.getByRole("alert")).toContainText("整数");
-  await dialog.getByRole("combobox").selectOption("USD");
+  await entryField.fill("999999999999");
+  await done.first().tap();
+  await expect(amount).toContainText("999999999999");
+  await currency.tap();
+  await row("EUR").tap();
+  await amount.tap();
+  for (const invalid of ["1.001", "2/0", "1/3", "1000000000000"]) {
+    await entryField.fill(invalid);
+    await done.first().tap();
+    await expect(dialog.getByRole("alert")).toBeVisible();
+  }
+  await button("清空").tap();
+  for (const key of ["−", ".", "5", "×", "2", "+", "8", "÷", "4", "−", "3", "删除", "4"]) {
+    await button(key).tap();
+  }
+  await done.last().tap();
+  await expect(amount).toContainText("-3.00");
+  await amount.tap();
+  await entryField.fill("-.34-92");
+  await entryField.evaluate(el => el.setSelectionRange(5, 6));
+  await button("1").tap();
+  await expect(entryField).toHaveValue("-.34-12");
+  await shot("amount");
+  await entryField.press("Enter");
+  await expect(amount).toContainText("-12.34");
+  await currency.tap();
+  await geometry(393, 852, 657);
+
+  const rates = dialog.locator(".currency-list button");
+  await expect(rates).toHaveCount(4);
+  assert.deepEqual(await rates.locator("small").allTextContents(),
+    ["JPY (JP¥)", "USD (FixtureSymbol)", "EUR (€)", "CNY (¥)"]);
+  await expect(row("USD")).toContainText("3.141592654");
+  await expect(row("USD")).toContainText("自定义");
+  await expect(row("EUR")).toContainText("1.000000000");
+  await expect(row("EUR").locator(".custom-rate")).toHaveCount(0);
+  await expect(row("JPY")).toContainText("未设置");
+  await expect(dialog.getByRole("alert")).toHaveCount(0);
+  await bounds(dialog.locator("p"), {y: 244, height: 20});
+  await bounds(row("JPY"), {y: 264, height: 65});
+  await bounds(row("USD"), {y: 329, height: 65});
+  await bounds(row("JPY").locator("svg"), {x: 18, width: 30});
+  await bounds(row("JPY").locator("small"), {x: 58});
+  const quoteBox = await row("JPY").locator(".quote").boundingBox();
+  assert.equal(quoteBox.x + quoteBox.width, 375);
+  await expect(row("EUR")).toHaveAttribute("aria-pressed", "true");
+  const closeRect = await button("关闭").boundingBox();
+  assert.ok(closeRect.y + closeRect.height <= (await dialog.locator("p").boundingBox()).y);
+  await shot("currency-default");
+  await row("JPY").tap();
+  await expect(dialog.getByRole("alert")).toContainText("整数");
   await shot("currency");
-  await button("确定").tap();
+  await button("关闭").tap();
+  await expect(currency).not.toContainText("JPY");
+  const update = await query({method: "POST", path: "/api/v1/write", body: {
+    action: "exchangeRate", key: "updated-fixture-quote", data: {owner: 1,
+      currency: "USD", target: "EUR", rate: "2.7182818284",
+      date: await page.evaluate(() => new Intl.DateTimeFormat("sv-SE", {timeZone:"Asia/Shanghai"}).format(new Date()))}
+  }});
+  assert.equal(update.status, 200);
+  await currency.tap();
+  await expect(row("USD")).toContainText("2.718281828");
+  await page.setViewportSize({width: 280, height: 360});
+  await geometry(280, 360);
+  assert.ok(await row("USD").evaluate(el => {
+    const [,label,quote] = el.children;
+    return el.scrollWidth <= el.clientWidth && label.getBoundingClientRect().right <= quote.getBoundingClientRect().left;
+  }));
+  await row("JPY").tap();
+  await expect(dialog.getByRole("alert")).toBeVisible();
+  await row("USD").tap();
+  await page.setViewportSize({width: 393, height: 852});
   await page.getByRole("switch", { name: "记账时可被选择" }).tap();
   await expect(page.getByRole("switch", { name: "计入总资产" })).toBeChecked();
   await shot("filled");
   await page.setViewportSize({ width: 1024, height: 660 });
+  for (const opener of [amount, currency]) {
+    await opener.tap();
+    await geometry(1024, 660);
+    await page.goBack();
+    await expect(opener).toBeFocused();
+  }
   await name.focus();
   await page.keyboard.press("Tab");
   await expect(note).toBeFocused();
@@ -331,11 +467,13 @@ try {
   await expect(name).toBeInViewport();
   await shot("short-viewport");
   await page.setViewportSize({ width: 393, height: 852 });
+  assert.deepEqual(writes, []);
   await button("保存").tap();
   await expect(heading).toHaveCount(0);
   const { body: state } = await query({ method: "GET", path: "/api/v1/state" });
   const saved = state.accounts.find((a) => a.name === "Fixture debit");
   await expect(page.locator(".debit-form")).toHaveCount(0);
+  assert.deepEqual(writes.map(w => w.action), ["account"]);
   assert.equal(saved.currency, "USD");
   assert.equal(saved.note, "synthetic note");
   assert.equal(saved.accountDisplay.bank, "招商银行");
@@ -361,8 +499,8 @@ try {
     await name.fill("Duplicate debit");
     if (balance) {
       await amount.tap();
-      await dialog.getByRole("textbox").fill(balance);
-      await button("确定").tap();
+      await entryField.fill(balance);
+      await done.first().tap();
     }
     await form.getByRole("switch", { name: "计入总资产" }).tap();
     await expect(
@@ -373,7 +511,7 @@ try {
     );
     await button("保存").tap();
     const payload = (await submitted).postDataJSON().data;
-    assert.equal(payload.amount, balance || undefined);
+    assert.equal(payload.amount, balance ? "0.00" : undefined);
     assert.equal(
       payload.date,
       await page.evaluate(() =>
@@ -489,6 +627,33 @@ try {
     ).toHaveCount(chooseHidden ? 1 : 0);
     await shot("picker-" + chooseHidden);
   }
+  alternateState = true;
+  const priorWrites = writes.length;
+  await page.goto(entry.href);
+  for (const label of ["资产", "添加账户", "储蓄卡"]) await button(label).tap();
+  await button("中国银行").first().tap();
+  const quoteRequest = page.waitForRequest(req => req.url().endsWith("/fx-quotes"));
+  await currency.tap();
+  assert.equal((await quoteRequest).postDataJSON().target, "CNY");
+  await expect(row("CNY").locator(".quote")).toHaveText("1.00");
+  await expect(row("USD").locator(".quote")).toHaveText("7.13");
+  await page.setViewportSize({width: 280, height: 360});
+  await expect(row("USD")).toContainText(longLabel);
+  await expect(row("USD").locator(".custom-rate")).toBeInViewport();
+  assert.ok(await row("USD").evaluate(el => {
+    const [,label,quote] = el.children;
+    return label.scrollWidth <= label.clientWidth && label.getBoundingClientRect().right <= quote.getBoundingClientRect().left;
+  }));
+  await shot("currency-long");
+  await button("关闭").tap();
+  await amount.focus();
+  await page.keyboard.press("Enter");
+  await expect(entryField).toBeFocused();
+  await expect(entryField).toHaveCSS("outline-style", "solid");
+  await geometry(280, 360);
+  await done.last().tap();
+  await expect(amount).toBeFocused();
+  assert.equal(writes.length, priorWrites);
   assert.deepEqual(errors, []);
   console.log(
     JSON.stringify({

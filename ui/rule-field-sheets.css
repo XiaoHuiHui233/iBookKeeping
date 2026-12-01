@@ -210,3 +210,63 @@ dialog.note-sheet {
   text-overflow: ellipsis;
   margin-left: 12px;
 }
+
+dialog.debit-field-sheet {
+  border-radius: 29px 29px 0 0;
+  background: light-dark(var(--card), #1c1c1c);
+  padding: 7px 10px max(44px, env(safe-area-inset-bottom));
+}
+.debit-field-sheet::before {
+  width: 36px;
+  height: 3px;
+  background: #c3c3c3;
+  opacity: 1;
+  margin-bottom: 0;
+}
+.debit-field-sheet .field-bar { flex: none; height: 44px; }
+.debit-field-sheet .field-bar strong { font-size: 17px; font-weight: 600; }
+.debit-field-sheet .field-bar button { min-width: 44px; min-height: 44px; }
+.debit-field-sheet .field-bar button:first-child { font-size: 19px; text-align: left; }
+.debit-field-sheet .amount-display { margin: 6px 5px 0; min-height: 45px; }
+.debit-field-sheet .amount-display input {
+  height: 45px;
+  padding-inline: 15px 46px;
+  background: light-dark(var(--cell), #2a2a2a);
+}
+.debit-field-sheet .amount-display input::placeholder { font-size: 14px; }
+dialog.debit-pointer-sheet .amount-display input:focus { outline: none; }
+.debit-field-sheet .amount-display button {
+  right: 0;
+  width: 44px;
+  height: 44px;
+  background: radial-gradient(circle, var(--muted) 10px, transparent 10px);
+}
+.debit-field-sheet .rule-pad { margin-top: 17px; }
+.debit-field-sheet .rule-pad > :is(button, .operators) {
+  background: light-dark(var(--cell), #232323);
+  border-radius: 19px;
+}
+dialog.debit-field-sheet.currency-sheet { padding-inline: 0; }
+.debit-field-sheet.currency-sheet .field-bar { margin: -5px 10px 0; }
+.debit-field-sheet.currency-sheet .field-bar strong { transform: translateY(3px); }
+.debit-field-sheet.currency-sheet p:not([role]) {
+  margin: 0;
+  line-height: 20px;
+  background: light-dark(var(--cell), #1f1f1f);
+}
+.debit-field-sheet .rule-pad { min-height: 168px; }
+.debit-field-sheet .rule-pad .equals { background: #ffbd1e; color: #24201a; }
+.debit-field-sheet .currency-list button {
+  display: grid;
+  min-height: 65px;
+  padding-inline: 18px;
+  grid-template-columns: 30px minmax(0, 1fr) minmax(0, auto);
+  gap: 10px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.debit-field-sheet .currency-list .quote {
+  max-width: 13ch;
+  color: var(--muted);
+}
+.debit-field-sheet .custom-rate { display: inline-block; }

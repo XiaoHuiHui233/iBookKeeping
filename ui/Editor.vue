@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import RuleAmountSheet from "./RuleAmountSheet.vue";
+import RuleCurrencySheet from "./RuleCurrencySheet.vue";
 import AccountBadge from "./AccountBadge.vue";
 import { useFormSurface } from "./surfaces/useFormSurface";
 import AmountCalculator from "./AmountCalculator.vue";
@@ -174,30 +176,35 @@ const changingType = ref(false);
 const changingBank = ref(false);
 const bankButton = ref<HTMLButtonElement>();
 const fieldDialog = ref<HTMLDialogElement>();
-const field = ref<"note" | "amount" | "currency">("note");
-const fieldNames = { note: "账户备注", amount: "账户余额", currency: "账户币种" };
+type DebitField = "note" | "amount" | "currency";
+const activeSheet = ref<Exclude<DebitField, "note">>();
+const pointerSheet = ref(false);
 const draft = ref("");
-const fieldError = ref("");
 let trigger: HTMLElement | null = null;
-function openField(key: typeof field.value, event: Event) {
+function openField(key: DebitField, event: Event) {
   trigger = event.currentTarget as HTMLElement;
-  field.value = key;
-  draft.value = f[key];
-  fieldError.value = "";
-  nextTick(() => fieldDialog.value?.showModal());
+  if (key === "note") {
+    draft.value = f.note;
+    nextTick(() => fieldDialog.value?.showModal());
+  } else {
+    pointerSheet.value = event instanceof MouseEvent && event.detail > 0;
+    activeSheet.value = key;
+  }
+}
+function closeSheet() {
+  activeSheet.value = undefined;
+  nextTick(() => trigger?.focus({ preventScroll: true }));
 }
 function validAmount(value: string, code: string) {
   return /^[+-]?(?:[0-9]{1,12}(?:[.][0-9]{0,2})?|[.][0-9]{1,2})$/.test(value)
     && (fractionDigits(code) !== 0 || Number.isInteger(Number(value)));
 }
-function confirmField() {
-  const amount = field.value === "amount" ? draft.value : f.amount;
-  const code = field.value === "currency" ? draft.value : f.currency;
-  if (field.value !== "note" && amount && !validAmount(amount, code)) {
-    fieldError.value = fractionDigits(code) ? "金额格式无效，最多两位小数" : code + " 金额须为整数";
-    return;
-  }
-  f[field.value] = draft.value;
+function currencyError(code: string) {
+  if (!f.amount || validAmount(f.amount, code)) return "";
+  return fractionDigits(code) ? "金额格式无效，最多两位小数" : code + " 金额须为整数";
+}
+function confirmNote() {
+  f.note = draft.value;
   fieldDialog.value?.close();
 }
 function changeBank() {
@@ -264,7 +271,8 @@ function choose(item: typeof templates[number]) {
 }
 function back() {
   if (props.action === "refund" && saving.value) return;
-  if (fieldDialog.value?.open) fieldDialog.value.close();
+  if (activeSheet.value) closeSheet();
+  else if (fieldDialog.value?.open) fieldDialog.value.close();
   else if (changingType.value) changingType.value = choosing.value = false;
   else if (changingBank.value) {
     changingBank.value = directory.value = choosing.value = false;
@@ -473,15 +481,16 @@ async function submit() {
               @change="displayFields.selectable = ($event.target as HTMLInputElement).checked ? undefined : false"></label></section>
             <p v-if="error" role="alert">{{ error }}</p>
           </form>
-          <dialog ref="fieldDialog" class="debit-dialog" :aria-label="fieldNames[field]" @close="trigger?.focus({preventScroll:true})">
-            <form @submit.prevent="confirmField">
-              <label>{{ fieldNames[field] }}
-                <select v-if="field === 'currency'" v-model="draft" autofocus><option v-for="code in currencies" :value="code">{{ describe(code).name }} ({{ code }})</option></select>
-                <textarea v-else-if="field === 'note'" v-model="draft" autofocus></textarea>
-                <input v-else v-model="draft" inputmode="decimal" autofocus>
-              </label>
-              <button v-if="field === 'amount'" type="button" aria-label="切换金额正负号" @click="draft = draft.startsWith('-') ? draft.slice(1) : '-' + draft.replace(/^\+/, '')">±</button>
-              <p v-if="fieldError" role="alert">{{ fieldError }}</p>
+          <RuleAmountSheet v-if="activeSheet === 'amount'" class="debit-field-sheet"
+            :class="{ 'debit-pointer-sheet': pointerSheet }" @keydown.capture="pointerSheet = false"
+            title="余额调整" hint="请输入金额" :value="f.amount" :digits="fractionDigits(f.currency)"
+            signed allow-zero opening-balance inline @confirm="f.amount = $event" @close="closeSheet" />
+          <RuleCurrencySheet v-if="activeSheet === 'currency'" class="debit-field-sheet"
+            :value="f.currency" :locked="false" :owner="owner" :validate="currencyError"
+            inline @confirm="f.currency = $event" @close="closeSheet" />
+          <dialog ref="fieldDialog" class="debit-dialog" aria-label="账户备注" @close="trigger?.focus({preventScroll:true})">
+            <form @submit.prevent="confirmNote">
+              <label>账户备注<textarea v-model="draft" autofocus></textarea></label>
               <button type="button" @click="fieldDialog?.close()">取消</button><button>确定</button>
             </form>
           </dialog>
