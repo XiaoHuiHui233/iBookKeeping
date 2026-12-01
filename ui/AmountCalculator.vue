@@ -19,19 +19,20 @@ const open = ref(false);
     :disabled="disabled"
     :aria-label="t('金额计算器')"
     aria-haspopup="dialog"
-    @click.prevent="open = true"
+    @click.prevent="
+      ($event.currentTarget as HTMLElement).focus({ preventScroll: true });
+      open = true;
+    "
   >
     ±
   </button>
-  <Teleport to="body"
-    ><RuleAmountSheet
-      v-if="open"
-      inline
-      :value="String(modelValue ?? '')"
-      :rate="rate"
-      :signed="signed"
-      allow-zero
-      @confirm="emit('update:modelValue', $event)"
-      @close="open = false"
-  /></Teleport>
+  <RuleAmountSheet
+    v-if="open"
+    :value="String(modelValue ?? '')"
+    :rate="rate"
+    :signed="signed"
+    allow-zero
+    @confirm="emit('update:modelValue', $event)"
+    @close="open = false"
+  />
 </template>

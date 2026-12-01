@@ -32,6 +32,7 @@ import "./rules.css";
 import DatabaseFiles from "./DatabaseFiles.vue";
 import BillFiles from "./BillFiles.vue";
 import { iconForPlan } from "./iconTokens";
+import { popNumericSheet } from "./useRulePicker";
 import { savingSymbol, phoneSavingTitles, usePhoneSavingsWidth } from "./savingTitles";
 import { readPreference, tablet, writePreference } from "./appearance";
 import { randomUUID } from "./uuid";
@@ -324,6 +325,7 @@ function openCalendar() {
   window.scrollTo(0, 0);
 }
 function syncLocation(event?: Event) {
+  if (event instanceof PopStateEvent && popNumericSheet(event)) return;
   if (event?.type === "popstate" && ["account", "editAccount"].includes(editor.value)
       && route.value === routeFromHash()) return;
   calendar.value = location.hash === "#calendar";

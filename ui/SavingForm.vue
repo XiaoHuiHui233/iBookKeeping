@@ -28,6 +28,10 @@ const accounts = computed(() =>
 const sheet = ref("");
 const periods = ref<ChoiceDialogHandle>();
 const duration = ref("");
+function openAmount(key: string, event: MouseEvent) {
+  (event.currentTarget as HTMLElement).focus({ preventScroll: true });
+  sheet.value = key;
+}
 const amountTitles = computed<Record<string, string>>(() => ({
   initial: "起始金额",
   target: "目标金额",
@@ -172,13 +176,13 @@ defineExpose({ validate });
       <button v-if="f.kind === 'flexible'" type="button" @click="sheet = 'end'">
         结束时间<span>{{ f.end }} {{ f.endClock }} ›</span>
       </button>
-      <button v-else type="button" @click="sheet = 'initial'">
+      <button v-else type="button" @click="openAmount('initial',$event)">
         <strong>起始金额<small>创建计划前已经存入的金额</small></strong
         ><span>{{ Number(f.initial) ? f.initial : "请输入金额" }} ›</span>
       </button>
     </div>
     <div v-if="f.kind === 'flexible'" class="plan-group">
-      <button type="button" @click="sheet = 'initial'">
+      <button type="button" @click="openAmount('initial',$event)">
         <strong>起始金额<small>创建计划前已经存入的金额</small></strong
         ><span>{{ Number(f.initial) ? f.initial : "请输入金额" }} ›</span>
       </button>
@@ -195,7 +199,7 @@ defineExpose({ validate });
         v-for="key in f.kind === 'flexible' ? ['target'] : ['amount']"
         :key="key"
         type="button"
-        @click="sheet = key"
+        @click="openAmount(key,$event)"
       >
         <strong
           >{{ amountTitles[key]
@@ -217,7 +221,7 @@ defineExpose({ validate });
       <button
         v-else-if="f.kind !== 'flexible'"
         type="button"
-        @click="sheet = 'increment'"
+        @click="openAmount('increment',$event)"
       >
         递增金额<span>{{ f.increment ?? "请输入金额" }} ›</span>
       </button>

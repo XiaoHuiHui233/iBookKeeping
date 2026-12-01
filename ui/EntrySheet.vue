@@ -6,7 +6,8 @@ import { catalog as tagCatalog } from "./tagCatalog";
 import { currencyLabel, converted, entryCurrency, useQuotes } from "./currencyCatalog";
 import { currencies, fractionDigits, fxPrefs } from "./store";
 import {bookAccounts,preferences,recommended,billVisible} from "./assetPreferences";
-import { padRows, operators } from "./deviceAppearance";
+import NumericKeypad from "./NumericKeypad.vue";
+import { editExpression, numericKey } from "./numericInput";
 import {amount} from "./amount";
 import {
   computed,
@@ -199,21 +200,12 @@ async function closeTool(change?:Row) {
 }
 function press(k: string) {
   if (locked.value) return;
-  if (k === "删除") {
-    expression.value = expression.value.slice(0, -1);
-    return;
-  }
-  if (expression.value.length >= 96) return;
-  if (
-    k === "." &&
-    expression.value
-      .split(/[+×−÷]/)
-      .at(-1)
-      ?.includes(".")
-  )
-    return;
-  if (k === "." && !/\d$/.test(expression.value)) expression.value += "0";
-  expression.value += k;
+  expression.value = editExpression(expression.value, k).value;
+}
+function submitExpression(event: KeyboardEvent) {
+  if (event.isComposing || event.keyCode === 229 || event.ctrlKey || event.metaKey || event.altKey) return;
+  event.preventDefault();
+  save(false);
 }
 function keyboard(e: KeyboardEvent) {
   if (e.key === "Escape") {
@@ -234,16 +226,10 @@ function keyboard(e: KeyboardEvent) {
     )
   )
     return;
-  const map: Record<string, string> = {
-    "*": "×",
-    "/": "÷",
-    "-": "−",
-    Backspace: "删除",
-    Delete: "删除",
-  };
-  if (/^[0-9.+*/-]$/.test(e.key) || map[e.key]) {
+  const key = numericKey(e);
+  if (key) {
     e.preventDefault();
-    press(map[e.key] || e.key);
+    press(key);
     sheet.value?.focus();
   } else if (
     e.key === "Enter" &&
@@ -613,7 +599,7 @@ async function save(again: boolean) {
                 .replaceAll('/', '÷')
                 .replaceAll('-', '−')
             "
-            @keydown.enter.prevent="save(false)"
+            @keydown.enter="submitExpression"
           />
         </div>
         <div><span v-if="savingTemplate" class="template-clock"><Icon name="clock" :size="15"/>{{f.time}}</span><input v-else-if="prefs.entryTimeStyle==='compact'" aria-label="交易时间" type="datetime-local" :step="1" v-model="compactDate" :disabled="locked"/><button v-else
@@ -637,36 +623,10 @@ async function save(again: boolean) {
           </button>
         </div>
       </div>
-      <div class="entry-pad">
-        <template
-          v-for="(row, i) in padRows" :key="i"
-          ><button
-            v-for="k in row"
-            :disabled="locked"
-            @click="press(k)"
-            :aria-label="k"
-          >
-            {{ k === "删除" ? "⌫" : k }}
-          </button>
-          <div v-if="i < 2" class="entry-ops">
-            <button
-              v-for="k in operators[i]"
-              :disabled="locked"
-              @click="press(k)"
-            >
-              {{ k }}
-            </button>
-          </div>
-          <button
-            v-if="i === 2"
-            class="entry-done" :aria-label="savingTemplate ? '保存模板' : '完成'"
-            :disabled="busy"
-            @click="save(false)"
-          >
-            <template v-if="savingTemplate">保存<br/>模板</template><template v-else>完成</template>
-          </button></template
-        >
-      </div>
+      <NumericKeypad embedded :disabled="locked" :finish-disabled="busy"
+        :finish-label="savingTemplate ? '保存模板' : '完成'" @press="press" :finish="() => save(false)">
+        <template v-if="savingTemplate">保存<br/>模板</template><template v-else>完成</template>
+      </NumericKeypad>
     </section>
   </div>
 </template>

@@ -636,18 +636,7 @@ h3 {
   padding: 8px;
   z-index: 1;
 }
-.inst-form :deep(.amount-sheet) {
-  padding-inline: 4px;
-}
-.inst-form :deep(.amount-display),
-.inst-form :deep(.field-bar) {
-  margin-inline: 12px;
-}
-.inst-form :deep(.equals) {
-  background: #ffbd1d;
-  color: #191919;
-  font-size: 19px;
-}
+.inst-form :deep(.field-bar) { margin-inline: 12px; }
 .inst-form :deep(.rule-catalog[data-mode="book"] .sheet-handle) {
   height: 3px;
   margin-block: 5px;

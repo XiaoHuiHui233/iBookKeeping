@@ -212,17 +212,10 @@
   color: light-dark(var(--muted), #aaa);
   padding: 3px;
 }
-.entry-pad {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  grid-auto-rows: clamp(39px, 6.4dvh, 60px);
-  gap: 5px;
-}
 .entry-pad button {
   min-height: 0;
   background: light-dark(var(--cell), #292929);
   border-radius: 9px;
-  padding: 0;
   font-size: 24px;
 }
 .entry-ops {
@@ -234,8 +227,6 @@
   font-size: 21px;
 }
 .entry-pad .entry-done {
-  grid-column: 4;
-  grid-row: 3 / span 2;
   color: #111;
   background: var(--accent);
   font-size: 19px;
@@ -286,7 +277,7 @@
 .entry-card input[aria-label="金额"] { font-size: inherit; font-weight: inherit; }
 .entry-card button { background: light-dark(var(--cell), #262628); min-height: 24px; padding: 3px 6px; }
 .entry-card button[aria-label="交易设置"] svg { transform: rotate(-90deg); }
-.entry-pad { grid-auto-rows: clamp(38px, 5.8dvh, 50px); gap: 6px; }
+.entry-pad { grid-auto-rows: clamp(38px, 5.8dvh, 50px); }
 .entry-pad button, .entry-ops { background: light-dark(var(--card), #1d1d1d); color: light-dark(var(--text), white); border-radius: 17px; }
 .entry-ops { gap: 0; padding-inline: 14%; }
 .entry-ops button { background: transparent; }

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { afterNumericPop } from "./useRulePicker";
 import RuleAmountSheet from "./RuleAmountSheet.vue";
 import RuleCurrencySheet from "./RuleCurrencySheet.vue";
 import AccountBadge from "./AccountBadge.vue";
@@ -310,6 +311,7 @@ function armHistory() {
   history.pushState({...history.state, accountEditor: historyToken}, "", entryUrl);
 }
 function browserBack(event: PopStateEvent) {
+  if (document.querySelector("dialog.amount-sheet[open]")) return;
   if (location.href !== entryUrl || event.state?.accountEditor === historyToken) return;
   event.stopImmediatePropagation();
   if (props.action === "account" && (!choosing.value || directory.value || changingType.value)) armHistory();
@@ -322,7 +324,9 @@ onMounted(() => {
 });
 onBeforeUnmount(() => {
   window.removeEventListener("popstate", browserBack, true);
-  if (accountEditor && history.state?.accountEditor === historyToken && location.href === entryUrl) history.back();
+  if (accountEditor) afterNumericPop(() => {
+    if (history.state?.accountEditor === historyToken && location.href === entryUrl) history.back();
+  });
   nextTick(() => origin?.focus());
 });
 async function submit() {
@@ -484,7 +488,7 @@ async function submit() {
           <RuleAmountSheet v-if="activeSheet === 'amount'" class="debit-field-sheet"
             :class="{ 'debit-pointer-sheet': pointerSheet }" @keydown.capture="pointerSheet = false"
             title="余额调整" hint="请输入金额" :value="f.amount" :digits="fractionDigits(f.currency)"
-            signed allow-zero opening-balance inline @confirm="f.amount = $event" @close="closeSheet" />
+            signed allow-zero opening-balance @confirm="f.amount = $event" @close="closeSheet" />
           <RuleCurrencySheet v-if="activeSheet === 'currency'" class="debit-field-sheet"
             :value="f.currency" :locked="false" :owner="owner" :validate="currencyError"
             inline @confirm="f.currency = $event" @close="closeSheet" />

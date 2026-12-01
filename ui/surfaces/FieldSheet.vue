@@ -1,10 +1,10 @@
 <script setup lang="ts">
 import { useRulePicker } from "../useRulePicker";
 
-const props = defineProps<{ title: string; inline?: boolean }>();
+const props = defineProps<{ title: string; inline?: boolean; numeric?: boolean }>();
 const emit = defineEmits<{ close: [] }>();
-const { panel, dismiss, backdrop } = useRulePicker(() => emit("close"), undefined, !props.inline);
-defineExpose({ panel, dismiss });
+const { panel, dismiss, backdrop, closing } = useRulePicker(() => emit("close"), undefined, !props.inline, props.numeric);
+defineExpose({ panel, dismiss, closing });
 </script>
 <template>
   <dialog ref="panel" class="rule-field-sheet" :aria-label="title" @cancel.prevent="dismiss" @click="backdrop">

@@ -130,11 +130,15 @@ const items = computed(() =>
       ]
     : groups.value.get("") || [],
 );
-function choose(path: string) {
+function openAmount(path: string, event: MouseEvent) {
+  (event.currentTarget as HTMLElement).focus({ preventScroll: true });
+  edit.value = path;
+}
+function choose(path: string, event: MouseEvent) {
   if (!detail.value && groups.value.get(path)?.length) {
     root.value = path;
     navigate("budgetDetail");
-  } else edit.value = path;
+  } else openAmount(path, event);
 }
 const editing = computed(() =>
   edit.value ? view.value?.amounts[edit.value] : view.value?.total,
@@ -220,7 +224,7 @@ const periodLabel = computed(() =>
             <button
               class="budget-value"
               aria-label="编辑总预算"
-              @click="edit = ''"
+              @click="openAmount('', $event)"
             >
               {{ view.total == null ? "未设置" : money(view.total) }}
               <small>✎</small>
@@ -240,7 +244,7 @@ const periodLabel = computed(() =>
               last: i === items.length - 1 || (detail && i === 0),
             }"
             :aria-label="row.name"
-            @click="choose(path)"
+            @click="choose(path, $event)"
           >
             <CategorySymbol
               :path="path"
@@ -320,7 +324,8 @@ const periodLabel = computed(() =>
       v-if="edit !== undefined"
       :value="editing == null ? '' : String(editing / 100)"
       :digits="fractionDigits(currency)"
-      :save-budget="(amount) => save('set', { path: edit, amount })"
+      title="设置预算" hint="请输入预算" input-label="请输入预算" allow-empty allow-zero
+      :commit="(value) => save('set', { path: edit, amount: value || null })"
       @close="edit = undefined"
     />
   </div>
@@ -530,8 +535,5 @@ header .round {
 .budget-period {
   margin-top: -14px;
   margin-bottom: 12px;
-}
-.budget-screen :deep(.amount-display input) {
-  font-size: 18px;
 }
 </style>
