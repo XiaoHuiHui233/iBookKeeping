@@ -443,3 +443,46 @@
   }
   .ipad-fab.ipad-dock-entry svg { width: 25px; height: 25px; }
 }
+
+@media (min-width: 960px) and (orientation: landscape) {
+  #app:has(> .home-page) {
+    --rail: clamp(72px, 7vw, 105px);
+    --gutter: clamp(14px, 1.34vw, 24px);
+  }
+  main.page.home-page {
+    --home-header: max(72px, calc(env(safe-area-inset-top) + 48px));
+    padding-top: calc(var(--home-header) + 13px);
+  }
+  .home-page > .topline { height: var(--home-header); padding-top: env(safe-area-inset-top); }
+  .home-page > .ipad-split:not(.ledger-panes) { height: calc(100dvh - var(--home-header)); }
+  .home-page .ledger-panes { height: calc(100dvh - var(--home-header) - 13px); }
+  .home-page.savings .methods { gap: 11px 16px; }
+  .home-page.savings .methods button { min-height: 52px; padding: 6px 12px; font-size: 17px; }
+  .home-page.assets .hero { min-height: 120px; padding: 12px 16px; }
+  .home-page.assets .hero > small { display: inline; }
+  .home-page.assets .hero strong { font-size: 34px; margin: 2px 0 4px; }
+  .home-page.assets .account-flow .hero { min-height: 139px; }
+  .home-page.reports .controls, .home-page.reports .reports > .period { height: 49px; }
+  .home-page.reports .controls { margin-bottom: 12px; }
+  .home-page.reports .report-columns { height: calc(100dvh - var(--home-header) - 74px); gap: 11px; }
+  .home-page.reports .report-column section { padding: 14px 16px; }
+  .home-page.reports .report-column section:has(.donut),
+  .home-page.reports .report-summary { min-height: auto; }
+  .home-page.reports .ring-wrap { height: auto; aspect-ratio: 340 / 246; margin-top: 10px; }
+
+}
+
+@media (min-width:960px) and (orientation:landscape) {
+  .home-page.assets .hero { padding-block: 5px; }
+  .home-page.assets .loans button { background: var(--card); min-height: 57px; }
+  .home-page.assets .loans button:nth-child(2) .loan-icon { background: #51bb95; }
+  .home-page > .ipad-split:not(.ledger-panes) > .ipad-pane:first-child { border-right: 1px solid var(--home-divider); }
+  .home-page.books .ipad-fab:not(.ipad-dock-entry) {
+    width: 62px; height: 62px; right: max(20px, env(safe-area-inset-right));
+    bottom: max(5.5vh, env(safe-area-inset-bottom)); background: #ffbc20;
+  }
+  .home-page.books .metric-cards { gap: 10px; }
+  .home-page.books .metric-cards article { min-height: 140px; padding-block: 7px; }
+  .home-page.books .metric-cards strong { margin-top: 4px; }
+  .home-page.books .metric-secondary { margin-top: 5px; padding-top: 4px; }
+}
