@@ -196,8 +196,8 @@ try {
     delete accounts[0].accountDisplay;
     accounts[0].importedBadge = { type: "bank", label: "中国银行" };
     accounts[0].included = accounts[1].included = true;
-    accounts.push({ ...accounts[0], id: 3 });
-    for (const [id, amount] of [[1, 1234], [2, 5678]]) {
+    accounts.push({ ...accounts[0], id: 3 }, { ...accounts[0], id: 4, currency: "CNY" });
+    for (const [id, amount] of [[1, 1234], [2, 5678], [3, 111], [4, 223]]) {
       events.push({ id: id + 10, book: 1, kind: "opening", date: "2020-01-01", category: "期初",
         currency: accounts[id - 1].currency, postings: [[id, amount]], tags: [], note: "" });
     }
@@ -205,12 +205,15 @@ try {
     await page.goto("http://fixture.test/#assets");
     await page.reload();
     const rows = page.locator(".asset-account-group .row");
-    await expect(rows).toHaveCount(2);
-    await expect(rows.last().getByRole("button", { name: "Sample详情", exact: true })).toHaveCount(1);
+    await expect(rows).toHaveCount(3);
+    const singles = rows.filter({ has: button("Sample详情") });
+    await expect(singles).toHaveCount(2);
+    await expect(singles.getByRole("button", { name: "USD 1.11 ›", exact: true })).toBeVisible();
+    await expect(singles.getByRole("button", { name: "CNY 2.23 ›", exact: true })).toBeVisible();
     await expect(rows.first().locator("strong")).toHaveText("Sample");
     await expect(rows.first().locator(".account-badge")).toHaveCount(1);
     await expect(page.locator(".asset-account-group h2 small")).toHaveText(
-      "纳入小计 USD 12.34 · CNY 56.78",
+      "纳入小计 USD 13.45 · CNY 59.01",
     );
     await expect(rows.first().locator(".account-badge img")).toHaveAttribute("src", "/account-logos/art/bank-boc.svg");
     for (const code of ["USD", "CNY"]) {
