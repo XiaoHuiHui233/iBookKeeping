@@ -1,5 +1,6 @@
 <script lang="ts">
 import sources from "./accountLogoSources.json";
+import { bank, preset } from "./accountLogoCrops.json";
 import presets from "./presetLogoSources.json";
 import { accountGroups } from "./accountTemplates";
 import { accountSymbols } from "./accountSymbols";
@@ -14,6 +15,8 @@ const presetArt = new Map(
     source.labels.map((label) => [label, source] as const),
   ),
 );
+const bankCrops = new Map(Object.entries(bank));
+const presetCrops = new Map(Object.entries(preset));
 </script>
 <script setup lang="ts">
 import { computed } from "vue";
@@ -44,10 +47,17 @@ const subtype = computed(() => {
     return a.subtype as string;
 });
 const bankLogo = computed(() => bankName.value && logos.get(bankName.value));
+const crop = computed(() =>
+  bankName.value
+    ? bankCrops.get(bankName.value)
+    : presetCrops.get(subtype.value || ""),
+);
 const logo = computed(
   () =>
     !chosen.value &&
-    (bankName.value ? bankLogo.value : presetArt.get(subtype.value || "")),
+    (bankName.value
+      ? bankLogo.value || crop.value
+      : presetArt.get(subtype.value || "") || crop.value),
 );
 const symbol = computed(
   () =>
@@ -69,7 +79,11 @@ const fit = computed(() => {
 <template>
   <span
     class="account-badge"
-    :class="{ gold: chosen || symbol, brand: logo }"
+    :class="{
+      gold: chosen || symbol,
+      brand: logo,
+      crop: logo && logo === crop,
+    }"
     :data-logo="logo ? logo.id : undefined"
     :data-symbol="symbol ? bankName || subtype : undefined"
     :data-user-icon="chosen"
@@ -124,6 +138,14 @@ const fit = computed(() => {
   height: 100%;
   object-fit: contain;
   border-radius: 50%;
+}
+.account-badge.crop {
+  background: light-dark(#dadada, #444);
+}
+.account-badge.crop img {
+  border-radius: 0;
+  /* Center the 102px disc at (53, 53) in its 104px source. */
+  transform: scale(calc(104 / 102)) translate(-0.961538%, -0.961538%);
 }
 .empty-mark {
   width: 15px;

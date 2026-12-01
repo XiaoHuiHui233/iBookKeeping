@@ -71,8 +71,20 @@ for (const [name, digest] of [
       .digest("hex"),
   ).toBe(digest);
 }
+const manifestBytes = readFileSync(resolve(refs, "reference-crops.json"));
+assert.equal(
+  createHash("sha256").update(manifestBytes).digest("hex"),
+  "5d74f7d54a72fe7cb685f00395fd4f5172b115d4f57e6a28744bce9d28c1d5d9",
+);
+const crops = JSON.parse(manifestBytes);
+const byIdentity = new Map(
+  crops.assets.map((item) => [item.stablePublicIdentity, item]),
+);
+const verifiedArt = [...banks, ...presetArt, ...crops.assets];
+const byAsset = new Map(verifiedArt.map((item) => [item.asset, item]));
+const byId = new Map(verifiedArt.map((item) => [item.id, item]));
 const allowedArt = new Set(
-  [...banks, ...presetArt].map((item) => "account-logos/" + item.asset),
+  verifiedArt.map((item) => "account-logos/" + item.asset),
 );
 const browser = await chromium.launch({
   executablePath: process.env.REPORT_CHROMIUM,
@@ -107,6 +119,12 @@ try {
     });
     const folders = {};
     const writes = [];
+    const aba = crops.assets.find((item) => item.label === "ABA Bank");
+    const balance = crops.assets.find((item) => item.label === "余额宝");
+    const useCrop = colorScheme === "light";
+    const savedBank = useCrop
+      ? aba
+      : reference("approved-assets/primary.json")[0];
     const accounts = ["银行", "信贷", "充值账户", "理财账户", "独立导入"].map(
       (kind, i) => ({
         id: i + 1,
@@ -118,13 +136,20 @@ try {
     );
     Object.assign(accounts[1], {
       subtype: "信用卡",
-      accountDisplay: { bank: "安徽舒城农商银行" },
+      accountDisplay: { bank: useCrop ? aba.label : "安徽舒城农商银行" },
     });
-    Object.assign(accounts[0], { kind: "钱包", subtype: "支付宝" });
+    Object.assign(accounts[0], {
+      kind: "钱包",
+      subtype: useCrop ? balance.label : "支付宝",
+    });
     Object.assign(accounts[3], {
       kind: "借出",
       subtype: "借出",
       accountDisplay: { version: 1, icon: "receipt" },
+    });
+    Object.assign(accounts[2], {
+      subtype: "天猫超市卡",
+      accountDisplay: { icon: "receipt" },
     });
     const settings = { assetBooks: { 1: { folders, archivedAccounts: [] } } };
     await page.context().route("**/*", async (route) => {
@@ -149,7 +174,7 @@ try {
             if (data.name === "Fixture New")
               expect(data.accountDisplay).toEqual({
                 version: 1,
-                bank: "中国银行",
+                bank: savedBank.label,
                 statementDay: 4,
                 repaymentDay: 18,
               });
@@ -256,6 +281,14 @@ try {
         .locator("xpath=ancestor::div[@class='row'][1]")
         .locator(".empty-mark"),
     ).toBeVisible();
+    const explicit = button("Fixture 2详情").locator(
+      "xpath=ancestor::div[@class='row'][1]",
+    );
+    await expect(explicit.locator("[data-user-icon]")).toHaveAttribute(
+      "data-user-icon",
+      "receipt",
+    );
+    await expect(explicit.locator(".account-badge img")).toHaveCount(0);
     await button("添加账户").click();
 
     const probes = [];
@@ -297,11 +330,8 @@ try {
       ]);
       assert.equal(
         createHash("sha256").update(Buffer.from(bytes)).digest("hex"),
-        item.sha256,
+        byAsset.get(item.asset).sha256,
       );
-      assert.deepEqual(bytes, [
-        ...readFileSync(resolve(refs, "approved-assets", item.asset)),
-      ]);
     }
     const coverage = {};
     async function auditRows(selector, labels, items, isGeneric, section) {
@@ -312,6 +342,8 @@ try {
           const bounds = mark?.getBoundingClientRect();
           const paint = mark && getComputedStyle(mark).backgroundColor;
           return {
+            group: el.closest("section, .type-group").querySelector("h3")
+              .textContent,
             label: el.dataset.bank ?? el.dataset.template,
             id: badge.dataset.logo ?? null,
             src: badge.querySelector("img")?.getAttribute("src") ?? null,
@@ -324,7 +356,10 @@ try {
               badge.getAttribute("aria-hidden") === "true" &&
               badge.textContent.trim() === "" &&
               !!mark &&
-              mark.checkVisibility({ opacityProperty: true, visibilityProperty: true }) &&
+              mark.checkVisibility({
+                opacityProperty: true,
+                visibilityProperty: true,
+              }) &&
               bounds.width > 0 &&
               bounds.height > 0 &&
               /^rgb\(/.test(paint) &&
@@ -336,9 +371,18 @@ try {
       expect(rows).toHaveLength(labels.length);
       coverage[section] = { brand: [], generic: [], unverified: [] };
       for (const [index, label] of labels.entries()) {
-        const art = items.get(label);
+        const position = crops.positions[section][index];
+        assert.equal(position.position, index + 1);
+        assert.equal(position.label, label);
+        assert.equal(position.group, rows[index].group);
+        const art = position.newCrop
+          ? byIdentity.get(position.stablePublicIdentity)
+          : items.get(label);
+        if (position.newCrop) assert.equal(art.label, label);
+        if (art) assert.equal(art.id, position.displayedIdentity);
         const symbol = !art && isGeneric(label);
         expect(rows[index], section + " " + index + " " + label).toEqual({
+          group: position.group,
           label,
           id: art?.id ?? null,
           src: art ? entry.pathname + "account-logos/" + art.asset : null,
@@ -346,14 +390,21 @@ try {
           symbol,
           missing: !art && !symbol,
         });
-        coverage[section][
+        const status =
           art?.category === "generic-symbol" || symbol
             ? "generic"
             : art
               ? "brand"
-              : "unverified"
-        ].push(label);
+              : "unverified";
+        assert.equal(status, position.status);
+        coverage[section][status].push(label);
       }
+      for (const key of ["brand", "generic"])
+        assert.equal(
+          coverage[section][key].length,
+          crops.summary[section][key],
+        );
+      assert.equal(coverage[section].unverified.length, 0);
       const samples = await page
         .locator(selector + " img")
         .evaluateAll(async (els) => {
@@ -371,19 +422,23 @@ try {
               return [
                 el.parentElement.dataset.logo,
                 response.headers.get("content-type"),
-                [...new Uint8Array(await response.arrayBuffer())],
+                new Uint8Array(await response.arrayBuffer()).toBase64(),
+                [el.naturalWidth, el.naturalHeight],
                 colors.size,
               ];
             }),
           );
         });
-      for (const [id, mime, bytes, colors] of samples) {
-        const item = [...items.values()].find((r) => r.id === id);
+      for (const [id, mime, bytes, size, colors] of samples) {
+        const item = byId.get(id);
+        if (item.stablePublicIdentity) assert.deepEqual(size, item.size);
         expect(mime.split(";")[0]).toBe(
           item.asset.endsWith(".svg") ? "image/svg+xml" : "image/png",
         );
         expect(
-          createHash("sha256").update(Buffer.from(bytes)).digest("hex"),
+          createHash("sha256")
+            .update(Buffer.from(bytes, "base64"))
+            .digest("hex"),
         ).toBe(item.sha256);
         expect(colors, id).toBeGreaterThan(1);
       }
@@ -541,16 +596,16 @@ try {
       await expect(page.getByRole("status")).toContainText("没有");
       await search.fill(approved[1].label);
       await checkIdentity(bankRows.first(), approved[1]);
-      await search.fill(rows[0].label);
+      await search.fill(savedBank.label);
       const row = page.locator("[data-bank]").first();
-      await checkIdentity(row, approved[0]);
+      await checkIdentity(row, savedBank);
       await row.click();
-      await checkIdentity(page.locator("#ledger-editor-form"), approved[0]);
+      await checkIdentity(page.locator("#ledger-editor-form"), savedBank);
       await expect(page.getByLabel("名称", { exact: true })).toHaveValue(
-        rows[0].label,
+        savedBank.label,
       );
       await page.goBack();
-      await expect(search).toHaveValue(rows[0].label);
+      await expect(search).toHaveValue(savedBank.label);
       await expect(page.locator("[data-bank]").first()).toBeFocused();
       await page.keyboard.press("Escape");
       await expect(button(type)).toBeFocused();
@@ -598,14 +653,14 @@ try {
       await page.keyboard.press("Escape");
     }
     await button("信用卡").click();
-    await page.locator("[data-bank]").first().click();
+    await page.locator(`[data-bank="${savedBank.label}"]`).first().click();
     await page.getByLabel("名称", { exact: true }).fill("Fixture New");
     await page.getByLabel("账户备注").fill("Fixture Note");
     await page.getByLabel("账单日").fill("4");
     await page.getByLabel("还款日期").fill("18");
     await page.getByLabel("币种", { exact: true }).selectOption("CAD");
     await page.keyboard.press("Escape");
-    await page.locator("[data-bank]").first().click();
+    await page.locator(`[data-bank="${savedBank.label}"]`).first().click();
     await expect(page.getByLabel("名称", { exact: true })).toHaveValue(
       "Fixture New",
     );
@@ -615,13 +670,10 @@ try {
       button("Fixture New详情").locator(
         "xpath=ancestor::div[contains(@class,'row')][1]",
       ),
-      reference("approved-assets/primary.json")[0],
+      savedBank,
     );
     await button("编辑Fixture New").click();
-    await checkIdentity(
-      page.locator("#ledger-editor-form"),
-      reference("approved-assets/primary.json")[0],
-    );
+    await checkIdentity(page.locator("#ledger-editor-form"), savedBank);
     await expect(page.getByLabel("账单日")).toHaveValue("4");
     await expect(page.getByLabel("账户备注")).toHaveValue("Fixture Note");
     await page.getByLabel("账户备注").fill("Edited Fixture Note");
@@ -631,10 +683,7 @@ try {
       await page.screenshot({
         path: resolve(process.env.LOGO_EVIDENCE, colorScheme + "-detail.png"),
       });
-    await checkIdentity(
-      page.locator(".account-flow"),
-      reference("approved-assets/primary.json")[0],
-    );
+    await checkIdentity(page.locator(".account-flow"), savedBank);
     await expect(page.locator(".account-flow")).toContainText("还款日期 18");
     await expect(page.locator(".account-flow")).toContainText(
       "Edited Fixture Note",
@@ -697,21 +746,16 @@ try {
     );
     await button("保存").click();
     await button("添加账户").click();
-    await button("微信钱包").click();
-    await checkIdentity(
-      page.locator("#ledger-editor-form"),
-      presetMap.get("微信钱包"),
-    );
+    const savedPreset = useCrop ? balance : presetMap.get("微信钱包");
+    await button(useCrop ? balance.label : "微信钱包").click();
+    await checkIdentity(page.locator("#ledger-editor-form"), savedPreset);
     await page.getByLabel("名称", { exact: true }).fill("Fixture Preset");
     await page
       .locator("#ledger-editor-form input[placeholder='0.00']")
       .fill("23.45");
     await button("保存").click();
     await button("Fixture Preset详情").click();
-    await checkIdentity(
-      page.locator(".account-flow"),
-      presetMap.get("微信钱包"),
-    );
+    await checkIdentity(page.locator(".account-flow"), savedPreset);
     if (process.env.LOGO_EVIDENCE)
       writeFileSync(
         resolve(process.env.LOGO_EVIDENCE, "coverage.json"),
@@ -736,12 +780,16 @@ try {
         id,
       );
     }
-    await pick("账户", "Fixture Card", "preset-alipay");
+    await pick("账户", "Fixture Card", useCrop ? balance.id : "preset-alipay");
     await expect(money).toHaveValue(initialAmount);
     await button("转账").click();
     const transferAmount = await money.inputValue();
-    await pick("转出账户", "Fixture Card", "preset-alipay");
-    await pick("转入账户", "Fixture 1", later.id);
+    await pick(
+      "转出账户",
+      "Fixture Card",
+      useCrop ? balance.id : "preset-alipay",
+    );
+    await pick("转入账户", "Fixture 1", useCrop ? aba.id : later.id);
     await expect(money).toHaveValue(transferAmount);
     await expect(button("转出账户")).toContainText("Fixture Card");
     if (process.env.LOGO_EVIDENCE)
