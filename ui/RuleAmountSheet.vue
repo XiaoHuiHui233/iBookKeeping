@@ -10,6 +10,7 @@ const props = defineProps<{
   rate?: RateKind;
   signed?: boolean;
   inline?: boolean;
+  openingBalance?: boolean;
   allowZero?: boolean;
   title?: string;
   hint?: string;
@@ -78,7 +79,7 @@ async function finish() {
       .replaceAll("-", "−")
       .replace(/(^|[+×−÷])\./g, (_, prefix) => prefix + "0.");
     const value =
-      props.saveBudget && !expression.value
+      (props.saveBudget || props.openingBalance) && !expression.value
         ? ""
         : props.rate
           ? rateResult(text, props.rate)
@@ -87,6 +88,7 @@ async function finish() {
               Boolean(props.saveBudget || props.allowZero),
               2,
               props.signed,
+              props.openingBalance ? "余额须精确到分" : undefined,
             );
     if (value.replace(/^-/, "").split(".")[0].length > 12)
       throw Error("金额最多支持十二位整数");
