@@ -1602,7 +1602,7 @@ window.addEventListener("keydown", (e) => {
             >
               <Icon name="edit" :size="16" /></button
             ><button @click="tablet ? accountId=a.id : open('adjust', { account: a.id, assetScope:true })">
-              {{ display(a.balance, a.currency) }} ›
+              {{ a.importedBadge ? a.currency + " " : "" }}{{ display(a.balance, a.currency) }} ›
             </button>
             </template>
           </div>
