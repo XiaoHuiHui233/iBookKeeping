@@ -78,12 +78,65 @@
     padding: 14px 18px;
     overflow-wrap: anywhere;
   }
-  .phone-asset-home .ipad-pane:first-child > .hero > small {
+  .asset-net-caption { position: relative; align-self: flex-start; }
+  .phone-asset-home .hero .asset-net-caption > small {
+    display: block;
     color: light-dark(var(--muted), #d0d0d0);
     font-weight: 550;
     font-size: 14px;
     line-height: 20px;
   }
+  .asset-phone-eye {
+    position: absolute;
+    inset: 50% auto auto 100%;
+    transform: translateY(-50%);
+    display: grid;
+    align-items: center;
+    justify-items: start;
+    width: 44px;
+    height: 44px;
+    max-width: none;
+    padding: 0 8px;
+    border-radius: 6px;
+    background: transparent;
+    color: light-dark(var(--muted), #b8b8b8);
+    touch-action: pan-y pinch-zoom;
+    -webkit-touch-callout: none;
+    -webkit-user-select: none;
+    user-select: none;
+  }
+  .asset-phone-eye:focus-visible { outline: 2px solid var(--blue); outline-offset: -2px; }
+  .hidden-assets-dialog {
+    box-sizing: border-box;
+    width: min(100%, 30rem);
+    max-width: none;
+    max-height: min(80dvh, 36rem);
+    margin: auto auto 0;
+    padding: 12px 16px max(16px, env(safe-area-inset-bottom));
+    border: 0;
+    border-radius: 20px 20px 0 0;
+    background: var(--card);
+    color: var(--text);
+    overscroll-behavior: contain;
+  }
+  .hidden-assets-dialog::backdrop { background: rgb(0 0 0 / 54%); }
+  .hidden-assets-dialog header { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; }
+  .hidden-assets-dialog header button { justify-self: start; min-height: 44px; }
+  .hidden-assets-dialog header h2 { margin: 0; font-size: 17px; }
+  .hidden-assets-dialog p { color: var(--muted); text-align: center; }
+  .hidden-assets-dialog ul { margin: 8px 0 0; padding: 0; list-style: none; }
+  .hidden-assets-dialog li {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) minmax(0, max-content);
+    align-items: center;
+    gap: 10px;
+    min-height: 56px;
+    padding-block: 6px;
+    overflow-wrap: anywhere;
+  }
+  .hidden-assets-dialog li + li { border-top: 1px solid var(--line); }
+  .hidden-assets-dialog li small { display: block; color: var(--muted); }
+  .hidden-assets-dialog li > span:last-child { text-align: end; font-variant-numeric: tabular-nums; }
   main.phone-asset-home .ipad-pane:first-child > .hero > strong {
     margin: 0 0 6px;
     font-variant-numeric: tabular-nums;

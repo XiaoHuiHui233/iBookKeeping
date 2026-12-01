@@ -73,6 +73,7 @@ try {
     });
     page.setDefaultTimeout(5000);
     const context = page.context(), denied = [], errors = [], assets = {};
+    let responses = fixtures;
     page.on("pageerror", error => errors.push(error.message));
     await context.routeWebSocket("**/*", socket => socket.close());
     await context.route("**/*", async route => {
@@ -85,8 +86,8 @@ try {
       if (path.startsWith("api/v1/")) {
         const key = path.slice("api/v1/".length);
         const method = ["assetSummary", "credit", "report"].includes(key) ? "POST" : "GET";
-        return req.method() === method && Object.hasOwn(fixtures, key)
-          ? route.fulfill({json: fixtures[key]}) : deny();
+        return req.method() === method && Object.hasOwn(responses, key)
+          ? route.fulfill({json: responses[key]}) : deny();
       }
       const parts = path.split("/").map(decodeURIComponent);
       if (req.method() !== "GET" || url.search || (path && parts.some(part =>
@@ -131,7 +132,8 @@ try {
       const selectors = {
         top: ".assets > .topline", title: ".assets > h1", smallTitle: ".assets .assets-compact-title",
         add: ".assets .topline > .round", more: ".assets .topline .tools > .round:not(.avatar)", avatar: ".assets .topline .avatar",
-        hero: ".assets .ipad-pane:first-child > .hero", caption: ".assets .hero > small", net: ".assets .hero > strong", figures: ".assets .submetrics",
+        hero: ".assets .ipad-pane:first-child > .hero", caption: ".assets .hero > small, .assets .asset-net-caption small", net: ".assets .hero > strong", figures: ".assets .submetrics",
+        eye: ".assets .asset-phone-eye",
         in: ".assets .loans button:first-child", out: ".assets .loans button:nth-child(2)", tabs: ".bottom-tabs", selected: ".bottom-tabs .tab-track i",
         groups: ".assets .asset-account-group", headings: ".asset-account-group h2", rows: ".asset-account-group .row:first-of-type",
         regular: ".asset-account-group .row:nth-last-child(1)", badges: ".asset-account-group .row:first-of-type .account-badge",
@@ -268,9 +270,9 @@ try {
       await expect(hero.locator("strong")).toHaveText("••••");
       await button("显示金额",menu).tap();
       if (!baseline && phone) {
-        await button("查看隐藏账户",menu).tap();
+        await button("查看隐藏账户",menu).press("Enter");
         await expect(button("练习借出详情", main)).toHaveCount(1);
-        await button("收起隐藏账户",menu).tap();
+        await button("收起隐藏账户",menu).press("Enter");
         await expect(button("练习借出详情", main)).toHaveCount(0);
         const pickerButton = button("展示币种", menu);
         await pickerButton.tap();
@@ -316,6 +318,108 @@ try {
       await button("演示信用组合 USD详情",credit).tap();
       await expect(main.locator(".account-flow .hero")).toContainText(/演示信用组合.*USD/s);
       await button("返回资产",main.locator(".account-flow")).tap();
+    }
+    if (phone && !baseline) {
+      // Touch input, not synthetic DOM events: the hold must open before release.
+      const eye = hero.getByRole("button", {name: /^(显示|遮蔽)金额$/});
+      const hiddenAssets = page.getByRole("dialog", {name: "已隐藏资产", exact: true});
+      const returnButton = button("返回", hiddenAssets);
+      const amount = hero.locator(":scope > strong");
+      const fundsToggle = funds.getByRole("heading").getByRole("button");
+      await expect(eye, "a reachable eye beside the mobile net-assets caption").toBeVisible();
+      await expect(eye).toHaveAccessibleDescription(/更多菜单查看隐藏账户/);
+      await expect(eye).toHaveAttribute("aria-keyshortcuts", "Shift+Enter");
+      await fundsToggle.tap();
+      await expect(fundsToggle).toHaveAttribute("aria-expanded", "false");
+      await page.evaluate(() => window.scrollTo(0, 52));
+      await expect.poll(() => page.evaluate(() => scrollY)).toBe(52);
+      const eyeBox = await eye.boundingBox();
+      assert.ok(eyeBox.width >= 44 && eyeBox.height >= 44);
+      const captionBox = await hero.getByText("净资产", {exact:true}).boundingBox();
+      const glyphBox = await eye.locator("svg").boundingBox();
+      near(glyphBox.x - captionBox.x - captionBox.width, 8, 2, "eye after net-assets label");
+      near(glyphBox.y + glyphBox.height/2, captionBox.y + captionBox.height/2, 1, "eye aligned with label");
+      assert.ok(await eye.evaluate(el => {
+        const rect = el.getBoundingClientRect();
+        return [[2,2], [rect.width-2,2], [2,rect.height-2], [rect.width-2,rect.height-2]].every(([x,y]) =>
+          el.contains(document.elementFromPoint(rect.x+x,rect.y+y)));
+      }), "all four corners of the eye's touch target are reachable");
+      await eye.tap();
+      await expect(amount).toHaveText("••••");
+      await expect(hiddenAssets).toBeHidden();
+      const point = { x: Math.round(eyeBox.x + eyeBox.width/2), y: Math.round(eyeBox.y + eyeBox.height/2) };
+      const touch = (type, p) => cdp.send("Input.dispatchTouchEvent", {type, touchPoints: p ? [p] : []});
+      await touch("touchStart", point);
+      await page.waitForTimeout(180);
+      await expect(hiddenAssets).toBeHidden();
+      await expect(hiddenAssets).toBeVisible(); // Still pressed.
+      await touch("touchEnd");
+      await expect(hiddenAssets).toBeVisible();
+      await expect(hiddenAssets.getByRole("listitem")).toHaveCount(2);
+      await expect(hiddenAssets.getByText("练习借入", {exact:true})).toBeVisible();
+      await expect(hiddenAssets.getByText("练习借出", {exact:true})).toBeVisible();
+      await expect(hiddenAssets.getByText("••••", {exact:true})).toHaveCount(2);
+      await expect(returnButton).toBeFocused();
+      await capture("hidden-assets");
+      await returnButton.tap();
+      const expectUnchanged = async () => {
+        await expect(hiddenAssets).toBeHidden();
+        await expect(amount).toHaveText("••••");
+        await expect(fundsToggle).toHaveAttribute("aria-expanded", "false");
+        await expect(button("练习借出详情", main)).toHaveCount(0);
+        await expect.poll(() => page.evaluate(() => scrollY)).toBe(52);
+      };
+      await expectUnchanged();
+      await expect(eye).toBeFocused();
+      await touch("touchStart", point);
+      await touch("touchMove", {...point, x: point.x + 15}); // Still within the button.
+      await page.waitForTimeout(650);
+      await touch("touchEnd");
+      await expectUnchanged();
+      await touch("touchStart", point);
+      await touch("touchCancel");
+      await page.waitForTimeout(650);
+      await expectUnchanged();
+
+      await eye.press("Shift+Enter");
+      await expect(hiddenAssets).toBeVisible();
+      await page.keyboard.press("Tab");
+      await expect(returnButton).toBeFocused();
+      await page.keyboard.press("Escape");
+      await expectUnchanged();
+      await expect(eye).toBeFocused();
+      await eye.press("Space");
+      await expect(amount).toHaveText("¥ 2,345.07");
+      await eye.press("Shift+Enter");
+      await expect(hiddenAssets.getByText("¥ -124.31", {exact:true})).toBeVisible();
+      await page.goBack();
+      await expect(hiddenAssets).toBeHidden();
+      await expect(page).toHaveURL(/#assets$/);
+      await expect(eye).toBeFocused();
+      await expect.poll(() => page.evaluate(() => scrollY)).toBe(52);
+      await expect(fundsToggle).toHaveAttribute("aria-expanded", "false");
+      await page.goForward();
+      await expect(hiddenAssets).toBeVisible();
+      await returnButton.press("Enter");
+      await expect(hiddenAssets).toBeHidden();
+      await eye.tap();
+      await expectUnchanged();
+
+      responses = {...fixtures, state: {...state, accounts: accounts.map(a => ({...a, visible:true}))}};
+      await page.reload();
+      await expect(eye).toBeVisible();
+      const emptyEye = await eye.boundingBox();
+      await touch("touchStart", {x:Math.round(emptyEye.x + emptyEye.width/2), y:Math.round(emptyEye.y + emptyEye.height/2)});
+      await expect(hiddenAssets.getByText("暂无隐藏资产", {exact:true})).toBeVisible();
+      await touch("touchEnd");
+      await expect(hiddenAssets.getByRole("listitem")).toHaveCount(0);
+      await returnButton.press("Enter");
+      await expect(eye).toBeFocused();
+      await expect(amount).not.toHaveText("••••");
+      console.log(`${width}×${height}: asset eye touch timing, cancellation, keyboard, empty/nonempty list and return OK`);
+    } else if (!phone && !baseline) {
+      await expect(hero.locator(".asset-phone-eye")).toHaveCount(0);
+      if (tablet) await expect(hero.getByRole("button", {name:"遮蔽金额",exact:true})).toBeVisible();
     }
     assert.deepEqual(denied, []);
     assert.deepEqual(errors, []);

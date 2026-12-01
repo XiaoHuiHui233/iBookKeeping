@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { isCurrencyReturn } from "./surfaces/dialog";
+import { cycleFocus, isCurrencyReturn } from "./surfaces/dialog";
 import CurrencyField from "./CurrencyField.vue";
 import AccountBadge from "./AccountBadge.vue";
 import SavingForm from "./SavingForm.vue";
@@ -330,6 +330,7 @@ function openCalendar() {
 function syncLocation(event?: Event) {
   if (event instanceof PopStateEvent && popNumericSheet(event)) return;
   if (isCurrencyReturn(event)) return;
+  if (event instanceof PopStateEvent && syncHiddenAssetsHistory(event)) return;
   if (event?.type === "popstate" && ["account", "editAccount"].includes(editor.value)
       && route.value === routeFromHash()) return;
   calendar.value = location.hash === "#calendar";
@@ -715,6 +716,99 @@ function planned(p: Row) {
 const assetPanel = ref<"groups" | "archive" | "">("");
 const phoneAssetHome = computed(() => phone.value && route.value === "assets" && !assetPanel.value);
 const phoneAssetDetail = computed(() => phoneAssetHome.value && !!selectedAccount.value);
+const assetEye = ref<HTMLButtonElement>();
+const hiddenAssetsDialog = ref<HTMLDialogElement>();
+let hiddenAssetsScroll: number | undefined;
+let hiddenAssetsReturning = false;
+let assetEyePress: { id: number; x: number; y: number; timer: number } | undefined;
+
+function showHiddenAssets() {
+  const dialog = hiddenAssetsDialog.value;
+  if (!phoneAssetHome.value || phoneAssetDetail.value || !dialog || dialog.open) return;
+  if (!history.state?.assetHiddenList) history.pushState({ ...history.state, assetHiddenList: true }, "");
+  hiddenAssetsScroll = window.scrollY;
+  assetEye.value?.focus({ preventScroll: true });
+  dialog.showModal();
+}
+function closeHiddenAssets(restore = true) {
+  hiddenAssetsDialog.value?.close();
+  if (restore && assetEye.value?.isConnected && hiddenAssetsScroll !== undefined) {
+    window.scrollTo(0, hiddenAssetsScroll);
+    assetEye.value.focus({ preventScroll: true });
+  }
+  hiddenAssetsScroll = undefined;
+  hiddenAssetsReturning = false;
+}
+function dismissHiddenAssets() {
+  if (hiddenAssetsReturning) return;
+  if (history.state?.assetHiddenList) {
+    hiddenAssetsReturning = true;
+    history.back();
+  } else closeHiddenAssets();
+}
+function syncHiddenAssetsHistory(event: PopStateEvent) {
+  const sameAssetPage = route.value === "assets" && routeFromHash() === "assets";
+  if (hiddenAssetsScroll !== undefined) {
+    if (!event.state?.assetHiddenList || !sameAssetPage) closeHiddenAssets(sameAssetPage);
+    return sameAssetPage;
+  }
+  if (sameAssetPage && event.state?.assetHiddenList && phoneAssetHome.value && !phoneAssetDetail.value) {
+    showHiddenAssets();
+    return true;
+  }
+  return false;
+}
+
+function cancelAssetEyePress() {
+  if (assetEyePress) window.clearTimeout(assetEyePress.timer);
+  assetEyePress = undefined;
+}
+function startAssetEyePress(event: PointerEvent) {
+  cancelAssetEyePress();
+  if (!event.isPrimary || event.button !== 0) return;
+  // Keep the compatibility mouse sequence from moving focus out of the sheet
+  // when the finger is released after the sheet has already opened.
+  event.preventDefault();
+  const button = event.currentTarget as HTMLButtonElement;
+  if (event.isTrusted) button.setPointerCapture?.(event.pointerId);
+  assetEyePress = {
+    id: event.pointerId, x: event.clientX, y: event.clientY,
+    timer: window.setTimeout(() => {
+      cancelAssetEyePress();
+      showHiddenAssets();
+    }, 550),
+  };
+}
+function moveAssetEyePress(event: PointerEvent) {
+  if (assetEyePress?.id === event.pointerId &&
+      Math.hypot(event.clientX - assetEyePress.x, event.clientY - assetEyePress.y) > 10)
+    cancelAssetEyePress();
+}
+function endAssetEyePress(event: PointerEvent) {
+  moveAssetEyePress(event);
+  if (assetEyePress?.id !== event.pointerId) return;
+  cancelAssetEyePress();
+  const button = event.currentTarget as HTMLButtonElement;
+  if (button.contains(document.elementFromPoint(event.clientX, event.clientY))) hidden.value = !hidden.value;
+}
+function activateAssetEye(event: MouseEvent) {
+  // Pointer taps have already been handled on pointerup. A compatibility click
+  // after a hold or a cancelled drag must never change amount visibility.
+  if (event.detail === 0) hidden.value = !hidden.value;
+}
+watch(assetEye, cancelAssetEyePress, { flush: "sync" });
+watch([phoneAssetHome, phoneAssetDetail, book, profileId], () => {
+  if (hiddenAssetsDialog.value?.open) dismissHiddenAssets();
+});
+onMounted(() => {
+  window.addEventListener("blur", cancelAssetEyePress);
+  window.addEventListener("scroll", cancelAssetEyePress, { passive: true });
+});
+onBeforeUnmount(() => {
+  cancelAssetEyePress();
+  window.removeEventListener("blur", cancelAssetEyePress);
+  window.removeEventListener("scroll", cancelAssetEyePress);
+});
 const assetHeader = ref<HTMLElement>();
 const assetDetailTitle = ref<HTMLElement>();
 const assetTitleCompact = ref(false);
@@ -753,6 +847,7 @@ watch([route, book, profileId], () => {
 const archivedIds = computed(() => new Set<number>(prefs.value.archivedAccounts ?? []));
 const folders = computed<Record<string, number[]>>(() => prefs.value.folders ?? {});
 const listedAccounts = computed(() => accounts.value.filter(a => !archivedIds.value.has(a.id)));
+const hiddenAssetAccounts = computed(() => listedAccounts.value.filter(a => !a.visible));
 function folderFor(id: number) {
   return Object.entries(folders.value).find(([, ids]) => ids.includes(id))?.[0];
 }
@@ -1634,8 +1729,25 @@ window.addEventListener("keydown", (e) => {
             </section>
           </template>
         </section><div v-else class="ipad-split"><div v-show="!phoneAssetDetail" class="ipad-pane"><article class="hero">
-          <button v-if="tablet" class="asset-more" data-menu-trigger aria-haspopup="dialog" :aria-expanded="menu === 'context'" @click="toggleMenu('context', $event)">更多</button><small :title="phoneAssetHome ? '纳入汇总的净资产' : undefined">{{ tablet || phoneAssetHome ? "净资产" : "纳入汇总的净资产" }}{{ phoneAssetHome ? '' : ' · ' + currency }}</small><button v-if="tablet" class="asset-eye" :aria-label="hidden?'显示金额':'遮蔽金额'" @click="hidden=!hidden"><Icon name="eye" :size="19"/></button
-          ><strong>{{ phoneAssetHome ? assetMoney(assets - debt, currency) : display(assets - debt) }}</strong>
+          <button v-if="tablet" class="asset-more" data-menu-trigger aria-haspopup="dialog" :aria-expanded="menu === 'context'" @click="toggleMenu('context', $event)">更多</button>
+          <div v-if="phoneAssetHome" class="asset-net-caption">
+            <small title="纳入汇总的净资产">净资产</small>
+            <button ref="assetEye" type="button" class="asset-phone-eye" :aria-label="hidden?'显示金额':'遮蔽金额'"
+              aria-describedby="asset-eye-help"
+              aria-keyshortcuts="Shift+Enter" title="长按或按 Shift+Enter 查看已隐藏资产"
+              @pointerdown="startAssetEyePress" @pointermove="moveAssetEyePress" @pointerup="endAssetEyePress"
+              @pointercancel="cancelAssetEyePress" @lostpointercapture="cancelAssetEyePress" @blur="cancelAssetEyePress"
+              @contextmenu.prevent @click="activateAssetEye" @keydown.shift.enter.exact.prevent="!$event.repeat && showHiddenAssets()">
+              <svg width="19" height="19" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                <path fill="currentColor" fill-rule="evenodd" d="M1 12c2.6-4.5 6.5-7.8 11-7.8s8.4 3.3 11 7.8c-2.6 4.5-6.5 7.8-11 7.8S3.6 16.5 1 12Zm11-4.2a4.2 4.2 0 1 0 0 8.4 4.2 4.2 0 0 0 0-8.4Zm0 2.1a2.1 2.1 0 1 1-2.1 2.1c0-1.2.9-2.1 2.1-2.1Z" />
+                <path v-if="hidden" d="M3 3l18 18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" />
+              </svg>
+            </button>
+            <span id="asset-eye-help" hidden>长按或按 Shift+Enter 查看已隐藏资产，也可从更多菜单查看隐藏账户。</span>
+          </div>
+          <small v-else>{{ tablet ? "净资产" : "纳入汇总的净资产" }} · {{ currency }}</small>
+          <button v-if="tablet" class="asset-eye" :aria-label="hidden?'显示金额':'遮蔽金额'" @click="hidden=!hidden"><Icon name="eye" :size="19"/></button>
+          <strong>{{ phoneAssetHome ? assetMoney(assets - debt, currency) : display(assets - debt) }}</strong>
           <div class="submetrics">
             <span
               >总资产<b>{{ phoneAssetHome ? assetMoney(assets,currency) : display(assets) }}</b></span
@@ -1743,7 +1855,22 @@ window.addEventListener("keydown", (e) => {
               <div class="row"><LedgerCategory :event="row.event"><small>{{ billClock(row.event.time) || (timePrefs.billTime ? "—" : "") }}</small></LedgerCategory><b>{{ personal.showSigns && row.delta>0 ? '+' : '' }}{{ display(row.delta, selectedAccount.currency) }}<small>余额 {{ display(row.balance, selectedAccount.currency) }} {{ selectedAccount.currency }}</small></b></div>
             </template></details></section></template>
           <p v-else class="choose-empty">请选择资产账户</p>
-        </div></div></template
+        </div></div>
+        <dialog v-if="phoneAssetHome" ref="hiddenAssetsDialog" class="hidden-assets-dialog"
+          aria-labelledby="hidden-assets-title" @cancel.prevent="dismissHiddenAssets" @keydown="cycleFocus($event, hiddenAssetsDialog)">
+          <header>
+            <button type="button" autofocus @click="dismissHiddenAssets">返回</button>
+            <h2 id="hidden-assets-title">已隐藏资产</h2>
+          </header>
+          <p v-if="!hiddenAssetAccounts.length">暂无隐藏资产</p>
+          <ul v-else role="list">
+            <li v-for="a in hiddenAssetAccounts" :key="a.id">
+              <AccountBadge :account="a" />
+              <div><strong>{{ a.name }}</strong><small>{{ a.subtype || a.kind }} · {{ a.currency }}</small></div>
+              <span>{{ assetMoney(a.balance, a.currency) }}</span>
+            </li>
+          </ul>
+        </dialog></template
       >
       <template v-else-if="route === 'savings'"
         ><div class="ipad-split"><div class="ipad-pane"><div class="methods">
