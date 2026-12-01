@@ -332,22 +332,52 @@ try {
         ["templateList", 2, ".rule-item", ".rule-tray"],
         ["rule-bills/1", 3, ".swipe-row .row", ".swipe-actions"],
       ]) {
-        await page.goto("https://fixture.test/#" + route);
+        if (route === "rule-bills/1" && [320, 393].includes(width)) {
+          await page.goto("https://fixture.test/#rules");
+          await page.reload();
+          const rule = page.locator(".rule-list .rule-item").first();
+          await rule.press("ArrowLeft");
+          await expect(rule).toHaveAttribute("aria-expanded", "true");
+          await expect(rule).toHaveCSS("transform", "matrix(1, 0, 0, 1, -224, 0)");
+          await button("查看账单").press("Enter");
+          await page.waitForURL("**/#rule-bills/1");
+        } else {
+          await page.goto("https://fixture.test/#" + route);
+        }
         if (route === "rule-bills/1") {
           const sort = button("账单排序");
           if ([320, 393].includes(width)) {
             const header = page.locator(".page > .topline");
-            await header.evaluate(el => el.scrollIntoView({ block: "start" }));
             const heading = header.getByRole("heading", { name: rows[0].name, exact: true });
             await expect(heading).toBeVisible();
             const card = page.locator(".page > section").first();
             await expect(card).toBeVisible();
+            await header.evaluate(el => {
+              for (let p = el.parentElement; p; p = p.parentElement)
+                p.scrollTo({ top: 0, behavior: "instant" });
+              window.scrollTo({ top: 0, behavior: "instant" });
+            });
+            await expect.poll(() => header.evaluate(async el => {
+              for (let frame = 0; frame < 2; frame++) {
+                await new Promise(requestAnimationFrame);
+                if (window.scrollY !== 0) return false;
+                for (let p = el.parentElement; p; p = p.parentElement)
+                  if (p.scrollTop !== 0) return false;
+              }
+              return true;
+            })).toBe(true);
             if (evidence) await page.screenshot({ path: resolve(evidence, width + "-rule-bills-title.png") });
             const [bar, title, first, back, more] = await Promise.all(
               [header, heading, card, header.getByRole("button", { name: "Back", exact: true }), sort]
                 .map((element) => element.boundingBox()),
             );
             console.log(width, "rule bills title", { bar, title, first, back, more });
+            assert.ok(bar.y >= 0);
+            for (const box of [back, more]) {
+              assert.ok(box.width >= 36 && box.height >= 36);
+              assert.ok(box.x >= 0 && box.y >= 0 &&
+                box.x + box.width <= width && box.y + box.height <= height);
+            }
             assert.ok(title.y >= bar.y && title.y + title.height <= bar.y + bar.height,
               "visible title must fit within header");
             assert.ok(title.y + title.height <= first.y);
@@ -359,8 +389,9 @@ try {
             for (const control of [header.getByRole("button", { name: "Back", exact: true }), sort]) {
               assert.ok(await control.evaluate((el) => {
                 const r = el.getBoundingClientRect();
-                return [r.left + 2, r.right - 2].every(x =>
-                  el.contains(document.elementFromPoint(x, r.top + r.height / 2)));
+                const x = r.left + r.width / 2, y = r.top + r.height / 2;
+                return [[r.left + 2, y], [r.right - 2, y], [x, r.top + 2], [x, r.bottom - 2]]
+                  .every(([cx, cy]) => el.contains(document.elementFromPoint(cx, cy)));
               }));
             }
           }
