@@ -1,0 +1,331 @@
+import { chromium, expect } from "@playwright/test";
+import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { mkdir, readFile, realpath, writeFile } from "node:fs/promises";
+import { resolve, sep } from "node:path";
+
+// Read-only when pointed at a deployed build: only exact files from dist can
+// reach the network, and every API request is answered locally or rejected.
+const target = process.env.ASSET_HOME_ENTRY;
+const entry = new URL(target || "https://fixture.test/");
+const dist = await realpath(process.env.MOBILE_UI_DIST || "dist");
+const output = process.env.ASSET_HOME_EVIDENCE;
+const baseline = process.env.ASSET_HOME_CAPTURE_BASELINE === "1";
+if (target) assert.ok([
+  "http://192.168.2.200:8017/", "https://bsrserver.org.cn:8443/ibookkeeping/",
+].includes(entry.href));
+if (output) await mkdir(output, { recursive: true });
+
+const sample = (id, name, kind, subtype, extra = {}) => ({
+  id, name, kind, subtype, currency: "CNY", visible: true, included: true, ...extra,
+});
+const accounts = [
+  ...Array.from({length: 6}, (_, i) => sample(101 + i, `示例资金 ${i + 1}${i === 3 ? ' [保留]' : ''}`, "银行", "储蓄卡", {
+    included: i !== 1, accountDisplay: { bank: "中国银行" },
+  })),
+  ...Array.from({length: 10}, (_, i) => sample(201 + i, i === 9 ? "演示信用组合" : `演示信用 ${i + 1}`, "信贷", "信用卡", {
+    accountDisplay: { bank: "招商银行", ...(i !== 3 && {statementDay: 20, repaymentDay: i === 4 ? 18 : 9}) },
+    included: i !== 2, ...(i !== 3 && { limit: 309900 + i * 950 }),
+  })),
+  sample(261, "演示信用组合", "信贷", "信用卡", {
+    currency: "USD", limit: 75000, accountDisplay: { bank: "招商银行", statementDay: 31, repaymentDay: 13 },
+  }),
+  ...Array.from({length: 5}, (_, i) => sample(301 + i, `练习充值 ${i + 1}`, "充值账户", "饭卡")),
+  sample(401, "练习理财 A", "理财账户", "基金"), sample(402, "练习理财 B", "理财账户", "基金"),
+  sample(501, "练习借入", "借入", "借入", {visible: false}),
+  sample(502, "练习借出", "借出", "借出", {visible: false}),
+];
+const balances = Object.fromEntries(accounts.map((a, i) => [a.id,
+  a.id === 261 ? -4356 : a.kind === "信贷" ? -(2478 + i * 481) : (i + 3) * 1537,
+]));
+Object.assign(balances, {501: -12431, 502: 23867});
+const events = accounts.map((a, i) => ({ id: i + 1, kind: "opening", book: 1,
+  currency: a.currency, date: "2026-02-01", time: "09:00", expense: 0, income: 0,
+  postings: [[a.id, balances[a.id]]], tags: [],
+}));
+const settings = {};
+const state = { settings, books: [{id: 1, name: "视觉验收账本"}], accounts, events,
+  accountPresentationGroups: [[210, 261]],
+};
+const avatar = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 96"><rect width="96" height="96" fill="#7564a8"/><circle cx="48" cy="36" r="21" fill="#e4d6f7"/><circle cx="48" cy="98" r="41" fill="#e4d6f7"/></svg>';
+const fixtures = {
+  session: { user: "fixture", profileId: 7, hasAvatar: true }, "state-version": {version: "1"}, state,
+  "books/1/month": {days: {}, rows: []}, "books/1/reimbursements": {rows: []},
+  assetSummary: {balances, net: 765432, missing: []},
+  report: {start: "2026-02-01", end: "2026-02-28", days: [], scope: {books: [1], tags: [], accounts: []}},
+  credit: Object.fromEntries(accounts.filter(a => a.kind === "信贷").map(a => [a.id, {
+    available: a.limit == null ? null : a.limit + balances[a.id], debt: -balances[a.id], statement: 121,
+  }])),
+};
+const browser = await chromium.launch({ executablePath: process.env.REPORT_CHROMIUM, args: ["--force-color-profile=srgb"] });
+const near = (actual, target, tolerance, label) =>
+  assert.ok(Math.abs(actual - target) <= tolerance, `${label}: ${actual} versus ${target} ±${tolerance}`);
+const hash = bytes => createHash("sha256").update(bytes).digest("hex");
+
+try {
+  const cases = target ? [[393, 852, 59, 34, "dark"]] : [
+    [393, 852, 59, 34, "dark"], [320, 568, 0, 0, "light"], [744, 1133, 0, 0, "dark"], [1194, 830, 24, 20, "dark"],
+  ];
+  for (const [width,height,top,bottom,colorScheme] of cases) {
+    const phone = width <= 600, tablet = width === 1194;
+    const page = await browser.newPage({ viewport: {width,height}, deviceScaleFactor: width === 393 ? 1080/393 : 1,
+      isMobile: phone, hasTouch: true, locale: "zh-CN", colorScheme, reducedMotion: "reduce", serviceWorkers: "block",
+    });
+    page.setDefaultTimeout(5000);
+    const context = page.context(), denied = [], errors = [], assets = {};
+    page.on("pageerror", error => errors.push(error.message));
+    await context.routeWebSocket("**/*", socket => socket.close());
+    await context.route("**/*", async route => {
+      const req = route.request(), url = new URL(req.url());
+      const deny = () => { denied.push(`${req.method()} ${url.pathname}`); return route.abort(); };
+      if (url.origin !== entry.origin || !url.pathname.startsWith(entry.pathname)) return deny();
+      const path = url.pathname.slice(entry.pathname.length);
+      if (path === "api/v1/profile/avatar" && req.method() === "GET")
+        return route.fulfill({contentType: "image/svg+xml", body: avatar});
+      if (path.startsWith("api/v1/")) {
+        const key = path.slice("api/v1/".length);
+        const method = ["assetSummary", "credit", "report"].includes(key) ? "POST" : "GET";
+        return req.method() === method && Object.hasOwn(fixtures, key)
+          ? route.fulfill({json: fixtures[key]}) : deny();
+      }
+      const parts = path.split("/").map(decodeURIComponent);
+      if (req.method() !== "GET" || url.search || (path && parts.some(part =>
+        !/^[\p{L}\p{N}_.-]+$/u.test(part) || part === "." || part === ".."))) return deny();
+      const candidate = resolve(dist, parts.join("/") || "index.html");
+      if (!candidate.startsWith(dist + sep)) return deny();
+      const file = await realpath(candidate).catch(() => null);
+      if (!file?.startsWith(dist + sep)) return deny();
+      if (!target) return route.fulfill({path: file});
+      const expected = await readFile(file);
+      const response = await route.fetch({maxRedirects: 0, headers: {Cookie: "", "Cache-Control":"no-cache"}});
+      const bytes = await response.body();
+      if (!response.ok() || !bytes.equals(expected)) return deny();
+      assets[path || "index.html"] = hash(bytes);
+      const headers = response.headers();
+      delete headers["set-cookie"];
+      return route.fulfill({response, headers});
+    });
+    const cdp = await context.newCDPSession(page);
+    await cdp.send("Emulation.setSafeAreaInsetsOverride", {insets: {top,bottom}});
+    await page.clock.setFixedTime(new Date("2026-02-16T08:30:00Z"));
+    await page.goto(entry.href);
+    const nav = page.locator(tablet ? ".ipad-rail" : ".bottom-tabs");
+    const button = (name, from = page) => from.getByRole("button", { name, exact: true });
+    await button("资产", nav).tap();
+    const main = page.locator("main.assets");
+    const header = main.locator(":scope > .topline");
+    const group = name => main.locator(".asset-account-group").filter({has: page.getByRole("heading", {name: new RegExp(name)})});
+    const funds = group("资金账户"), credit = group("信用账户"), recharge = group("充值账户"), wealth = group("理财账户");
+    const rows = g => g.locator(".row");
+    const hero = main.locator(".ipad-pane:first-child > .hero");
+    const loans = main.locator(".loans > button");
+    await expect(rows(funds)).toHaveCount(6);
+    await expect(rows(credit)).toHaveCount(10);
+    await expect(rows(recharge)).toHaveCount(5);
+    await expect(rows(wealth)).toHaveCount(2);
+    await expect(hero.locator("strong")).not.toHaveText("0.00");
+    if (!tablet) await expect.poll(() => header.locator(".avatar img").evaluate(img => img.naturalWidth)).toBeGreaterThan(0);
+    await expect(nav.locator("[aria-current=page]")).toHaveText("资产");
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
+    const measure = (phase) => page.evaluate(phase => {
+      const selectors = {
+        top: ".assets > .topline", title: ".assets > h1", smallTitle: ".assets .assets-compact-title",
+        add: ".assets .topline > .round", more: ".assets .topline .tools > .round:not(.avatar)", avatar: ".assets .topline .avatar",
+        hero: ".assets .ipad-pane:first-child > .hero", caption: ".assets .hero > small", net: ".assets .hero > strong", figures: ".assets .submetrics",
+        in: ".assets .loans button:first-child", out: ".assets .loans button:nth-child(2)", tabs: ".bottom-tabs", selected: ".bottom-tabs .tab-track i",
+        groups: ".assets .asset-account-group", headings: ".asset-account-group h2", rows: ".asset-account-group .row:first-of-type",
+        regular: ".asset-account-group .row:nth-last-child(1)", badges: ".asset-account-group .row:first-of-type .account-badge",
+        names: ".asset-account-group .row:first-of-type .account-name", types: ".asset-account-group .asset-row-type", amounts: ".asset-account-group .asset-row-balance",
+      };
+      const inspect = el => {
+        const r = el.getBoundingClientRect(), s = getComputedStyle(el);
+        return { box: [r.x,r.y,r.width,r.height].map(x=>Math.round(x*100)/100), bg: s.backgroundColor,
+          color: s.color, font: s.fontSize, opacity: s.opacity, radius: s.borderTopLeftRadius, blur: s.backdropFilter };
+      };
+      const result = { phase, viewport: [innerWidth,innerHeight,devicePixelRatio], scroll: scrollY };
+      for (const [key,selector] of Object.entries(selectors)) result[key] = [...document.querySelectorAll(selector)].map(inspect);
+      return result;
+    },phase);
+    async function capture(phase) {
+      if (!output) return;
+      await page.evaluate(() => document.fonts.ready);
+      // Chromium paints tap feedback in the compositor, not as a CSS animation.
+      // Capture stable wide-layout comparisons, not the transient focus flash.
+      if (!phone && phase === "overview") await page.waitForTimeout(400);
+      const tag = `${width}-${colorScheme}-${phase}`;
+      await page.screenshot({path: resolve(output, `${tag}.png`), animations: "disabled"});
+      const record = await measure(phase);
+      await writeFile(resolve(output, `${tag}.json`), JSON.stringify(record, null, 2));
+    }
+    await capture("overview");
+    if (phone && !baseline) {
+      const toggle = g => g.getByRole("heading").getByRole("button", {name: /账户/});
+      const first = await rows(funds).first().boundingBox(), icon = await rows(funds).first().locator(".account-badge").boundingBox();
+      near(first.x, 16, 1, "group gutter");
+      near(first.height,65,1,"regular row height");
+      near(icon.x,width <= 360 ? 28 : 36,1,"icon inset");
+      near(icon.width,36,1,"icon size");
+      await expect(rows(funds).nth(1)).toContainText("不计入");
+      await expect(rows(funds).first()).toContainText("[储蓄卡]");
+      await expect(rows(funds).nth(3).locator(".asset-row-name")).toHaveText("示例资金 4 [保留]");
+      await expect(hero.locator("strong")).toHaveText("¥ 2,345.07");
+      await expect(funds.locator(".asset-group-total")).toHaveText("CNY 445.73");
+      const combined = rows(credit).filter({has: button("演示信用组合 USD详情")});
+      await expect(combined.getByRole("button",{name:/演示信用组合 (CNY|USD)详情/})).toHaveCount(2);
+      await expect(combined).toContainText("43.56");
+      await expect(rows(credit).nth(1)).toContainText("可用额度 ¥ 3,050.05");
+      await expect(rows(credit).nth(1)).toContainText("4天后出账");
+      await expect(rows(credit).nth(3)).not.toContainText("可用额度");
+      await expect(rows(credit).nth(4).locator(".asset-row-meta")).toContainText("2天后还款");
+      const [borrow,lend] = await loans.all();
+      const a = await borrow.boundingBox(), b = await lend.boundingBox();
+      near(a.height,55,1,"loan height");
+      near(a.width,b.width,0.1,"equal loan widths");
+      near(a.height,b.height,0.1,"equal loan heights");
+      near(b.x - a.x - a.width,10,1,"loan gap");
+      if (width === 393) {
+        const h = await hero.boundingBox();
+        near(h.y,175,2,"net card y"); near(h.height,125,2,"net card height");
+        near(a.y,310,2,"loan y"); near(first.y,417,3,"first group starts");
+        await expect(hero).toHaveCSS("background-color","rgb(28, 28, 28)");
+        await expect(borrow).toHaveCSS("background-color","rgb(35, 35, 35)");
+        const plus = await button("添加账户",header).boundingBox();
+        near(plus.y,59,1,"plus y"); near(plus.width,44,1,"plus diameter");
+        near((await button("更多",header).boundingBox()).x,277,1,"more x");
+        near((await button("打开设置",header).boundingBox()).x,333,1,"avatar x");
+        const tab = await nav.boundingBox();
+        near(tab.y,769,2,"nav y"); near(tab.height,62,1,"nav height"); near(tab.width,352,1,"nav width");
+        await expect(nav.locator("[aria-current=page] svg")).toHaveCSS("fill", "rgb(12, 159, 255)");
+      }
+      for (const [g,count] of [[funds,6],[credit,10],[recharge,5],[wealth,2]])
+        await expect(toggle(g).locator(".asset-group-count")).toHaveText(`(${count})`);
+      const trigger = toggle(funds);
+      await trigger.tap();
+      await expect(trigger).toHaveAttribute("aria-expanded","false");
+      await expect(rows(funds).first()).toBeHidden();
+      await trigger.press("Enter");
+      await expect(trigger).toHaveAttribute("aria-expanded","true");
+      await expect(rows(funds).first()).toBeVisible();
+      await borrow.tap();
+      await expect(button("新增借入账户", main)).toBeVisible();
+      await borrow.tap();
+      await expect(button("新增借入账户", main)).toHaveCount(0);
+      const firstDivider = await rows(funds).first().evaluate(el => getComputedStyle(el,"::before").content);
+      assert.equal(firstDivider, "none");
+      await expect(rows(funds).nth(1)).toHaveCSS("border-top-width","0px");
+      const divider = await rows(funds).nth(1).evaluate(el => {
+        const line = getComputedStyle(el,"::before");
+        return [line.height, line.insetInlineStart, line.insetInlineEnd, line.backgroundColor];
+      });
+      assert.deepEqual(divider, width <= 360 ? ["1px","12px","1px","rgb(222, 223, 228)"] : ["1px","20px","1px","rgb(43, 43, 43)"]);
+      for (const [type, offset] of [["touchStart",0],["touchMove",55],["touchMove",125],["touchMove",205],["touchMove",305],["touchEnd",305]]) {
+        const touchPoints = type === "touchEnd" ? [] : [{x: Math.round(width/2), y: height-110-offset}];
+        await cdp.send("Input.dispatchTouchEvent", {type,touchPoints});
+        await page.evaluate(() => new Promise(requestAnimationFrame));
+      }
+      await expect.poll(() => page.evaluate(() => scrollY)).toBeGreaterThan(100);
+      await page.waitForFunction(() => {
+        const old = window.__assetScrollProbe;
+        window.__assetScrollProbe = { y: scrollY, frames: old?.y === scrollY ? old.frames+1 : 0 };
+        return window.__assetScrollProbe.frames >= 8;
+      });
+    }
+    const align = (g,y) => g.locator("h2").evaluate((el,y) => window.scrollBy(0,el.getBoundingClientRect().top-y),y);
+    if (!tablet) {
+      await align(credit,113);
+      await expect.poll(async () => Math.abs((await credit.locator("h2").boundingBox()).y - 113)).toBeLessThan(2);
+      await capture("credit");
+      if (phone && !baseline) {
+        const center = main.locator(".assets-compact-title");
+        await expect(center).toHaveCSS("opacity","1");
+        const c = await center.boundingBox();
+        near(c.x+c.width/2,width/2,0.5,"sticky title center");
+        assert.notEqual(await header.evaluate(el=>getComputedStyle(el,"::before").backdropFilter),"none");
+        const comparable = await rows(credit).nth(2).boundingBox();
+        if (width === 393) near(comparable.height,65,1,"credit row height");
+        else assert.ok(comparable.height >= 65, "narrow credit row can wrap without clipping");
+        await expect(rows(credit).nth(2)).toContainText("不计入");
+      }
+      await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
+      await capture("tail");
+      if (phone && !baseline && width === 393) {
+        const last = await rows(wealth).last().boundingBox();
+        near(height - last.y - last.height,123,2,"final blank area");
+        await expect(nav).toHaveCSS("background-color", "rgba(73, 73, 73, 0.55)");
+        await expect(nav.locator(".tab-track i")).toHaveCSS("background-color", "rgba(0, 0, 0, 0.52)");
+      }
+    }
+    await page.evaluate(() => window.scrollTo(0,0));
+    await button("添加账户",header).tap();
+    await expect(page.getByRole("dialog").getByRole("button", {name:"储蓄卡",exact:true})).toBeVisible();
+    await page.getByRole("dialog").getByRole("button", {name:"返回",exact:true}).tap();
+    if (!tablet) {
+      if (!baseline && phone) await align(credit,113);
+      await button("更多",header).tap();
+      const menu = page.getByRole("dialog", {name:"更多"});
+      await expect(button("归档",menu)).toBeInViewport();
+      await button("遮蔽金额",menu).tap();
+      await expect(hero.locator("strong")).toHaveText("••••");
+      await button("显示金额",menu).tap();
+      if (!baseline && phone) {
+        await button("查看隐藏账户",menu).tap();
+        await expect(button("练习借出详情", main)).toHaveCount(1);
+        await button("收起隐藏账户",menu).tap();
+        await expect(button("练习借出详情", main)).toHaveCount(0);
+        const pickerButton = button("展示币种", menu);
+        await pickerButton.tap();
+        const sheet = page.getByRole("dialog", {name:"选择货币",exact:true});
+        await expect(sheet).toBeVisible();
+        await sheet.getByRole("button", {name:/USD/}).tap();
+        await expect(sheet).toHaveCount(0);
+        await expect(pickerButton).toContainText("USD");
+        await expect(pickerButton).toBeFocused();
+        await expect(hero.locator("strong")).toContainText("USD");
+        await pickerButton.tap();
+        await page.goBack();
+        await expect(sheet).toHaveCount(0);
+        await expect(pickerButton).toBeFocused();
+        await pickerButton.tap();
+        await sheet.getByRole("button", {name:/CNY/}).tap();
+        await expect(pickerButton).toContainText("CNY");
+      }
+      await page.keyboard.press("Escape");
+      await expect(button("更多",header)).toBeFocused();
+      await button("打开设置",header).tap();
+      await expect(page).toHaveURL(/#settings$/);
+      await page.goBack();
+      await expect(page).toHaveURL(/#assets$/);
+    }
+    const named = button("示例资金 1详情",funds);
+    if (phone && !baseline) {
+      await button("调整余额 示例资金 1", funds).tap();
+      const adjustment = page.getByRole("dialog", {name:"调整余额",exact:true});
+      await expect(adjustment.getByRole("heading", {name:"调整余额",exact:true})).toBeVisible();
+      await expect(adjustment.getByRole("combobox",{name:"资金账户"})).toHaveValue("101");
+      await adjustment.getByRole("button", {name:"返回",exact:true}).tap();
+    }
+    await named.tap();
+    await expect(main.locator(".account-flow .hero")).toContainText("示例资金 1");
+    if (phone && !baseline) {
+      await expect(main.locator(".account-flow .hero")).toBeInViewport();
+      await button("编辑账户",main.locator(".account-flow")).tap();
+      await expect(page.getByRole("dialog").getByText("账户名称", {exact:true})).toBeVisible();
+      await page.getByRole("dialog").getByRole("button", {name:"返回",exact:true}).tap();
+      await button("返回资产",main.locator(".account-flow")).tap();
+      await expect(named).toBeFocused();
+      await button("演示信用组合 USD详情",credit).tap();
+      await expect(main.locator(".account-flow .hero")).toContainText(/演示信用组合.*USD/s);
+      await button("返回资产",main.locator(".account-flow")).tap();
+    }
+    assert.deepEqual(denied, []);
+    assert.deepEqual(errors, []);
+    if (target) {
+      assert.ok(assets["index.html"] && Object.keys(assets).some(p=>p.endsWith(".js")) && Object.keys(assets).some(p=>p.endsWith(".css")));
+      console.log(entry.href, "verified served static digests", assets["index.html"], Object.keys(assets).length);
+    }
+    console.log(`${width}×${height} ${colorScheme}: asset ${baseline ? "baseline" : "home"} OK`);
+    await context.close();
+  }
+} finally {
+  await browser.close();
+}

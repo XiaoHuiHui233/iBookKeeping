@@ -208,12 +208,16 @@ try {
     await expect(rows).toHaveCount(3);
     const singles = rows.filter({ has: button("Sample详情") });
     await expect(singles).toHaveCount(2);
-    await expect(singles.getByRole("button", { name: "USD 1.11 ›", exact: true })).toBeVisible();
-    await expect(singles.getByRole("button", { name: "CNY 2.23 ›", exact: true })).toBeVisible();
-    await expect(rows.first().locator("strong")).toHaveText("Sample");
+    if (width === 393) {
+      await expect(singles.locator(".asset-row-balance")).toHaveText(["USD 1.11", "¥ 2.23"]);
+    } else {
+      await expect(singles.getByRole("button", { name: "USD 1.11 ›", exact: true })).toBeVisible();
+      await expect(singles.getByRole("button", { name: "CNY 2.23 ›", exact: true })).toBeVisible();
+    }
+    await expect(rows.first().locator(width === 393 ? ".asset-row-name" : "strong")).toHaveText("Sample");
     await expect(rows.first().locator(".account-badge")).toHaveCount(1);
-    await expect(page.locator(".asset-account-group h2 small")).toHaveText(
-      "纳入小计 USD 13.45 · CNY 59.01",
+    await expect(page.locator(width === 393 ? ".asset-group-total" : ".asset-account-group h2 small")).toHaveText(
+      (width === 393 ? "" : "纳入小计 ") + "USD 13.45 · CNY 59.01",
     );
     await expect(rows.first().locator(".account-badge img")).toHaveAttribute("src", "/account-logos/art/bank-boc.svg");
     for (const code of ["USD", "CNY"]) {
@@ -222,6 +226,7 @@ try {
       await currencyButton.click();
       await expect(page.locator(".account-flow .hero")).toContainText("当前余额 · " + code);
       await expect(page.locator(".account-flow").getByText("调整余额")).toBeVisible();
+      if (width === 393) await button("返回资产").click();
     }
     await page.close();
   }

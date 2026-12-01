@@ -36,7 +36,8 @@ import BillFiles from "./BillFiles.vue";
 import { iconForPlan } from "./iconTokens";
 import { popNumericSheet } from "./useRulePicker";
 import { savingSymbol, phoneSavingTitles, usePhoneSavingsWidth } from "./savingTitles";
-import { readPreference, tablet, writePreference } from "./appearance";
+import { phone, readPreference, tablet, writePreference } from "./appearance";
+import MobileAssetGroups from "./MobileAssetGroups.vue";
 import { randomUUID } from "./uuid";
 import CategoryManager from "./CategoryManager.vue";
 import { paramsCategoryLabel, eventCategoryLabel } from "./categoryCatalog";
@@ -712,11 +713,40 @@ function planned(p: Row) {
   );
 }
 const assetPanel = ref<"groups" | "archive" | "">("");
+const phoneAssetHome = computed(() => phone.value && route.value === "assets" && !assetPanel.value);
+const phoneAssetDetail = computed(() => phoneAssetHome.value && !!selectedAccount.value);
+const assetHeader = ref<HTMLElement>();
+const assetDetailTitle = ref<HTMLElement>();
+const assetTitleCompact = ref(false);
+let assetDetailOrigin: { trigger: HTMLElement; scroll: number } | undefined;
+async function openPhoneAssetDetail(account: Row, target: EventTarget | null) {
+  if (target instanceof HTMLElement) assetDetailOrigin = { trigger: target, scroll: window.scrollY };
+  accountId.value = account.id;
+  await nextTick();
+  window.scrollTo(0, 0);
+  assetDetailTitle.value?.focus({ preventScroll: true });
+}
+async function closePhoneAssetDetail() {
+  const origin = assetDetailOrigin;
+  accountId.value = undefined;
+  assetDetailOrigin = undefined;
+  await nextTick();
+  if (origin?.trigger.isConnected) {
+    window.scrollTo(0, origin.scroll);
+    origin.trigger.focus({ preventScroll: true });
+  }
+}
+function showAssetPanel(panel: "groups" | "archive") {
+  if (phoneAssetHome.value) window.scrollTo(0, 0);
+  assetPanel.value = panel;
+  dismissMenu();
+}
 const folderName = ref("");
 const folderDialog = ref<HTMLDialogElement>();
 const organizing = ref(false);
 watch([route, book, profileId], () => {
   assetPanel.value = "";
+  assetDetailOrigin = undefined;
   folderDialog.value?.close();
   folderName.value = "";
 });
@@ -783,6 +813,18 @@ function sectionSubtotal(section: string) {
     .reduce((sum, a) => sum + a.balance, 0);
   return currency.value + " " + display(total);
 }
+function loanTotal(kind: string) {
+  return included.value.filter(a => a.kind === kind).reduce((sum, a) => sum + Math.abs(a.balance), 0);
+}
+function assetMoney(amount: number, code: string) {
+  const formatted = display(amount, code);
+  return hidden.value ? formatted : `${code === "CNY" ? describe(code).symbol : code} ${formatted}`;
+}
+const assetValuationText = computed(() => accounts.value.some(a => a.currency !== currency.value)
+  ? `全账户估值 · ${currency.value} · ${valuation.value?.missing?.length
+    ? "缺少汇率：" + valuation.value.missing.join("、")
+    : valuation.value ? display(valuation.value.net) : "读取中"}`
+  : "");
 const archivedAccounts = computed(() => accounts.value.filter(a => archivedIds.value.has(a.id)));
 const archivedGroups = computed(() => orderedGroupNames(archivedAccounts.value));
 const phoneSavingsWidth = usePhoneSavingsWidth();
@@ -837,6 +879,9 @@ const symbols: Record<string, string> = {
   assets: "layers",
   savings: "drop",
   reports: "bars",
+};
+const assetDockSymbols: Record<string, string> = {
+  books: "assetDockBook", assets: "assetStack", savings: "savingsDrop", reports: "assetDockBars",
 };
 const metrics = computed(() => ["收支", ...(budgetEnabled.value ? ["预算"] : []), ...(s.settings.claims ? ["报销"] : [])]);
 watch(() => s.settings.claims, enabled => { if (!enabled && summary.value === "报销") summary.value = "收支" });
@@ -1022,6 +1067,20 @@ function shiftMonth(delta: number) {
 const focusProfilePassword = ref(route.value === "password" || Boolean(history.state?.focusPassword));
 
 const pageTitle = ref<HTMLElement>();
+watch([phoneAssetHome, phoneAssetDetail, pageTitle, assetHeader], ([active, detailOpen, title, header], _, cleanup) => {
+  assetTitleCompact.value = false;
+  if (!active || detailOpen || !title || !header) return;
+  function sync() {
+    if (title && header) assetTitleCompact.value = title.getBoundingClientRect().bottom <= header.getBoundingClientRect().bottom;
+  }
+  sync();
+  window.addEventListener("scroll", sync, { passive: true });
+  window.addEventListener("resize", sync);
+  cleanup(() => {
+    window.removeEventListener("scroll", sync);
+    window.removeEventListener("resize", sync);
+  });
+}, { flush: "post" });
 watch([route, calendar], async (_, [previous]) => {
   manageCategories.value=false;
   focusProfilePassword.value = route.value === "password" || Boolean(history.state?.focusPassword);
@@ -1061,7 +1120,9 @@ async function dismissMenu() {
   menuTrigger.value?.focus({ preventScroll: true });
 }
 function outsideMenu(event: Event) {
-  return menu.value && !(event.target as Element).closest("[data-menu-trigger], .popover, .ledger-panel, .ticket-wrap");
+  const target = event.target as Element;
+  if (phoneAssetHome.value && target.closest("dialog.currency-sheet[open]")) return false;
+  return menu.value && !target.closest("[data-menu-trigger], .popover, .ledger-panel, .ticket-wrap");
 }
 document.addEventListener("pointerdown", event => {
   if (outsideMenu(event)) {
@@ -1097,6 +1158,7 @@ function back() {
   if (editor.value) editor.value = "";
   else if (detail.value) detail.value = undefined;
   else if (menu.value) menu.value = false;
+  else if (phoneAssetDetail.value) void closePhoneAssetDetail();
   else if (!rootTab.value) {
     if (history.state?.from) history.back();
     else {
@@ -1239,7 +1301,7 @@ window.addEventListener("keydown", (e) => {
       </button>
       <div class="rail-actions"><button :aria-label="t('刷新数据')" @click="refreshVisible">↻</button><button v-if="ledgerPage" :aria-label="t('更多')" data-menu-trigger aria-haspopup="dialog" :aria-expanded="menu === 'ledger'" @click="toggleMenu('ledger', $event)"><Icon name="more"/></button></div>
     </nav><nav v-else-if="rootTab && !editor && !detail" class="tabs bottom-tabs"
-      :class="{ 'with-dock-entry': bottomEntry }"
+      :class="{ 'with-dock-entry': bottomEntry, 'asset-mobile-tabs': phoneAssetHome }"
       :style="{ '--tab-index': Object.keys(visibleTabs).indexOf(route), '--tab-count': Object.keys(visibleTabs).length }"
       :aria-label="t('主导航')">
       <span class="tab-track" aria-hidden="true"><i /></span>
@@ -1250,15 +1312,15 @@ window.addEventListener("keydown", (e) => {
         :aria-current="route === k ? 'page' : undefined"
         @click="nav(k)"
       >
-        <Icon :name="symbols[k]" />{{ t(name) }}
+        <Icon :name="phoneAssetHome ? assetDockSymbols[k] : symbols[k]" :size="phoneAssetHome ? 24 : 22" />{{ t(name) }}
       </button>
       <button v-if="bottomEntry" ref="templateButton" v-bind="templateButtonBindings" aria-label="记一笔"
         class="dock-entry" @click="addTransaction">
         <Icon name="plus" :size="25" />
       </button>
     </nav>
-    <main :key="bookReset" :class="['page', route, { 'home-page': rootTab && (route !== 'assets' || !assetPanel) }]" :inert="!!editor || !!detail">
-      <header v-if="!['theme','theme/keyboard'].includes(route) && !route.startsWith('budget') && !['billImport','billExport','claims','claimSettings'].includes(route)" class="topline">
+    <main :key="bookReset" :class="['page', route, { 'home-page': rootTab && (route !== 'assets' || !assetPanel), 'phone-asset-home': phoneAssetHome, 'phone-asset-detail': phoneAssetDetail }]" :inert="!!editor || !!detail">
+      <header v-if="!['theme','theme/keyboard'].includes(route) && !route.startsWith('budget') && !['billImport','billExport','claims','claimSettings'].includes(route)" ref="assetHeader" class="topline" :class="{ 'asset-title-compact': phoneAssetHome && assetTitleCompact }">
         <button v-if="!rootTab" class="round" :aria-label="t('返回')" @click="back">
           <Icon name="back" />
         </button>
@@ -1277,6 +1339,7 @@ window.addEventListener("keydown", (e) => {
           <button v-if="route==='accountTemplates'" class="heading-help-target" aria-label="模板帮助" @click="templateHelp?.showModal()">?</button>
           <button v-if="settingsSplit || route==='rules'" class="rule-help" :aria-label="t('周期帮助')" @click="ruleHelp?.showModal()">?</button>
         </div>
+        <span v-if="phoneAssetHome" class="assets-compact-title" aria-hidden="true">{{ t('资产') }}</span>
         <button v-if="calendar" class="round" aria-label="记一笔" @click="addTransaction"><Icon name="plus" /></button>
         <div v-if="ledgerPage" v-show="!tablet" id="ledger-header-search"></div>
         <div class="tools">
@@ -1309,18 +1372,24 @@ window.addEventListener("keydown", (e) => {
       <LedgerMenu v-if="menu === 'ledger' && menuTrigger" :anchor="menuTrigger" v-model:range="range" v-model:data-type="dataType"
         :date="receiptDate" :events="scopedEvents" @choose="showFilteredLedger" @close="dismissMenu" />
       <template v-else-if="menu">
-        <div ref="popover" class="popover" role="dialog" :aria-label="t('更多')" :style="menuPosition">
+        <div ref="popover" class="popover" :class="{ 'asset-mobile-menu': phoneAssetHome }" role="dialog" :aria-label="t('更多')" :style="menuPosition">
             <template v-if="route === 'assets'">
-              <button @click="assetPanel='groups'; dismissMenu()">分组</button>
-              <button @click="assetPanel='archive'; dismissMenu()">归档</button>
+              <button @click="showAssetPanel('groups')">分组</button>
+              <button @click="showAssetPanel('archive')">归档</button>
               <button @click="hidden=!hidden">{{ hidden ? "显示" : "遮蔽" }}金额</button>
               <button @click="showHidden=!showHidden">{{ showHidden ? "收起" : "查看" }}隐藏账户</button>
+              <template v-if="phoneAssetHome">
+                <button @click="nav('valuation')">资产设置</button>
+                <div class="asset-currency-control"><span>展示币种</span><CurrencyField label="展示币种" v-model="currency" :choices="currencies" /></div>
+                <button @click="nav('currencySettings')">货币和汇率</button>
+                <small v-if="assetValuationText" class="asset-valuation-text">{{ assetValuationText }}</small>
+              </template>
             </template>
             <button v-else @click="nav(archiveRoot)"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M3 4h18v5H3zM5 9v11h14V9M9 13h6"/></svg> 已归档计划</button>
 
         </div>
       </template>
-      <h1 v-if="rootTab && !tablet" tabindex="-1" ref="pageTitle">{{ t(titles[route]) }}</h1>
+      <h1 v-if="rootTab && !tablet" v-show="!phoneAssetDetail" tabindex="-1" ref="pageTitle">{{ t(titles[route]) }}</h1>
       <p role="status" v-if="feedback && route !== 'billImport' && route !== 'billExport'">{{ feedback }}</p>
       <template
         v-if="
@@ -1564,28 +1633,23 @@ window.addEventListener("keydown", (e) => {
               </div>
             </section>
           </template>
-        </section><div v-else class="ipad-split"><div class="ipad-pane"><article class="hero">
-          <button v-if="tablet" class="asset-more" data-menu-trigger aria-haspopup="dialog" :aria-expanded="menu === 'context'" @click="toggleMenu('context', $event)">更多</button><small>{{ tablet ? "净资产" : "纳入汇总的净资产" }} · {{ currency }}</small><button v-if="tablet" class="asset-eye" :aria-label="hidden?'显示金额':'遮蔽金额'" @click="hidden=!hidden"><Icon name="eye" :size="19"/></button
-          ><strong>{{ display(assets - debt) }}</strong>
+        </section><div v-else class="ipad-split"><div v-show="!phoneAssetDetail" class="ipad-pane"><article class="hero">
+          <button v-if="tablet" class="asset-more" data-menu-trigger aria-haspopup="dialog" :aria-expanded="menu === 'context'" @click="toggleMenu('context', $event)">更多</button><small :title="phoneAssetHome ? '纳入汇总的净资产' : undefined">{{ tablet || phoneAssetHome ? "净资产" : "纳入汇总的净资产" }}{{ phoneAssetHome ? '' : ' · ' + currency }}</small><button v-if="tablet" class="asset-eye" :aria-label="hidden?'显示金额':'遮蔽金额'" @click="hidden=!hidden"><Icon name="eye" :size="19"/></button
+          ><strong>{{ phoneAssetHome ? assetMoney(assets - debt, currency) : display(assets - debt) }}</strong>
           <div class="submetrics">
             <span
-              >总资产<b>{{ display(assets) }}</b></span
+              >总资产<b>{{ phoneAssetHome ? assetMoney(assets,currency) : display(assets) }}</b></span
             ><span
-              >总负债<b>{{ display(debt) }}</b></span
+              >总负债<b>{{ phoneAssetHome ? assetMoney(debt,currency) : display(debt) }}</b></span
             >
           </div>
         </article>
         <div v-if="prefs.enabled && prefs.loans" class="loans">
           <button v-for="k in ['借入', '借出']" :aria-label="k+'管理'" :aria-expanded="loanKind===k" @click="loanKind=loanKind===k?'':k">
-            <span v-if="tablet" class="loan-icon"><Icon :name="k==='借入'?'down':'up'"/></span><small>总{{ k }}</small>
-
-            {{
-              display(
-                included
-                  .filter((a) => a.kind === k)
-                  .reduce((v, a) => v + Math.abs(a.balance), 0),
-              )
-            }}
+            <span v-if="phoneAssetHome" class="asset-phone-loan-icon"><Icon :name="k==='借入'?'loanIn':'loanOut'" :size="17" /></span>
+            <span v-else-if="tablet" class="loan-icon"><Icon :name="k==='借入'?'down':'up'"/></span><small>总{{ k }}</small>
+            <b v-if="phoneAssetHome" class="asset-loan-amount">{{ assetMoney(loanTotal(k),currency) }}</b>
+            <template v-else>{{ display(loanTotal(k)) }}</template>
           </button>
         </div>
         <section v-if="prefs.enabled && prefs.loans && loanKind">
@@ -1593,7 +1657,11 @@ window.addEventListener("keydown", (e) => {
           <button v-for="a in accounts.filter(a=>a.kind===loanKind && (a.visible || showHidden))" @click="open('editAccount',{...a})">{{ a.name }} · {{ a.currency }} {{ display(a.balance,a.currency) }}</button>
           <button @click="open('account',{kind:loanKind,loan:true})">新增{{ loanKind }}账户</button>
         </section>
-        <section
+        <MobileAssetGroups v-if="phoneAssetHome" :key="profileId+'/'+book"
+          :names="orderedGroups" :rows="assetRows" :subtotal="sectionSubtotal" :money="assetMoney"
+          :credit="credit" :as-of="today()" @open="openPhoneAssetDetail"
+          @adjust="a=>open('adjust',{account:a.id,assetScope:true})" />
+        <template v-else><section
           class="asset-account-group" :key="k" v-for="k in orderedGroups"
         >
           <h2>
@@ -1650,28 +1718,23 @@ window.addEventListener("keydown", (e) => {
             {{ showHidden ? "收起" : "查看" }}隐藏账户
           </button>
         </div>
-        <p v-if="accounts.some((a) => a.currency !== currency)">
-          全账户估值 · {{ currency }} ·
-          {{
-            valuation?.missing?.length
-              ? "缺少汇率：" + valuation.missing.join("、")
-              : valuation
-                ? display(valuation.net)
-                : "读取中"
-          }}
-        </p>
+        <p v-if="assetValuationText">{{ assetValuationText }}</p></template>
         </div><div v-if="tablet || selectedAccount" class="ipad-pane account-flow" :key="selectedAccount?.id">
-          <template v-if="selectedAccount"><section class="hero"><AccountBadge :account="selectedAccount" /><small>{{ selectedAccount.name }} · 当前余额 · {{ selectedAccount.currency }}</small><strong>{{ display(selectedAccount.balance, selectedAccount.currency) }}</strong>
+          <template v-if="selectedAccount">
+          <div v-if="phoneAssetDetail" class="asset-detail-back"><button type="button" @click="closePhoneAssetDetail"><Icon name="back" :size="18" />返回资产</button></div>
+          <section class="hero"><AccountBadge :account="selectedAccount" /><small :tabindex="phoneAssetDetail ? -1 : undefined" ref="assetDetailTitle">{{ selectedAccount.name }} · 当前余额 · {{ selectedAccount.currency }}</small><strong>{{ display(selectedAccount.balance, selectedAccount.currency) }}</strong>
           <p v-if="selectedAccount.subtype">{{ selectedAccount.subtype }} {{ selectedAccount.accountDisplay?.bank }}</p>
           <p v-if="selectedAccount.note">{{ selectedAccount.note }}</p>
           <p v-if="selectedAccount.accountDisplay?.statementDay">账单日 {{ selectedAccount.accountDisplay.statementDay }}</p>
           <p v-if="selectedAccount.accountDisplay?.reminderTime">提醒时间（仅记录） {{ selectedAccount.accountDisplay.reminderTime }}</p>
           <p v-if="selectedAccount.accountDisplay?.repaymentDay">还款日期 {{ selectedAccount.accountDisplay.repaymentDay }}</p>
+          <p v-if="phoneAssetDetail && credit[selectedAccount.id]">欠款 {{ display(credit[selectedAccount.id].debt, selectedAccount.currency) }} · {{ month }} 账单 {{ display(credit[selectedAccount.id].statement, selectedAccount.currency) }}</p>
           <p v-if="credit[selectedAccount.id]?.available != null">可用额度 {{ display(credit[selectedAccount.id].available, selectedAccount.currency) }}</p>
           <p v-if="selectedAccount.accountDisplay?.loanRate">利率 {{ selectedAccount.accountDisplay.loanRate }}</p>
           <p v-if="selectedAccount.accountDisplay?.repaymentMethod">还款方式 {{ selectedAccount.accountDisplay.repaymentMethod }}</p>
           <p v-if="selectedAccount.accountDisplay?.loanTerm">贷款期 {{ selectedAccount.accountDisplay.loanTerm }}</p>
           <button v-if="selectedAccount.kind==='信贷' && prefs.enabled && prefs.repayment && (selectedAccount.visible || prefs.chooseHidden)" @click="open('entry',{repayTo:selectedAccount.id})">本期还款</button>
+          <button v-if="phoneAssetDetail" @click="open('editAccount',{...selectedAccount})">编辑账户</button>
           <button @click="open('adjust',{account:selectedAccount.id,assetScope:true})">调整余额</button></section>
           <section v-for="(rows,m,index) in accountFlows" :key="m"><details :open="index===0"><summary>{{ m }} · {{ rows.length }} 笔
             <small>流入 {{ display(rows.reduce((n,row)=>n+Math.max(row.delta,0),0),selectedAccount.currency) }} · 流出 {{ display(rows.reduce((n,row)=>n-Math.min(row.delta,0),0),selectedAccount.currency) }}</small></summary>

@@ -488,15 +488,17 @@ try {
   assert.deepEqual(state.events.at(-1).postings, [[saved.id, -1234]]);
   const getState = async () =>
     (await query({ method: "GET", path: "/api/v1/state" })).body;
-  await button("编辑Fixture debit").tap();
+  await button("Fixture debit详情").tap();
+  await button("编辑账户").tap();
   await page.getByLabel("名称", { exact: true }).fill("Renamed debit");
   await button("保存").tap();
-  await expect(button("编辑Renamed debit")).toBeVisible();
+  await expect(page.locator(".account-flow .hero")).toContainText("Renamed debit");
   assert.equal(
     (await getState()).accounts.find((a) => a.id === saved.id).accountDisplay
       .selectable,
     false,
   );
+  await button("返回资产").tap();
   for (const balance of ["", "0"]) {
     await button("添加账户").tap();
     await button("储蓄卡").tap();
@@ -549,9 +551,11 @@ try {
     if (type === "信用卡") await page.keyboard.press("Escape");
     await button("取消").tap();
   }
-  await button("编辑Legacy wallet").tap();
+  await button("Legacy wallet详情").tap();
+  await button("编辑账户").tap();
   await expect(page.getByLabel("显示账户")).toBeChecked();
   await page.keyboard.press("Escape");
+  await button("返回资产").tap();
   const book = state.books[0].id;
   async function write(action, data, key, expected = 200) {
     const result = await query({
@@ -814,6 +818,7 @@ try {
   const historic = (await getState()).events.find(e => e.note === "Historic fixture");
   historicalCode = historic.currency;
   await visit("assets");
+  await button("更多").click();
   await displayUnit.click();
   await option(historicalCode).click();
   await expect(displayUnit).toBeFocused();
@@ -839,6 +844,8 @@ try {
   await entryUnit.click();
   await expect(picker).toBeVisible();
   await page.evaluate(() => history.go(-2));
+  await expect(page).toHaveURL(/#assets$/);
+  await button("更多").click();
   await expect(displayUnit).toBeVisible();
   await expect(picker).toHaveCount(0);
   await page.goForward();

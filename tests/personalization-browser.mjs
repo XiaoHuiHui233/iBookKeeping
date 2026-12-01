@@ -372,11 +372,12 @@ try {
       const account = btn(name + "详情");
       await expect(
         account.locator('xpath=ancestor::div[contains(@class,"row")][1]'),
-      ).toContainText(amount + " ›");
+      ).toContainText(phone ? amount : amount + " ›");
       await account.click();
       await expect(page.locator(".account-flow .hero strong")).toHaveText(
         amount,
       );
+      if (phone) await btn("返回资产").click();
     }
     owner++;
     await go("personalization");

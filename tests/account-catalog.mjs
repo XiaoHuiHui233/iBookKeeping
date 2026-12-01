@@ -674,13 +674,17 @@ try {
       ),
       savedBank,
     );
-    await button("编辑Fixture New").click();
+    async function editAsset(name) {
+      await button(name + "详情").click();
+      await button("编辑账户").click();
+    }
+    await editAsset("Fixture New");
     await checkIdentity(page.locator("#ledger-editor-form"), savedBank);
     await expect(page.getByLabel("账单日")).toHaveValue("4");
     await expect(page.getByLabel("账户备注")).toHaveValue("Fixture Note");
     await page.getByLabel("账户备注").fill("Edited Fixture Note");
     await button("保存").click();
-    await button("Fixture New详情").click();
+    await expect(page.locator(".account-flow .hero")).toBeVisible();
     if (process.env.LOGO_EVIDENCE)
       await page.screenshot({
         path: resolve(process.env.LOGO_EVIDENCE, colorScheme + "-detail.png"),
@@ -690,11 +694,13 @@ try {
     await expect(page.locator(".account-flow")).toContainText(
       "Edited Fixture Note",
     );
-    await button("编辑Fixture Card").click();
+    await button("返回资产").click();
+    await editAsset("Fixture Card");
     await expect(page.getByLabel("名称", { exact: true })).toHaveValue(
       "Fixture Card",
     );
     await page.keyboard.press("Escape");
+    await button("返回资产").click();
     await button("添加账户").click();
     await button("取消").click();
     await expect(button("添加账户")).toBeFocused();
@@ -741,12 +747,13 @@ try {
       "assetPreferences",
     ]);
     await button("返回").click();
-    await button("编辑Fixture 3").click();
+    await editAsset("Fixture 3");
     await expect(page.locator(".name-row [data-user-icon]")).toHaveAttribute(
       "data-user-icon",
       "receipt",
     );
     await button("保存").click();
+    await button("返回资产").click();
     await button("添加账户").click();
     const savedPreset = useCrop ? balance : presetMap.get("微信钱包");
     await button(useCrop ? balance.label : "微信钱包").click();

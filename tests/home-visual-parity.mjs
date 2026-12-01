@@ -149,7 +149,7 @@ try {
         await page.getByRole("dialog").getByRole("button", { name: "返回", exact: true }).tap();
       }
       if (width === 393) {
-        near((await box(".topline .avatar")).y, 59, 5);
+        near((await box(".topline .avatar")).y, route === "assets" ? top : 59, 5);
         near((await box(".bottom-tabs")).y, 771, 5);
         if (route === "books") {
           const summary = main.locator(".ledger-summary");
@@ -227,7 +227,7 @@ try {
       if (route === "assets") {
         const hero = await box(".ipad-pane .hero");
         if (tablet || width === 393) {
-          near(hero.y, tablet ? 85 : 175, 4);
+          near(hero.y, tablet ? 85 : 116 + top, 4);
           near(hero.height, tablet ? 120 : 126, 5);
         }
         const addAccount = main.getByRole("button", {name:"添加账户", exact:true});
@@ -246,17 +246,23 @@ try {
         }
         if (tablet || width === 393) {
           const tile = await loans.locator("button").first().boundingBox();
-          near(tile.y, tablet ? 221 : 310, 5);
+          near(tile.y, tablet ? 221 : 251 + top, 5);
           near(tile.height, tablet ? 57 : 55, 3);
-          if (!tablet) near(tile.width,162,2);
+          if (!tablet) near(tile.width,173.5,2);
         }
         const divider = main.locator(".asset-account-group .row + .row");
         await expect(divider).toHaveCount(1);
-        await expect(divider).toHaveCSS("border-top-width", "1px");
-        await expect(divider).toHaveCSS("border-top-style", "solid");
-        await expect(divider).toHaveCSS("border-top-color",
-          colorScheme === "dark" ? "rgb(41, 41, 41)" : "rgb(222, 223, 228)");
-        const firstRows = main.locator(".asset-account-group > h2 + .row");
+        if (width <= 600) {
+          await expect(divider).toHaveCSS("border-top-width", "0px");
+          assert.equal(await divider.evaluate(el => getComputedStyle(el, "::before").backgroundColor),
+            colorScheme === "dark" ? "rgb(43, 43, 43)" : "rgb(222, 223, 228)");
+        } else {
+          await expect(divider).toHaveCSS("border-top-width", "1px");
+          await expect(divider).toHaveCSS("border-top-style", "solid");
+          await expect(divider).toHaveCSS("border-top-color",
+            colorScheme === "dark" ? "rgb(41, 41, 41)" : "rgb(222, 223, 228)");
+        }
+        const firstRows = main.locator(width <= 600 ? ".asset-row-list > .row:first-child" : ".asset-account-group > h2 + .row");
         await expect(firstRows).toHaveCount(3);
         for (const row of await firstRows.all()) await expect(row).toHaveCSS("border-top-width", "0px");
         if (tablet) {

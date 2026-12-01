@@ -207,6 +207,11 @@ function element(type, text = "") {
     getRootNode() {
       return document;
     },
+    closest(tag) {
+      for (let el = this; el; el = el.parent) if (el.type === tag) return el;
+      return null;
+    },
+    scrollTo() {},
     focus() {},
     addEventListener() {},
     removeEventListener() {},

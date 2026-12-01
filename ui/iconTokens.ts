@@ -2,6 +2,8 @@
 const paths = {
   globe: 'M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20z M12 2c-6 5-6 15 0 20 6-5 6-15 0-20z M2 12h20 M4 6.5q8 3 16 0 M4 17.5q8-3 16 0',
   ledgerBook: 'M5 2h14a1 1 0 0 1 1 1v18H6a2 2 0 0 1-2-2V4a2 2 0 0 1 1-2z M8 6h8 M8 9h6 M7 14h10v4H7z',
+  assetDockBook: 'M5 2h14a2 2 0 0 1 2 2v16a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2z M6.5 6h11v1.8h-11z M6.5 10h8.5v1.8H6.5z M6.5 15h11v3h-11z',
+  assetDockBars: 'M1 12h6v9H1z M9 8h6v13H9z M17 4h6v17h-6z',
   assetStack: 'M1 7l11-6 11 6-11 6z M1 11l11 6 11-6v2l-11 6-11-6z M1 16l11 6 11-6v2l-11 6-11-6z',
   savingsDrop: 'M12 1a11 11 0 1 0 0 22 11 11 0 0 0 0-22z M12 5c-1 3-4 6-4 9a4 4 0 0 0 8 0c0-3-3-6-4-9z',
   eye: 'M1 12q11-15 22 0-11 15-22 0z M8 12a4 4 0 1 0 8 0 4 4 0 0 0-8 0', 
@@ -17,6 +19,8 @@ const paths = {
   right: 'm9 5 7 7-7 7',
   refundArrow: 'M10 4 2 11l8 7v-4c5 0 8 1 11 6 0-8-4-12-11-12z',
   down: 'm5 9 7 7 7-7',
+  loanIn: 'M12 3v12m-5-4 5 5 5-5M5 17v4h14v-4',
+  loanOut: 'M12 16V4m-5 5 5-5 5 5M5 17v4h14v-4',
   up: 'm5 15 7-7 7 7',
   check: 'm4 12 5 5L20 6',
   close: 'm5 5 14 14 M19 5 5 19',
