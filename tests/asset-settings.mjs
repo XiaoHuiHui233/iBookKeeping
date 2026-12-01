@@ -1,7 +1,9 @@
 import { chromium, expect } from "@playwright/test";
-import { resolve } from "node:path";
+import { realpath } from "node:fs/promises";
+import { resolve, sep } from "node:path";
 import assert from "node:assert/strict";
 
+const dist = await realpath("dist");
 const browser = await chromium.launch({ executablePath: process.env.REPORT_CHROMIUM });
 try {
   for (const [width, height, colorScheme] of [
@@ -28,13 +30,18 @@ try {
       visible: true,
     }));
     let version = 0;
+    const events = [];
     await page.route("**/*", async (route) => {
       const url = new URL(route.request().url());
       assert.equal(url.hostname, "fixture.test");
       if (!url.pathname.startsWith("/api/")) {
         const path =
-          url.pathname === "/" ? "index.html" : url.pathname.slice(1);
-        return route.fulfill({ path: resolve("dist", path) });
+          url.pathname === "/" ? "index.html" : decodeURIComponent(url.pathname.slice(1));
+        const candidate = resolve(dist, path);
+        assert.ok(candidate.startsWith(dist + sep));
+        const file = await realpath(candidate);
+        assert.ok(file.startsWith(dist + sep));
+        return route.fulfill({ path: file });
       }
       const operation = url.pathname.split("/").pop();
       if (operation === "write") {
@@ -51,7 +58,8 @@ try {
         state: {
           books: [{ id: 1, name: "Sample" }],
           accounts,
-          events: [],
+          accountPresentationGroups: [[1, 2]],
+          events,
           settings: { assetBooks: { 1: prefs } },
         },
         credit: { 1: { available: 12345 } },
@@ -182,6 +190,36 @@ try {
     await expect(page).toHaveURL(/#valuation$/);
     await expect(enabled).toBeVisible();
     assert.equal(version, beforeCancel);
+    accounts[0].name = accounts[1].name = "Sample";
+    accounts[1].currency = "CNY";
+    delete accounts[0].subtype;
+    delete accounts[0].accountDisplay;
+    accounts[0].importedBadge = { type: "bank", label: "中国银行" };
+    accounts[0].included = accounts[1].included = true;
+    accounts.push({ ...accounts[0], id: 3 });
+    for (const [id, amount] of [[1, 1234], [2, 5678]]) {
+      events.push({ id: id + 10, book: 1, kind: "opening", date: "2020-01-01", category: "期初",
+        currency: accounts[id - 1].currency, postings: [[id, amount]], tags: [], note: "" });
+    }
+    version++;
+    await page.goto("http://fixture.test/#assets");
+    await page.reload();
+    const rows = page.locator(".asset-account-group .row");
+    await expect(rows).toHaveCount(2);
+    await expect(rows.last().getByRole("button", { name: "Sample详情", exact: true })).toHaveCount(1);
+    await expect(rows.first().locator("strong")).toHaveText("Sample");
+    await expect(rows.first().locator(".account-badge")).toHaveCount(1);
+    await expect(page.locator(".asset-account-group h2 small")).toHaveText(
+      "纳入小计 USD 12.34 · CNY 56.78",
+    );
+    await expect(rows.first().locator(".account-badge img")).toHaveAttribute("src", "/account-logos/art/bank-boc.svg");
+    for (const code of ["USD", "CNY"]) {
+      const currencyButton = rows.first().getByRole("button", { name: "Sample " + code + "详情" });
+      await expect(currencyButton).toContainText(code === "USD" ? "12.34" : "56.78");
+      await currencyButton.click();
+      await expect(page.locator(".account-flow .hero")).toContainText("当前余额 · " + code);
+      await expect(page.locator(".account-flow").getByText("调整余额")).toBeVisible();
+    }
     await page.close();
   }
 } finally {

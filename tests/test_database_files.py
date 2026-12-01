@@ -168,6 +168,72 @@ def run():
         assert Ledger.objects.get(owner=target).state == state
 
 
+    # Exercise the real amendment dispatcher, substituting only private adapters.
+    from ledger import account_presentation as presentation
+    from ledger.service import initial, locked_ledger
+    from ledger.valuation import value_accounts
+    from django.contrib.auth.models import AnonymousUser
+
+    for name in ("import_note_amendment", "manual_root_amendment", "root_amendment"):
+        module = ModuleType("ledger." + name)
+        module.ACTION, module.record = name, Mock()
+        hooks[module.__name__] = module
+
+    baseline = initial()
+    baseline["books"] = [{"id": 1, "name": "历史账本"}]
+    baseline["accounts"] = [
+        dict(id=i, source_id=str(i), kind="银行", currency=code, included=True, visible=True,
+             name="Sample [" + code + "]", note=presentation.GENERATED_NOTE, balance=i*100)
+        for i, code in enumerate(("CNY", "USD"), 1)
+    ]
+    baseline["events"] = [dict(id=4, book=1, date="2020-01-01", postings=[[1, 100], [2, 200]])]
+    baseline["settings"]["rates"] = {"USD/CNY": {"2020-01-01": "7"}}
+
+    def replay_fixture(row, entry):
+        row.state = deepcopy(baseline)
+        row.save(update_fields=["state"])
+        row.command_set.create(**entry, result={})
+
+    hooks["ledger.historical"].replay = replay_fixture
+    with patch.dict(sys.modules, hooks):
+        owner, recipient = [get_user_model().objects.create(username=n)
+                            for n in ("fixture", "recipient")]
+        row = locked_ledger(owner)
+        command = dict(action=presentation.ACTION, key=presentation.ACTION, payload=dict(
+            version=1, groups=[[1, 2]], changes=[
+                dict(id=a["id"], before=dict(name=a["name"], note=a["note"]),
+                     after=dict(name="Sample", note="")) for a in baseline["accounts"]
+            ]))
+        with TestCase().assertRaises(ValueError):
+            presentation.record(row, command)
+        impostor = row.command_set.create(action="history", key="base", payload={}, result={})
+        with TestCase().assertRaisesRegex(ValueError, "缺少历史账户基线"):
+            presentation.record(row, command)
+        impostor.delete()
+        replay_fixture(row, dict(action="history", key="history", payload={}))
+        row.state["books"][0]["name"] = "默认账本"
+        row.save(update_fields=["state"])
+        receipt = presentation.record(row, command)
+        assert presentation.record(row, command) == receipt and row.command_set.count() == 2
+        with TestCase().assertRaises(ValueError):
+            presentation.record(row, command | {"payload": command["payload"] | {"groups": []}})
+        direct = dict(action=presentation.ACTION, data=command["payload"], key=presentation.ACTION)
+        call(AnonymousUser(), "write", direct, status=401)
+        call(owner, "write", direct, status=400)
+        row.refresh_from_db()
+        assert row.state["events"] == baseline["events"]
+        assert value_accounts(row.state, "CNY", "2020-01-01") == value_accounts(baseline, "CNY", "2020-01-01")
+        journal = call(owner, "backup")
+        assert journal["entries"][-1] == command
+        empty_target = load_books(recipient)
+        conflict = command | {"payload": command["payload"] | {"groups": []}}
+        call(recipient, "restore", journal | {"entries": [*journal["entries"], conflict]}, status=400)
+        assert Ledger.objects.get(owner=recipient).state == empty_target
+        call(recipient, "restore", journal)
+        assert Ledger.objects.get(owner=recipient).state == row.state
+        call(recipient, "restore", journal, status=400)
+
+
 if __name__ == "__main__":
     test_archived_plans()
     if "--unit" not in sys.argv:

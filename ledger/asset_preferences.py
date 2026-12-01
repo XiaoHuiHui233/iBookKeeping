@@ -152,6 +152,12 @@ def scoped_bootstrap(s, book):
     projected = book_state(s, book)
     if "historicalInstallments" in projected and projected["historicalInstallments"]["book"] != book:
         del projected["historicalInstallments"]
+    if "accountPresentationGroups" in s:
+        allowed = {a["id"] for a in projected["accounts"]}
+        projected["accountPresentationGroups"] = [
+            members for group in s["accountPresentationGroups"]
+            if len(members := [ident for ident in group if ident in allowed]) >= 2
+        ]
     events = {e["id"] for e in projected["events"]}
     settings = {**s["settings"]}
     for field in ("assetBooks", "budgetConfig", "categoryCatalog", "categoryOrder", "bookCurrencies"):

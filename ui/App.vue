@@ -739,6 +739,45 @@ function orderedGroupNames(rows: Row[]) {
   return [...new Set<string>([...order, ...shown])].filter(name => shown.has(name));
 }
 const orderedGroups = computed(() => orderedGroupNames(listedAccounts.value.filter(a => a.visible || showHidden.value)));
+const assetRows = computed(() => {
+  const membership = new Map<number, number>();
+  for (const group of s.accountPresentationGroups ?? [])
+    for (const id of group) membership.set(id, group[0]);
+  const sections = new Map<string, { first: Row; members: Row[] }[]>();
+  const merged = new Map<string, Row[]>();
+  for (const a of listedAccounts.value) {
+    if (!a.visible && !showHidden.value) continue;
+    const section = groupFor(a);
+    if (!sections.has(section)) sections.set(section, []);
+    const group = membership.get(a.id);
+    // Later edits can move members independently, including into a folder
+    // whose name matches the default section.
+    const key = JSON.stringify([group, folderFor(a.id), !!a.visible, a.assetBook, a.kind, a.name]);
+    const existing = group === undefined ? undefined : merged.get(key);
+    if (existing) existing.push(a);
+    else {
+      const members = [a];
+      sections.get(section)!.push({ first: a, members });
+      if (group !== undefined) merged.set(key, members);
+    }
+  }
+  return sections;
+});
+function sectionSubtotal(section: string) {
+  if (assetRows.value.get(section)?.some(row => row.members.length > 1)) {
+    const totals = new Map<string, number>();
+    for (const a of listedAccounts.value) {
+      if (a.included && groupFor(a) === section)
+        totals.set(a.currency, (totals.get(a.currency) ?? 0) + a.balance);
+    }
+    if (totals.size)
+      return [...totals].map(([code, amount]) => code + " " + display(amount, code)).join(" · ");
+  }
+  const total = included.value
+    .filter(a => !archivedIds.value.has(a.id) && groupFor(a) === section)
+    .reduce((sum, a) => sum + a.balance, 0);
+  return currency.value + " " + display(total);
+}
 const archivedAccounts = computed(() => accounts.value.filter(a => archivedIds.value.has(a.id)));
 const archivedGroups = computed(() => orderedGroupNames(archivedAccounts.value));
 const phoneSavingsWidth = usePhoneSavingsWidth();
@@ -1494,7 +1533,7 @@ window.addEventListener("keydown", (e) => {
             <section v-for="group in new Set([...orderedGroupNames(listedAccounts), ...Object.keys(folders)])" :key="group">
               <h3>{{ group }}</h3>
               <div class="row" v-for="a in listedAccounts.filter(account => groupFor(account) === group)" :key="a.id">
-                <label>{{ a.name }}<select :value="folderFor(a.id) ?? ''" :disabled="organizing" @change="organize('move', a.id, ($event.target as HTMLSelectElement).value || null)">
+                <label>{{ a.name }} · {{ a.currency }}<select :value="folderFor(a.id) ?? ''" :disabled="organizing" @change="organize('move', a.id, ($event.target as HTMLSelectElement).value || null)">
                   <option value="">{{ accountGroup(a.kind) }}</option>
                   <option v-for="(_,name) in folders" :key="name">{{ name }}</option>
                 </select></label>
@@ -1507,7 +1546,7 @@ window.addEventListener("keydown", (e) => {
             <section v-for="group in archivedGroups" :key="group">
               <h3>{{ group }}</h3>
               <div class="row" v-for="a in archivedAccounts.filter(a => groupFor(a) === group)" :key="a.id">
-                {{ a.name }}<button :disabled="organizing" @click="organize('restore',a.id)">恢复</button>
+                {{ a.name }} · {{ a.currency }}<button :disabled="organizing" @click="organize('restore',a.id)">恢复</button>
               </div>
             </section>
           </template>
@@ -1526,25 +1565,25 @@ window.addEventListener("keydown", (e) => {
           class="asset-account-group" :key="k" v-for="k in orderedGroups"
         >
           <h2>
-            {{ k }} <span v-if="tablet">({{ listedAccounts.filter(a=>groupFor(a)===k && (a.visible || showHidden)).length }})</span>
-            <small
-              >纳入小计
-              {{
-                display(
-                  included
-                    .filter((a) => !archivedIds.has(a.id) && groupFor(a) === k)
-                    .reduce((n, a) => n + a.balance, 0),
-                )
-              }}</small
-            >
+            {{ k }} <span v-if="tablet">({{ assetRows.get(k)?.length }})</span>
+            <small>纳入小计 {{ sectionSubtotal(k) }}</small>
           </h2>
           <div
             class="row"
-            v-for="a in listedAccounts.filter(
-              (a) => groupFor(a) === k && (a.visible || showHidden),
-            )"
+            v-for="{ first: a, members } in assetRows.get(k)" :key="a.id"
           >
-            <AccountBadge :account="a" /><span class="grow"
+            <AccountBadge :account="a" />
+            <div v-if="members.length > 1" class="grow">
+              <strong>{{ a.name }}</strong>
+              <div v-for="member in members" :key="member.id">
+                <button class="account-name" :aria-label="member.name+' '+member.currency+'详情'" :aria-pressed="accountId===member.id" @click="accountId=member.id">{{ member.currency }} {{ display(member.balance, member.currency) }} ›</button>
+                <button class="account-edit" :aria-label="'编辑'+member.name+' '+member.currency" @click="open('editAccount', { ...member })"><Icon name="edit" :size="16" /></button>
+                <small>{{ member.note }} {{ member.included ? "已纳入" : "未纳入" }}</small>
+                <small v-if="credit[member.id]">欠款 {{ display(credit[member.id].debt,member.currency) }} · {{ month }} 账单 {{ display(credit[member.id].statement,member.currency) }} · 可用额度 {{ credit[member.id].available === null ? "未设置" : display(credit[member.id].available,member.currency) }}</small>
+              </div>
+            </div>
+            <template v-else>
+            <span class="grow"
               ><button :aria-label="a.name+'详情'" class="account-name" :aria-pressed="accountId===a.id" @click="accountId=a.id">{{ a.name }}</button><small
                 >{{ a.note }} {{ a.included ? "已纳入" : "未纳入" }}</small
               ><small v-if="credit[a.id]"
@@ -1565,6 +1604,7 @@ window.addEventListener("keydown", (e) => {
             ><button @click="tablet ? accountId=a.id : open('adjust', { account: a.id, assetScope:true })">
               {{ display(a.balance, a.currency) }} ›
             </button>
+            </template>
           </div>
         </section>
         <button @click="nav('valuation')">资产设置</button>
