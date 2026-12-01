@@ -1013,3 +1013,86 @@ html[data-large-pad="true"] .rule-pad {min-height:248px;grid-template-rows:repea
     transform: translate(-50%, -50%);
   }
 }
+
+@media not all and (min-width: 960px) and (orientation: landscape) {
+  main.page.home-page {
+    padding-top: max(12px, calc(env(safe-area-inset-top) + 10px));
+    padding-inline: max(19px, env(safe-area-inset-left)) max(19px, env(safe-area-inset-right));
+  }
+  .home-page > .topline { height: 44px; }
+  .home-page .topline .tools { gap: 18px; }
+  .home-page .topline .avatar { width: 44px; height: 44px; }
+  .home-page .topline .round:not(.avatar) {
+    width: 40px;
+    height: 40px;
+    background: light-dark(var(--cell), #1f1f1f);
+  }
+  .home-page > h1 { margin: 18px 0; }
+  .home-page #ledger-header-search { min-width: 0; max-width: 55%; }
+  .home-page .ledger-search { margin: 0; }
+  .home-page.books > h1 { margin-bottom: 4px; }
+  .home-page.books > .period { margin: 0; flex-wrap: wrap; }
+  .home-page.books .ledger-summary { margin-top: 5px; min-height: 136px; }
+  .home-page.books .claims-caption {
+    display: flex; align-items: center; justify-content: space-between; gap: 8px; max-width: none;
+  }
+  .home-page.books .claims-caption button {
+    position: relative; min-height: 28px; min-width: 44px; padding: 2px 8px;
+  }
+  .home-page.books .claims-caption button::after { content: ""; position: absolute; inset: 0 0 -16px; }
+  .home-page.books:has(.calendar-link) .ledger-summary { margin-bottom: 0; }
+  .home-page.books:has(.calendar-link) .toolbar { margin: 0; }
+  .home-page.books:has(.calendar-link) :is(.toolbar, .ledger-summary) + .day-group > small { margin-top: 1px; }
+  .home-page.books .add-entry { bottom: max(98px, calc(env(safe-area-inset-bottom) + 70px)); }
+  .home-page.books:has(.calendar-link) .toolbar .add-entry {
+    width: 60px; height: 60px; right: max(20px, calc((100vw - 680px) / 2), env(safe-area-inset-right));
+    bottom: max(98px, calc(env(safe-area-inset-bottom) + 69px)); background: #ffbc20;
+  }
+  .home-page.assets .ipad-pane:first-child > .hero {
+    padding: 8px 16px 7px;
+    margin: 0 0 9px;
+  }
+  .home-page.assets .hero strong { font-size: 36px; margin: 2px 0 4px; }
+  .home-page.savings .empty { top: max(330px, 53dvh); }
+  .home-page.reports > .reports > .controls .segments {
+    flex: 1;
+    background: light-dark(var(--cell), #29282d);
+  }
+  .home-page.reports .controls .segments button { min-width: 0; min-height: 30px; padding: 4px; background: transparent; }
+  .home-page.reports .controls .segments button[aria-pressed=true] { background: light-dark(var(--blue), #504f54); }
+  .home-page #report-header-filter .filter {
+    min-height: 40px;
+    border-radius: 24px;
+    gap: 3px;
+    padding: 5px 9px;
+    background: light-dark(var(--cell), #1f1f1f);
+  }
+  .home-page.reports .report-column { margin-inline: -4px; }
+  .home-page.reports .donut { --diameter: min(190px, 60vw); }
+  .home-page.reports .metric-grid > * { background: light-dark(var(--cell), #212121); }
+  .home-page.reports .tablebox { background: var(--cell); border-radius: 12px; }
+}
+
+#app:has(> main.home-page) {
+  background: var(--bg);
+  min-height: 100dvh;
+  --home-divider: light-dark(var(--line), #292929);
+}
+.home-page.assets .loans { gap: 30px; }
+.home-page.assets .loans button { min-height: 55px; border-radius: 16px; text-align: start; padding: 6px 14px; }
+.home-page.assets .row + .row { border-top: 1px solid var(--home-divider); }
+@media not all and (min-width: 960px) and (orientation: landscape) {
+  .home-page #ledger-header-search input { background: transparent; }
+
+  .home-page.assets .asset-account-group { margin-top: 16px; }
+  .home-page #report-header-filter .filter { position: relative; padding-inline: 6px; font-size: 14px; gap: 2px; }
+  .home-page #report-header-filter .indicator { position: absolute; top: 6px; right: 5px; }
+  .home-page #report-header-filter .filter::after { content: ""; position: absolute; inset: -2px 0; }
+  .home-page.reports .metric-grid { gap: 4px 8px; margin-top: 8px; }
+  .home-page.reports .metric-grid span { display: block; font-size: 13px; line-height: 17px; }
+  .home-page.reports .metric-grid b { font-size: 16px; line-height: 20px; }
+  .home-page.reports .metric-grid strong { font-size: 20px; line-height: 23px; margin: 0; }
+  .home-page.reports .metric-grid > * { min-height: 52px; margin: 0; padding: 6px 12px; border-radius: 12px; text-align: start; min-width: 0; overflow-wrap: anywhere; }
+  .home-page.reports .metric-grid button { position: relative; padding-right: 26px; color: var(--text); }
+  .home-page.reports .metric-grid button svg { position: absolute; right: 6px; top: 12px; }
+}

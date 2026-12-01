@@ -1025,6 +1025,10 @@ watch([route, calendar], async (_, [previous]) => {
     document.querySelector<HTMLButtonElement>(".settings-identity button")?.focus();
     return;
   }
+  if (rootTab.value && previous in tabs && route.value !== previous) {
+    window.scrollTo(0, 0);
+    pageTitle.value?.closest("main")?.scrollTo(0, 0);
+  }
   pageTitle.value?.focus({ preventScroll: true });
 });
 const menuTrigger = ref<HTMLButtonElement>();
@@ -1248,7 +1252,7 @@ window.addEventListener("keydown", (e) => {
         <Icon name="plus" :size="25" />
       </button>
     </nav>
-    <main :key="bookReset" :class="['page', route]" :inert="!!editor || !!detail">
+    <main :key="bookReset" :class="['page', route, { 'home-page': rootTab && (route !== 'assets' || !assetPanel) }]" :inert="!!editor || !!detail">
       <header v-if="!['theme','theme/keyboard'].includes(route) && !route.startsWith('budget') && !['billImport','billExport','claims','claimSettings'].includes(route)" class="topline">
         <button v-if="!rootTab" class="round" :aria-label="t('返回')" @click="back">
           <Icon name="back" />
@@ -1269,7 +1273,9 @@ window.addEventListener("keydown", (e) => {
           <button v-if="settingsSplit || route==='rules'" class="rule-help" :aria-label="t('周期帮助')" @click="ruleHelp?.showModal()">?</button>
         </div>
         <button v-if="calendar" class="round" aria-label="记一笔" @click="addTransaction"><Icon name="plus" /></button>
+        <div v-if="ledgerPage" v-show="!tablet" id="ledger-header-search"></div>
         <div class="tools">
+          <span v-if="route === 'reports'" id="report-header-filter" v-show="!tablet"></span>
           <button v-if="route==='templateList'" class="round" aria-label="添加模板" @click="open('saveTemplate')"><Icon name="plus"/></button>
           <span v-if="ruleBillsPage" id="rule-bills-tools"></span>
           <button v-if="tablet && route === 'books' && monthList && !calendar" @click="if(!personal.retainSearchFilters) keyword=''; monthList=false">账本首页</button><template v-if="home"><button @click="receiptDialog?.showModal()">记账小票</button><button @click="monthList=true; nextTick(() => searchField?.focus())">搜索账单</button><button @click="nav('reports')">按月统计</button></template>
@@ -1323,11 +1329,13 @@ window.addEventListener("keydown", (e) => {
         </section></template
       >
       <template v-else-if="route === 'books'">
-        <div v-if="!calendar && !home" class="ledger-search" role="search">
-          <input ref="searchField" type="search" aria-label="搜索交易" placeholder="搜索交易"
-            autocomplete="off" spellcheck="false" v-model="keyword" @keydown.esc="clearSearch" />
-          <button v-if="keyword" type="button" @click="clearSearch">清除搜索</button>
-        </div>
+        <Teleport v-if="!calendar && !home" defer to="#ledger-header-search" :disabled="tablet">
+          <div class="ledger-search" role="search">
+            <input ref="searchField" type="search" aria-label="搜索交易" placeholder="搜索交易"
+              autocomplete="off" spellcheck="false" v-model="keyword" @keydown.esc="clearSearch" />
+            <button v-if="keyword" type="button" @click="clearSearch">清除搜索</button>
+          </div>
+        </Teleport>
         <template v-if="query && !calendar && !home">
           <section class="transaction-list" v-if="matches.length" aria-label="搜索结果">
             <LedgerRow v-for="{ event } in matches.slice(0, searchLimit)" :key="event.id"
@@ -1447,10 +1455,11 @@ window.addEventListener("keydown", (e) => {
                   </div></template
                 >
                 <template v-if="k === '报销'"
-                  ><small
-                    >待报销 ·
-                    {{ s.settings.allClaims ? "全部时段" : "本" + periodName }}</small
-                  ><strong>{{ heroMoney(pending) }}</strong><button @pointerdown.stop @click.stop="nav('claims')">报销管理</button>
+                  ><small class="claims-caption">
+                    <span>待报销 · {{ s.settings.allClaims ? "全部时段" : "本" + periodName }}</span>
+                    <button @pointerdown.stop @click.stop="nav('claims')">报销管理</button>
+                  </small>
+                  <strong>{{ heroMoney(pending) }}</strong>
                   <div class="submetrics">
                     <span
                       >已报销<b>{{ fmt(summaryData.allocated) }}</b></span
@@ -1561,6 +1570,24 @@ window.addEventListener("keydown", (e) => {
             >
           </div>
         </article>
+        <div v-if="prefs.enabled && prefs.loans" class="loans">
+          <button v-for="k in ['借入', '借出']" :aria-label="k+'管理'" :aria-expanded="loanKind===k" @click="loanKind=loanKind===k?'':k">
+            <span v-if="tablet" class="loan-icon"><Icon :name="k==='借入'?'down':'up'"/></span><small>总{{ k }}</small>
+
+            {{
+              display(
+                included
+                  .filter((a) => a.kind === k)
+                  .reduce((v, a) => v + Math.abs(a.balance), 0),
+              )
+            }}
+          </button>
+        </div>
+        <section v-if="prefs.enabled && prefs.loans && loanKind">
+          <h2>{{ loanKind }}管理</h2>
+          <button v-for="a in accounts.filter(a=>a.kind===loanKind && (a.visible || showHidden))" @click="open('editAccount',{...a})">{{ a.name }} · {{ a.currency }} {{ display(a.balance,a.currency) }}</button>
+          <button @click="open('account',{kind:loanKind,loan:true})">新增{{ loanKind }}账户</button>
+        </section>
         <section
           class="asset-account-group" :key="k" v-for="k in orderedGroups"
         >
@@ -1611,24 +1638,6 @@ window.addEventListener("keydown", (e) => {
         <label>展示币种<select v-model="currency"><option v-for="c in currencies" :key="c" :value="c">{{ currencyLabel(c) }}</option></select></label>
         <button @click="nav('currencySettings')">货币和汇率</button>
 
-        <div v-if="prefs.enabled && prefs.loans" class="loans">
-          <button v-for="k in ['借入', '借出']" :aria-label="k+'管理'" :aria-expanded="loanKind===k" @click="loanKind=loanKind===k?'':k">
-            <span v-if="tablet" class="loan-icon"><Icon :name="k==='借入'?'down':'up'"/></span><small>总{{ k }}</small>
-
-            {{
-              display(
-                included
-                  .filter((a) => a.kind === k)
-                  .reduce((v, a) => v + Math.abs(a.balance), 0),
-              )
-            }}
-          </button>
-        </div>
-        <section v-if="prefs.enabled && prefs.loans && loanKind">
-          <h2>{{ loanKind }}管理</h2>
-          <button v-for="a in accounts.filter(a=>a.kind===loanKind && (a.visible || showHidden))" @click="open('editAccount',{...a})">{{ a.name }} · {{ a.currency }} {{ display(a.balance,a.currency) }}</button>
-          <button @click="open('account',{kind:loanKind,loan:true})">新增{{ loanKind }}账户</button>
-        </section>
         <div v-if="!tablet" class="toolbar">
           <button @click="hidden = !hidden">
             {{ hidden ? "显示" : "遮蔽" }}金额</button

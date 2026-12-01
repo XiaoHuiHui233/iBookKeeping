@@ -22,7 +22,7 @@ import {
   download,
   type Row,
 } from "./store";
-import { charts, statistics, chartOrder, type Chart } from "./statistics";
+import { charts, statistics, chartOrder, defaultOrder, type Chart } from "./statistics";
 import { tablet } from "./appearance";
 const props = defineProps<{home?: boolean}>();
 const selectedAnchor = monthAnchor(month.value, timePrefs.value.monthStart);
@@ -70,6 +70,11 @@ const columns = computed<Chart[][]>(() => {
   if (props.home) return [["spending","assets"],["category"]];
   const visible = visibleCharts.value;
   if (!tablet.value) return [visible];
+  if (chartOrder.value.length === defaultOrder.length &&
+      chartOrder.value.every((key, index) => key === defaultOrder[index])) {
+    const lanes: Chart[][] = [["category", "summary"], ["balance", "spending"], ["claims", "flow", "assets"]];
+    return lanes.map(lane => lane.filter(key => visible.includes(key)));
+  }
   return Array.from({length:3}, (_, i) => visible.slice(Math.ceil(i*visible.length/3), Math.ceil((i+1)*visible.length/3)));
 });
 const detailDays = computed(() => (r.value?.days ?? []).filter((d:Row) =>
@@ -333,13 +338,15 @@ const area = computed(() =>
         </button>
         <button v-if="statistics.customRange" :aria-pressed="period==='custom'" @click="period='custom'">自定义</button>
       </div>
-      <button class="filter" @click="openSheet('filters')">
-        <Icon name="filter" :size="17" />
-        筛选<span
-          v-if="Object.values(filters).some((a) => a.length)"
-          class="indicator"
-        ></span>
-      </button>
+      <Teleport defer to="#report-header-filter" :disabled="tablet">
+        <button class="filter" @click="openSheet('filters')">
+          <Icon name="filter" :size="17" />
+          筛选<span
+            v-if="Object.values(filters).some((a) => a.length)"
+            class="indicator"
+          ></span>
+        </button>
+      </Teleport>
     </div>
     <form v-if="!home && period==='custom'" class="range-fields" @submit.prevent="applyRange">
       <label>开始日期<input type="date" required v-model="rangeDraft.start"></label>
@@ -359,21 +366,39 @@ const area = computed(() =>
       <p v-if="!home && !visibleCharts.length">所有图表已隐藏，可在统计设置中开启。</p>
       <div class="report-columns"><div class="report-column" v-for="(column,index) in columns" :key="index">
       <template v-for="chart in column" :key="chart">
-      <template v-if="chart==='balance'"><section v-if="tablet" class="report-summary"><h2><Icon name="coins"/>收支统计</h2><div class="details">
-        <div v-for="[label,value] in [['支出',r.expense],['收入',r.income],['结余',r.income-r.expense],['日均支出',r.expense/r.days.length],['退款',r.components.refund],['退款收入',r.components.refundIncome],['优惠',r.components.discount],['手续费',r.components.fee]]"><span>{{ label }}</span><b :data-flow="label==='收入'?'income':label==='支出'?'expense':undefined">{{ money(value) }}</b></div>
-      </div></section><div v-else class="totals">
-        <article v-for="key in ['expense', 'income']" :key="key" :class="key">
-          <span>{{ labels[key] }} · {{ currency }}</span
-          ><strong>{{ fmt(r[key]) }}</strong>
-        </article>
-      </div>
-      <div v-if="!tablet" class="balance">
-        <span>期间结余</span><b>{{ fmt(r.income - r.expense) }}</b>
-      </div>
-      <p v-if="!r.matched">当前期间和筛选条件无匹配流水</p></template>
+      <template v-if="chart==='balance'">
+        <section class="report-summary">
+          <h2><Icon name="coins"/>收支统计</h2>
+          <div v-if="tablet" class="details">
+            <div v-for="[label,value] in [['支出',r.expense],['收入',r.income],['结余',r.income-r.expense],['日均支出',r.expense/r.days.length],['退款',r.components.refund],['退款收入',r.components.refundIncome],['优惠',r.components.discount],['手续费',r.components.fee]]" :key="label">
+              <span>{{ label }}</span>
+              <b :data-flow="label==='收入'?'income':label==='支出'?'expense':undefined">{{ money(value) }}</b>
+            </div>
+          </div>
+          <div v-else class="details totals metric-grid">
+            <article v-for="key in ['expense', 'income']" :key="key" :class="key">
+              <span>{{ labels[key] }} · {{ currency }}</span>
+              <strong>{{ fmt(r[key]) }}</strong>
+            </article>
+            <div v-for="[name, n] in [
+              ['期间结余', r.income - r.expense],
+              ['上期支出', r.previousExpense],
+              ['支出变化', r.expense - r.previousExpense],
+              ['优惠', r.components.discount],
+              ['手续费', r.components.fee],
+              ['退款冲减', r.components.refund],
+              ['退款收入', r.components.refundIncome],
+              ['报销实际到账', r.receipts],
+            ]" :key="name">
+              <span>{{ name }}</span><b>{{ fmt(n) }}</b>
+            </div>
+          </div>
+        </section>
+        <p v-if="!r.matched">当前期间和筛选条件无匹配流水</p>
+      </template>
       <section v-if="chart==='category'">
         <div class="heading">
-          <h2><Icon v-if="tablet" name="pie"/>{{ tablet ? labels[categoryMetric]+"分类详情" : "分类排行" }}</h2>
+          <h2><Icon v-if="tablet" name="pie"/>{{ tablet ? labels[categoryMetric]+"分类详情" : "分类详情" }}</h2>
           <button v-if="tablet && categoryMetric==='expense'" :aria-pressed="compareRanks" @click="compareRanks=!compareRanks">{{ compareRanks ? "隐藏环比金额" : "显示环比金额" }} ⇄</button>
           <select v-model="hierarchy" aria-label="分类层级">
             <option value="leaf">明细分类</option>
@@ -411,26 +436,6 @@ const area = computed(() =>
           </div>
         </div>
         <p v-if="!ranks.length">所选范围没有分类{{ labels[categoryMetric] }}</p>
-      </section>
-      <section v-if="chart==='balance' && !tablet">
-        <h2>收支明细</h2>
-        <div class="details">
-          <div
-            v-for="[name, n] in [
-              ['上期支出', r.previousExpense],
-              ['支出变化', r.expense - r.previousExpense],
-              ['优惠', r.components.discount],
-              ['手续费', r.components.fee],
-              ['退款冲减', r.components.refund],
-              ['退款收入', r.components.refundIncome],
-              ['报销实际到账', r.receipts],
-            ]"
-            :key="name"
-          >
-            <span>{{ name }}</span
-            ><b>{{ fmt(n) }}</b>
-          </div>
-        </div>
       </section>
       <section v-if="chart==='claims' || chart==='flow'">
         <h2><Icon :name="chart==='claims' ? 'coins' : 'transfer'"/>{{ charts[chart] }}</h2>

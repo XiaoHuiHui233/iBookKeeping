@@ -276,7 +276,7 @@ try {
         filters.getByLabel("合成账户1", { exact: true }),
       ).not.toBeChecked();
       await page.keyboard.press("Escape");
-      await page.goto("https://fixture.test/#settings");
+      await page.locator(".page.reports > .topline").getByRole("button", { name: "Open Settings", exact: true }).tap();
       await button("Categories").tap();
       await button("管理合成甲").tap();
       const categoryMenu = page.getByRole("dialog", { name: "一级分类操作" });

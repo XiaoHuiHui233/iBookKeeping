@@ -69,3 +69,12 @@
   @keyframes enter-savings { from { opacity: .86; } }
   @keyframes enter-reports { from { opacity: .86; } }
 }
+
+.tabs.bottom-tabs {
+  bottom: max(8px, calc(env(safe-area-inset-bottom) - 12px));
+  width: min(362px, calc(100% - 32px));
+}
+:root[data-theme="dark"] .tabs.bottom-tabs { background: rgb(35 35 35 / 78%); }
+:root[data-theme="dark"] .bottom-tabs .tab-track i { background: rgb(255 255 255 / 15%); }
+#app:has(> main.home-page) .bottom-tabs button { padding-block: 3.5px; }
+:root[data-theme="dark"] #app:has(> main.home-page) .bottom-tabs .tab-track i { background: #404040; }
