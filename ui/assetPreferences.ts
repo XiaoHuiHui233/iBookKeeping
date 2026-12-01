@@ -55,6 +55,7 @@ export function bookAccounts(book: number, choose = false) {
       (a) =>
         !a.placeholder &&
         (a.assetBook == null || a.assetBook === book) &&
+        (!choose || !(a.kind === "银行" && a.subtype === "储蓄卡" && a.accountDisplay?.selectable === false)) &&
         (!choose || a.visible || (prefs.enabled && prefs.chooseHidden)),
     )
     .map((a): Row => ({ ...a, balance: balances.get(a.id) || 0 }))

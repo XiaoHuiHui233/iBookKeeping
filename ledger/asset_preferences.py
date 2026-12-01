@@ -1,4 +1,4 @@
-from .service import lookup, require
+from .service import lookup, replaying, require
 
 DEFAULTS = dict(enabled=True, remind=True, byCategory=True, byLast=False, throughToday=True,
                 chooseHidden=False, hiddenBills=False, repayment=True, loans=True, assignBook=False)
@@ -6,6 +6,11 @@ DEFAULTS = dict(enabled=True, remind=True, byCategory=True, byLast=False, throug
 
 def settings_for(s, book):
     return {**DEFAULTS, **s["settings"].get("assetBooks", {}).get(str(book), {})}
+
+
+def opted_out(account):
+    return (account.get("kind") == "银行" and account.get("subtype") == "储蓄卡"
+            and account.get("accountDisplay", {}).get("selectable") is False)
 
 
 def update(s, p):
@@ -16,6 +21,8 @@ def update(s, p):
     ids = {a["id"] for a in s["accounts"] if a.get("assetBook") in (None, book) and not a.get("placeholder")}
     select_hidden = changes.get("chooseHidden", settings_for(s, book)["chooseHidden"]) is True
     selectable = ids if select_hidden else ids.intersection(a["id"] for a in s["accounts"] if a.get("visible", True))
+    if not replaying.get():
+        selectable = selectable.difference(a["id"] for a in s["accounts"] if opted_out(a))
     if "organize" in changes:
         command = changes["organize"]
         require(len(changes) == 1 and type(command) is dict, "分组操作无效")
@@ -112,6 +119,7 @@ def validate_selection(s, action, p):
             continue
         account = lookup(s["accounts"], p[key])
         require(account.get("assetBook") in (None, p["book"]), "账户不属于当前账本")
+        require(account["id"] in retained or not opted_out(account), "该账户不可用于记账")
         require(account.get("visible", True) or account["id"] in retained or
                 prefs["enabled"] and prefs["chooseHidden"], "该账户已隐藏")
 

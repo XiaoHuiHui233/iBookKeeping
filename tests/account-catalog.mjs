@@ -602,7 +602,7 @@ try {
       await row.click();
       await checkIdentity(page.locator("#ledger-editor-form"), savedBank);
       await expect(page.getByLabel("名称", { exact: true })).toHaveValue(
-        savedBank.label,
+        type === "储蓄卡" ? "" : savedBank.label,
       );
       await page.goBack();
       await expect(search).toHaveValue(savedBank.label);
