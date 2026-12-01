@@ -14,6 +14,7 @@ interface State {
   transactionTemplates: Row[];
   books: Row[];
   accounts: Row[];
+  accountPresentationGroups?: number[][];
   events: Row[];
   rules: Row[];
   installments: Row[];
@@ -164,7 +165,7 @@ export async function reload(checkVersion = false, expectedOwner?: number) {
   }
   loadedOwner = owner;
   loadedVersion = version;
-  Object.assign(s, { mortgages: [], historicalInstallments: undefined, currencyPrefs: undefined }, state);
+  Object.assign(s, { accountPresentationGroups: [], mortgages: [], historicalInstallments: undefined, currencyPrefs: undefined }, state);
   book.value = selectableBooks.value.some((b) => b.id === selected) ? selected : s.books[0]?.id || 0;
   loadedScope = scoped ? String(book.value) : "";
 }

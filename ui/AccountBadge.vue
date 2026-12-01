@@ -26,14 +26,22 @@ import Icon from "./Icon.vue";
 import type { Row } from "./store";
 
 const props = defineProps<{ bank?: string; account?: Row }>();
+const selectedSubtype = computed(() => {
+  const a = props.account;
+  if (a && kinds.has(a.subtype) && kinds.get(a.subtype) === a.kind)
+    return a.subtype as string;
+});
 const bankName = computed(() => {
   const a = props.account;
   if (props.bank !== undefined) return props.bank;
+  if (a?.importedBadge && a.accountDisplay?.bank) return a.accountDisplay.bank;
   if (
     (a?.kind === "银行" && a.subtype === "储蓄卡") ||
     (a?.kind === "信贷" && a.subtype === "信用卡")
   )
     return a.accountDisplay?.bank;
+  if (!selectedSubtype.value && a?.importedBadge?.type === "bank")
+    return a.importedBadge.label;
 });
 const chosen = computed(() => {
   const icon = props.account?.accountDisplay?.icon;
@@ -43,8 +51,9 @@ const chosen = computed(() => {
 });
 const subtype = computed(() => {
   const a = props.account;
-  if (a && kinds.get(a.subtype) === a.kind && kinds.has(a.subtype))
-    return a.subtype as string;
+  if (selectedSubtype.value) return selectedSubtype.value;
+  if (a?.importedBadge?.type === "preset" && kinds.has(a.importedBadge.label))
+    return a.importedBadge.label as string;
 });
 const bankLogo = computed(() => bankName.value && logos.get(bankName.value));
 const crop = computed(() =>
