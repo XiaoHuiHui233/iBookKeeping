@@ -613,9 +613,9 @@
 !/dist/account-logos/reference-preset-ef536bfde409d07b.png
 !/dist/account-logos/reference-preset-fc97e90df18bcc95.png
 !/dist/assets/BillMap-CZ0NXuGW.css
-!/dist/assets/BillMap-Crg7HFHR.js
-!/dist/assets/index-Bolcj_2a.js
-!/dist/assets/index-D10VHjxm.css
+!/dist/assets/BillMap-DzeDXQ0L.js
+!/dist/assets/index-Bfux-stj.css
+!/dist/assets/index-Cu5sU_Y5.js
 !/dist/assets/maplibre-gl-csp-worker-IWcPH1Lr.js
 !/dist/assets/world-land-D8MPixL-.svg
 !/dist/category-art/color/三明治.png
@@ -3625,6 +3625,7 @@
 !/dist/system-masks/退款收入.png
 !/docker-compose.yml.example
 !/docs/account-logo-provenance.md
+!/docs/currency-controls.md
 !/docs/installment-rebuild.md
 !/docs/mobile-ui-consistency.md
 !/docs/ui-surfaces.md
@@ -7244,9 +7245,9 @@
 !/tests/bill-map.mjs
 !/tests/database-files.mjs
 !/tests/debit-account-form.mjs
+!/tests/home-visual-parity.mjs
 !/tests/installment-rebuild-browser.mjs
 !/tests/location-settings.mjs
-!/tests/home-visual-parity.mjs
 !/tests/mobile-ui-consistency.mjs
 !/tests/numeric-browser.mjs
 !/tests/numeric-keypad.mjs
@@ -7260,6 +7261,7 @@
 !/tests/statistics-settings.mjs
 !/tests/template-settings.mjs
 !/tests/test_account_presentation.py
+!/tests/test_currency_controls.py
 !/tests/test_currency_reference.py
 !/tests/test_database_files.py
 !/tests/test_debit_account_form.py
@@ -7289,6 +7291,7 @@
 !/ui/ChildCategoryActions.vue
 !/ui/ChildCategorySort.vue
 !/ui/ClaimSettings.vue
+!/ui/CurrencyField.vue
 !/ui/CurrencyFlag.vue
 !/ui/CurrencySettings.vue
 !/ui/DatabaseFiles.vue

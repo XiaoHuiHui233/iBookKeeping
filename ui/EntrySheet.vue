@@ -1,9 +1,10 @@
 <script setup lang="ts">
+import CurrencyField from "./CurrencyField.vue";
 import InlineFormPanel from "./surfaces/InlineFormPanel.vue";
 import { useFormSurface } from "./surfaces/useFormSurface";
 import AmountCalculator from "./AmountCalculator.vue";
 import { catalog as tagCatalog } from "./tagCatalog";
-import { currencyLabel, converted, entryCurrency, useQuotes } from "./currencyCatalog";
+import { converted, entryCurrency, useQuotes } from "./currencyCatalog";
 import { currencies, fractionDigits, fxPrefs } from "./store";
 import {bookAccounts,preferences,recommended,billVisible} from "./assetPreferences";
 import NumericKeypad from "./NumericKeypad.vue";
@@ -555,7 +556,7 @@ async function save(again: boolean) {
             }}）<input v-model="f.received" @input="changeReceived" inputmode="decimal" /><AmountCalculator v-model="f.received" :signed="editing && Number(seed.received)<0" @update:modelValue="changeReceived"/></label
         ></template>
       </main>
-      <div v-if="mode!=='transfer' && !f.account" class="entry-fx"><label>记账币种<select v-model="f.currency"><option disabled value="">请选择货币</option><option v-for="c in [...new Set([...currencies,...(editing?[seed.currency]:[])])]" :key="c" :value="c">{{ currencyLabel(c) }}</option></select></label></div>
+      <div v-if="mode!=='transfer' && !f.account" class="entry-fx"><label>记账币种<CurrencyField label="记账币种" v-model="f.currency" :choices="[...new Set([...currencies,...(editing && seed.currency ? [seed.currency] : [])])]" /></label></div>
       <div v-if="hasPair" class="entry-fx"><label>本笔汇率（{{sourceCode}} → {{targetCode}}）<input v-model="rate" maxlength="23" @input="manual=true" inputmode="decimal" placeholder="未设置"/><AmountCalculator v-model="rate" rate="fx" @update:modelValue="manual=true"/></label><small>{{quoteError || (rate ? '保存即确认本笔汇率' : '未确认汇率')}} {{!manual ? quotes[sourceCode]?.date : ''}}</small></div>
       <p v-if="message" class="entry-error" role="alert">{{ message }}</p>
       <div class="entry-toolstrip"><nav class="entry-chips" :class="{compact:prefs.entryOptionsStyle==='compact'}" aria-label="交易选项">

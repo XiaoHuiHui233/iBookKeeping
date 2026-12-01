@@ -574,7 +574,9 @@ try {
     "font-family",
     /Menlo/,
   );
-  await page.getByLabel("记账币种").selectOption("USD");
+  await page.getByRole("button", { name: "记账币种", exact: true }).click();
+  await page.getByRole("dialog", { name: "选择货币" }).getByRole("button", { name: /USD \(/ }).click();
+  await expect(page.getByRole("dialog", { name: "选择货币" })).toHaveCount(0);
   await button("金额计算器").click();
   const calculator = page.locator("dialog.amount-sheet[open]");
   const fx = calculator.getByRole("textbox", { name: "金额算式" });

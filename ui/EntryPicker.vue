@@ -1,6 +1,6 @@
 <script setup lang="ts">
+import CurrencyField from "./CurrencyField.vue";
 import AccountBadge from "./AccountBadge.vue";
-import { currencyLabel } from "./currencyCatalog";
 import {bookAccounts} from "./assetPreferences";
 import { appBase } from "./appBase";
 import { computed, nextTick, onMounted, onBeforeUnmount, ref } from "vue";
@@ -249,9 +249,7 @@ function confirm() {
                 </option>
               </select></label
             ><label
-              >币种<select v-model="unit">
-                <option v-for="c in currencies" :key="c" :value="c">{{ currencyLabel(c) }}</option>
-              </select></label
+              >币种<CurrencyField label="币种" v-model="unit" :choices="currencies" /></label
             ></template
           >
           <template v-else

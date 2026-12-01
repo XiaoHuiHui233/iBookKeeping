@@ -643,20 +643,6 @@ h3 {
 }
 .inst-form :deep(.rule-catalog[data-mode="book"] .sheet-bar button) { padding: 0; }
 .inst-form :deep(.rule-catalog[data-mode="book"] .sheet-choices) { padding: 1px 0; }
-.inst-form :deep(.currency-sheet) {
-  max-height: calc(100dvh - env(safe-area-inset-top));
-}
-.inst-form :deep(.currency-sheet p:not([role="alert"])) {
-  background: #1f1f1f;
-  line-height: 20px;
-}
-.inst-form :deep(.currency-list button) {
-  min-height: 65px;
-}
-.inst-form :deep(.currency-list button[aria-pressed="true"] .quote)::after {
-  content: " ✓";
-  color: #408ff7;
-}
 .inst-form::backdrop {
   background: #0006;
 }
@@ -665,7 +651,7 @@ h3 {
     left: 50%;
     width: 50%;
   }
-  .inst-form :deep(dialog) {
+  .inst-form :deep(dialog:not(.currency-sheet)) {
     left: 50%;
     right: 0;
     max-width: calc(50% - 16px);

@@ -262,7 +262,7 @@ class ReferenceTest(unittest.TestCase):
 
     def test_vue_lists(self):
         state = replay(self.commands)
-        fixture = {"prefs": preferences(state), "quotes": quotes(state, "CNY", DAY)}
+        fixture = {"date": DAY, "prefs": preferences(state), "quotes": quotes(state, "CNY", DAY)}
         subprocess.run(["node", "-e", VUE_TEST, json.dumps(fixture)], cwd=ROOT, check=True)
 
 
@@ -293,10 +293,11 @@ async function run() {
   global.matchMedia = () => ({matches:false,addEventListener(){}});
   global.HTMLElement = class {};
   Object.assign(window, {innerWidth:393,innerHeight:852});
-  global.history = {pushState(){}};
+  global.location = window.location;
+  global.history = {state:null, replaceState(state){this.state=state}, pushState(state){this.state=state}};
   const reads = [];
   global.fetch = async (path, options) => {
-    reads.push(path);
+    reads.push({path, body:JSON.parse(options.body)});
     return {ok:true, json:async () => fixture.quotes};
   };
   const mod = {exports:{}};
@@ -316,11 +317,16 @@ async function run() {
   const content = el => all(el).map(x=>x.text || '').join('');
   for (const component of [Settings, Picker]) {
     const root = node('root');
-    const app = renderer.createApp(component, {owner:1,value:'CNY',locked:false});
+    const app = renderer.createApp(component, component === Picker
+      ? {owner:1,value:'CNY',locked:false,date:fixture.date} : {owner:1});
     app.mount(root);
     await new Promise(resolve=>setImmediate(resolve));
     await nextTick();
-    const groups = component === Settings ? ['fx-list','choices'] : ['currency-list'];
+    if (component === Settings) {
+      all(root).find(el=>el.props['aria-label']==='本位币').props.onClick({currentTarget:new HTMLElement()});
+      await nextTick();
+    }
+    const groups = component === Settings ? ['fx-list','currency-list'] : ['currency-list'];
     for (const group of groups) {
       const items = all(root).find(el=>el.props.class===group).children.filter(el=>['div','button'].includes(el.type));
       assert.match(content(items[0]), /样本甲.*USD.*A\$.*1\.23456789/);
@@ -349,7 +355,8 @@ async function run() {
     }
     app.unmount();
   }
-  assert.deepEqual(reads, ['/api/v1/fx-quotes','/api/v1/fx-quotes']);
+  assert.deepEqual(reads.map(read => read.path), ['/api/v1/fx-quotes','/api/v1/fx-quotes']);
+  assert.deepEqual(reads[1].body, {owner:1, target:'CNY', date:fixture.date});
 }
 run().catch(error=>{console.error(error);process.exitCode=1});
 """

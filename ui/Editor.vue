@@ -1,12 +1,14 @@
 <script setup lang="ts">
 import { afterNumericPop } from "./useRulePicker";
+import { isCurrencyReturn } from "./surfaces/dialog";
+import CurrencyField from "./CurrencyField.vue";
 import RuleAmountSheet from "./RuleAmountSheet.vue";
 import RuleCurrencySheet from "./RuleCurrencySheet.vue";
 import AccountBadge from "./AccountBadge.vue";
 import { useFormSurface } from "./surfaces/useFormSurface";
 import AmountCalculator from "./AmountCalculator.vue";
 import { billClock, fractionDigits } from "./store";
-import { describe, currencyLabel } from "./currencyCatalog";
+import { describe } from "./currencyCatalog";
 import {available} from './categoryCatalog'
 import LedgerCategory from "./LedgerCategory.vue";
 import { phoneSavingTitles, usePhoneSavingsWidth } from "./savingTitles";
@@ -312,6 +314,7 @@ function armHistory() {
 }
 function browserBack(event: PopStateEvent) {
   if (document.querySelector("dialog.amount-sheet[open]")) return;
+  if (isCurrencyReturn(event)) return;
   if (location.href !== entryUrl || event.state?.accountEditor === historyToken) return;
   event.stopImmediatePropagation();
   if (props.action === "account" && (!choosing.value || directory.value || changingType.value)) armHistory();
@@ -489,9 +492,9 @@ async function submit() {
             :class="{ 'debit-pointer-sheet': pointerSheet }" @keydown.capture="pointerSheet = false"
             title="余额调整" hint="请输入金额" :value="f.amount" :digits="fractionDigits(f.currency)"
             signed allow-zero opening-balance @confirm="f.amount = $event" @close="closeSheet" />
-          <RuleCurrencySheet v-if="activeSheet === 'currency'" class="debit-field-sheet"
+          <RuleCurrencySheet v-if="activeSheet === 'currency'"
             :value="f.currency" :locked="false" :owner="owner" :validate="currencyError"
-            inline @confirm="f.currency = $event" @close="closeSheet" />
+            @confirm="f.currency = $event" @close="closeSheet" />
           <dialog ref="fieldDialog" class="debit-dialog" aria-label="账户备注" @close="trigger?.focus({preventScroll:true})">
             <form @submit.prevent="confirmNote">
               <label>账户备注<textarea v-model="draft" autofocus></textarea></label>
@@ -612,9 +615,7 @@ async function submit() {
               v-if="
                 ['account', 'saving', 'budget'].includes(action)
               "
-              >币种<select aria-label="币种" v-model="f.currency">
-                <option v-for="c in currencies" :key="c" :value="c">{{ currencyLabel(c) }}</option>
-              </select></label
+              >币种<CurrencyField label="币种" v-model="f.currency" :choices="currencies" /></label
             >
             <label v-if="action === 'account'">期初日期<input type="date" v-model="f.date" required /></label>
             <p v-if="action === 'editAccount'">币种 {{ f.currency }}</p>

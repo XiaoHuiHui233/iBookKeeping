@@ -227,7 +227,7 @@ defineExpose({ validate });
       </button>
     </div>
     <div class="plan-group">
-      <button type="button" @click="sheet = 'currency'">
+      <button type="button" aria-haspopup="dialog" @click="($event.currentTarget as HTMLElement).focus({ preventScroll: true }); sheet = 'currency'">
         货币单位<span>{{ f.currency ? describe(f.currency).name : "请选择" }} ›</span>
       </button>
       <template v-if="f.kind !== 'flexible'">

@@ -43,10 +43,17 @@ def exercise(users, apply, factory, api):
     def request(path, body=None, owner=user):
         req = factory.get(path) if body is None else factory.post(path, body, content_type="application/json")
         req.user = owner
-        endpoint = path.split("?")[0].split("/")[-1]
-        if endpoint == "month":
+        segments = req.path.strip("/").split("/")
+        endpoint = segments[-1]
+        if segments[-2] == "receipts":
+            from ledger.attachments import receipts
+            response = receipts(req, int(endpoint))
+        elif endpoint == "reimbursements":
+            from ledger.reimbursements import reimbursement_view
+            response = reimbursement_view(req, int(segments[-2]))
+        elif endpoint == "month":
             from ledger.month import month_view
-            response = month_view(req, book)
+            response = month_view(req, int(segments[-2]))
         else:
             response = api(req, endpoint)
         return dict(status=response.status_code, body=json.loads(response.content))

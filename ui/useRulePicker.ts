@@ -1,4 +1,4 @@
-import { outsideDialog, showPickerModal } from "./surfaces/dialog";
+import { isCurrencyReturn, outsideDialog, showPickerModal } from "./surfaces/dialog";
 import { onBeforeUnmount, onMounted, ref } from "vue";
 
 type NumericEntry = {
@@ -49,7 +49,8 @@ export function useRulePicker(
   const panel = ref<HTMLDialogElement>();
   let closing = false;
   let entry: NumericEntry | undefined;
-  function back() {
+  function back(event?: PopStateEvent) {
+    if (isCurrencyReturn(event)) return;
     closing = false;
     if (backWithin?.()) return;
     panel.value?.close();

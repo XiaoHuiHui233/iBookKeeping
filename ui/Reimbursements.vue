@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import CurrencyField from "./CurrencyField.vue";
 import { useSurfacePlacement } from "./surfaces/placement";
 import Editor from "./Editor.vue";
 import CategorySymbol from "./CategorySymbol.vue";
@@ -7,7 +8,6 @@ import { accountIcon, bookAccounts } from "./assetPreferences";
 import AmountCalculator from "./AmountCalculator.vue";
 import { bounds } from "./ledgerRange";
 import { timePrefs } from "./store";
-import { currencyLabel } from "./currencyCatalog";
 import Icon from "./Icon.vue";
 import { computed, ref, watch, nextTick } from "vue";
 import { multiBookEnabled, api, book, historicalCurrencies as currencies, currency, fmt, reload, s, today, type Row } from "./store";
@@ -202,7 +202,7 @@ async function settle(){
   <button class="settle" v-if="status==='pending'" :disabled="!chosen.length || chosen.length>500 || busy" @click="beginSettlement">报销</button></header>
   <div class="search-field"><button v-if="multiBookEnabled || currencies.length>1" class="scope-toggle" aria-label="报销筛选" title="账本与币种" :aria-expanded="scopeOpen" @click="scopeOpen=!scopeOpen"><Icon name="search" :size="18"/></button><Icon v-else name="search" :size="18"/><input class="search" type="search" v-model="query" aria-label="搜索报销账单" placeholder="请输入分类/备注/金额等关键词"></div>
   <div v-if="scopeOpen" class="scope"><select v-if="multiBookEnabled" aria-label="报销账本" v-model="book"><option v-for="b in s.books" :value="b.id">{{ b.name }}</option></select>
-  <select aria-label="报销币种" v-model="currency"><option v-for="code in currencies" :key="code" :value="code">{{ currencyLabel(code) }}</option></select></div>
+  <CurrencyField label="报销币种" v-model="currency" :choices="currencies" /></div>
 
   <p v-if="error" role="alert">{{ error }} <button @click="load">重试</button></p>
   <p v-else-if="loading">正在加载…</p><p v-else-if="!visible.length">没有符合条件的报销事项</p>

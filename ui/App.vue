@@ -1,9 +1,11 @@
 <script setup lang="ts">
+import { isCurrencyReturn } from "./surfaces/dialog";
+import CurrencyField from "./CurrencyField.vue";
 import AccountBadge from "./AccountBadge.vue";
 import SavingForm from "./SavingForm.vue";
 import { fmt as currencyAmount } from "./store";
 import { archiveCards, archiveKinds, archivePeriods, chineseDate, type ArchiveCard } from "./savingTitles";
-import { describe, currencyLabel } from "./currencyCatalog";
+import { describe } from "./currencyCatalog";
 import { accountGroup, bookAccounts, preferences, groups as assetGroups, billVisible} from "./assetPreferences";
 import { defineAsyncComponent } from "vue";
 const BillMap = defineAsyncComponent(() => import("./BillMap.vue"));
@@ -326,6 +328,7 @@ function openCalendar() {
 }
 function syncLocation(event?: Event) {
   if (event instanceof PopStateEvent && popNumericSheet(event)) return;
+  if (isCurrencyReturn(event)) return;
   if (event?.type === "popstate" && ["account", "editAccount"].includes(editor.value)
       && route.value === routeFromHash()) return;
   calendar.value = location.hash === "#calendar";
@@ -1637,7 +1640,7 @@ window.addEventListener("keydown", (e) => {
           </div>
         </section>
         <button @click="nav('valuation')">资产设置</button>
-        <label>展示币种<select v-model="currency"><option v-for="c in currencies" :key="c" :value="c">{{ currencyLabel(c) }}</option></select></label>
+        <label>展示币种<CurrencyField label="展示币种" v-model="currency" :choices="currencies" /></label>
         <button @click="nav('currencySettings')">货币和汇率</button>
 
         <div v-if="!tablet" class="toolbar">

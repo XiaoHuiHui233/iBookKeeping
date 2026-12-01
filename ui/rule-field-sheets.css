@@ -252,3 +252,9 @@ dialog.debit-field-sheet.currency-sheet { padding-inline: 0; }
   color: var(--muted);
 }
 .debit-field-sheet .custom-rate { display: inline-block; }
+
+.currency-sheet .currency-list button[aria-pressed="true"] {
+  background: color-mix(in srgb, var(--blue) 10%, transparent);
+}
+.currency-sheet .currency-list button:disabled { opacity: .55; }
+.currency-sheet input[type="search"] { margin: 8px 16px; }

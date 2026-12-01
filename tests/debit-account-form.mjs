@@ -59,6 +59,7 @@ try {
   const context = page.context();
   await context.routeWebSocket("**/*", (socket) => socket.close());
   let alternateState = false;
+  let historicalCode = "";
   const errors = [];
   const writes = [];
   const longLabel = "合成测试" + "CurrencyLabel".repeat(6);
@@ -78,6 +79,10 @@ try {
       if (path.endsWith("/write")) writes.push(packet.body);
       const result = await query(packet);
       if (path.endsWith("/state") && result.body.currencyPrefs) {
+        if (historicalCode) {
+          const prefs = result.body.currencyPrefs;
+          prefs.enabled = prefs.enabled.filter(code => code !== historicalCode);
+        }
         if (alternateState) Object.assign(result.body.currencyPrefs, {base: "CNY", precision: 2});
         result.body.currencyPrefs.labels = {
           ...result.body.currencyPrefs.labels,
@@ -654,6 +659,192 @@ try {
   await done.last().tap();
   await expect(amount).toBeFocused();
   assert.equal(writes.length, priorWrites);
+  // Exercise the same sheet through the actual route and nested native dialogs.
+  alternateState = false;
+  const picker = page.getByRole("dialog", { name: "选择货币", exact: true });
+  const option = code => picker.getByRole("button", { name: new RegExp(code + " [(]") });
+  async function visit(route) {
+    await page.goto(entry.href + "#" + route);
+    await page.reload();
+  }
+  await page.setViewportSize({ width: 1024, height: 768 });
+  await page.emulateMedia({colorScheme: "light"});
+  await visit("assets");
+  const displayUnit = button("展示币种");
+  await displayUnit.click();
+  await expect(picker).toBeVisible();
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
+  const wide = await picker.boundingBox();
+  assert.deepEqual([wide.x, wide.width, wide.y + wide.height], [252, 520, 768]);
+  await expect(option("BHD")).toHaveCount(0);
+  await picker.getByRole("searchbox").fill("USD");
+  await expect(picker.locator(".currency-list button")).toHaveCount(1);
+  await option("USD").click();
+  await expect(displayUnit).toBeFocused();
+  await expect(displayUnit).toContainText("USD");
+
+  await page.setViewportSize({width:393,height:852});
+  await visit("claims");
+  await button("报销筛选").click();
+  await button("报销币种").click();
+  await option("JPY").click();
+  await expect(button("报销币种")).toBeFocused();
+  await expect(button("报销币种")).toContainText("JPY");
+
+  await visit("books");
+  await button("记一笔").first().click();
+  const entryUnit = button("记账币种");
+  await entryUnit.click();
+  await option("USD").click();
+  await expect(entryUnit).toBeFocused();
+  await button("账户").click();
+  await page.getByRole("button", {name:/添加账户/}).click();
+  const nested = button("币种");
+  await nested.click();
+  await expect(option("USD")).toHaveAttribute("aria-pressed", "true");
+  await page.goBack();
+  await expect(nested).toBeFocused();
+  await nested.click();
+  await option("JPY").click();
+  await expect(nested).toContainText("JPY");
+  await expect(page.getByLabel("账户名称")).toBeVisible();
+
+  await visit("rules");
+  await button("新增周期").click();
+  await button("账单币种").click();
+  await expect(picker.locator('[aria-pressed="true"]')).toBeEnabled();
+  await expect(picker.locator(".currency-list button:disabled")).toHaveCount(3);
+  await page.keyboard.press("Escape");
+  await expect(button("账单币种")).toBeFocused();
+  await button("支出账户").click();
+  await button("添加账户").click();
+  await nested.click();
+  await expect(option("USD")).toBeEnabled();
+  await option("USD").click();
+  await expect(nested).toBeFocused();
+  assert.equal(writes.length, priorWrites);
+
+  for (const mode of ["消费分期", "账单分期"]) {
+    await visit("installments");
+    await button(mode).click();
+    await button("添加").click();
+    const billUnit = page.getByRole("button", {name:/^账单币种，/});
+    await billUnit.click();
+    await option("USD").click();
+    await expect(billUnit).toBeFocused();
+    await page.getByRole("button", {name:/^分期账户，/}).click();
+    await button("添加账户").click();
+    await nested.click();
+    await expect(option("USD")).toHaveAttribute("aria-pressed", "true");
+    await page.goBack();
+    await expect(nested).toBeFocused();
+  }
+
+  await visit("templateList");
+  await button("添加模板").click();
+  await button("账户").click();
+  await button("无账户").click();
+  await button("确定").click();
+  await entryUnit.click();
+  await option("USD").click();
+  await expect(entryUnit).toBeFocused();
+  await button("账户").click();
+  await page.getByRole("button", {name:/添加账户/}).click();
+  await nested.click();
+  await expect(option("USD")).toHaveAttribute("aria-pressed", "true");
+  await page.keyboard.press("Escape");
+  await expect(nested).toBeFocused();
+
+  await visit("savings");
+  await button("定额存钱计划").click();
+  const savingUnit = page.getByRole("button", {name:/^货币单位/});
+  await savingUnit.click();
+  await option("USD").click();
+  await expect(savingUnit).toBeFocused();
+  assert.equal(writes.length, priorWrites);
+
+  await page.setViewportSize({ width: 1024, height: 768 });
+  await visit("savings");
+  await button("定额存钱法").click();
+  await nested.click();
+  await option("JPY").click();
+  await expect(nested).toBeFocused();
+  await expect(nested).toContainText("JPY");
+  await page.setViewportSize({width:393,height:852});
+  await visit("assets");
+  await button("添加账户").click();
+  await button("现金钱包").click();
+  await nested.click();
+  await option("JPY").click();
+  await expect(nested).toBeFocused();
+  await nested.click();
+  await picker.getByRole("button", {name:"关闭"}).click();
+  await expect(nested).toBeFocused();
+  await expect(nested).toContainText("JPY");
+  assert.equal(writes.length, priorWrites);
+
+  await visit("currencySettings");
+  await button("本位币").click();
+  await expect(option("EUR")).toHaveCount(0);
+  await expect(option("BHD")).toHaveAttribute("aria-description", /仅参考汇率/);
+  await expect(option("USD")).toContainText("2.718281828");
+  await expect(option("JPY")).toContainText("未设置");
+  const beforeBase = writes.length;
+  await option("USD").click();
+  await expect(button("本位币")).toBeFocused();
+  assert.equal(writes.length, beforeBase + 1);
+  assert.deepEqual(writes.at(-1).data, { owner: 1, base: "USD" });
+  for (const [mode, label, key] of [
+    ["跟随账本货币","当前账本货币","bookCurrency"],
+    ["设置默认货币","默认货币","default"],
+  ]) {
+    await button("记账时货币选择").click();
+    await button(mode).click();
+    await button(label).click();
+    await expect(option("BHD")).toHaveCount(0);
+    await option("JPY").click();
+    await expect(button(label)).toBeFocused();
+    assert.deepEqual(writes.at(-1).data, key === "default"
+      ? { owner: 1, default: "JPY" } : { owner: 1, book, bookCurrency: "JPY" });
+  }
+
+  // An unbound posting can outlive its enabled currency.
+  await write("expense", {amount:"1", date:posting.date, account:null,
+    currency:"EUR", note:"Historic fixture"}, "historic-unbound");
+  const historic = (await getState()).events.find(e => e.note === "Historic fixture");
+  historicalCode = historic.currency;
+  await visit("assets");
+  await displayUnit.click();
+  await option(historicalCode).click();
+  await expect(displayUnit).toBeFocused();
+  await page.evaluate(() => { location.hash = "books"; });
+  await page.locator(`.swipe-row[data-event-id="${historic.id}"] .row`).first().click();
+  await button("更正流水").click();
+  await entryUnit.click();
+  await expect(option(historicalCode)).toHaveAttribute("aria-pressed", "true");
+  await expect(picker.locator(".currency-list button").last()).toContainText(historicalCode);
+  const beforeDismiss = writes.length;
+  await page.keyboard.press("Escape");
+  await expect(entryUnit).toBeFocused();
+  assert.equal(writes.length, beforeDismiss);
+
+  // Skip the picker return entry and navigate to a different route. Going
+  // forward to the old return entry must use ordinary ledger navigation.
+  await visit("assets");
+  await page.evaluate(() => { location.hash = "books"; });
+  await button("记一笔").first().click();
+  await button("账户").click();
+  await button("无账户").click();
+  await button("确定").click();
+  await entryUnit.click();
+  await expect(picker).toBeVisible();
+  await page.evaluate(() => history.go(-2));
+  await expect(displayUnit).toBeVisible();
+  await expect(picker).toHaveCount(0);
+  await page.goForward();
+  await expect(button("记一笔").first()).toBeVisible();
+  await expect(entryUnit).toHaveCount(0);
+  assert.equal(writes.length, beforeDismiss);
   assert.deepEqual(errors, []);
   console.log(
     JSON.stringify({

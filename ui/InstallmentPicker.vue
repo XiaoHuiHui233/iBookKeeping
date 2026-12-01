@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import CurrencyField from "./CurrencyField.vue";
 import AccountBadge from "./AccountBadge.vue";
 import { useSurfacePlacement } from "./surfaces/placement";
 import { computed, ref } from "vue";
@@ -222,9 +223,7 @@ useSurfacePlacement(keyboard, "keyboard");
             </select></label
           >
           <label
-            >币种<select v-model="unit">
-              <option v-for="code in currencies">{{ code }}</option>
-            </select></label
+            >币种<CurrencyField label="币种" v-model="unit" :choices="currencies" /></label
           >
         </template>
       </form>

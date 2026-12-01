@@ -380,7 +380,11 @@ try {
       await embedded.getByRole("button", { name: key, exact: true }).click();
     const bill = page.getByRole("textbox", { name: "金额", exact: true });
     await expect(bill).toHaveValue("1+2");
-    await page.getByLabel("记账币种").selectOption("USD");
+    const currencyOpener = button("记账币种");
+    await currencyOpener.click();
+    const currencyDialog = page.getByRole("dialog", { name: "选择货币", exact: true });
+    await currencyDialog.getByRole("button", { name: /\bUSD\b/ }).click();
+    await expect(currencyOpener).toBeFocused();
     const fx = page.locator(".entry-fx .amount-calculator");
     await fx.click();
     await field.fill("99");

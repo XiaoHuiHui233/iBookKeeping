@@ -658,7 +658,9 @@ try {
     await page.getByLabel("账户备注").fill("Fixture Note");
     await page.getByLabel("账单日").fill("4");
     await page.getByLabel("还款日期").fill("18");
-    await page.getByLabel("币种", { exact: true }).selectOption("CAD");
+    await page.getByRole("button", { name: "币种", exact: true }).click();
+    await page.getByRole("dialog", { name: "选择货币" }).getByRole("button", { name: /CAD \(/ }).click();
+    await expect(page.getByRole("dialog", { name: "选择货币" })).toHaveCount(0);
     await page.keyboard.press("Escape");
     await page.locator(`[data-bank="${savedBank.label}"]`).first().click();
     await expect(page.getByLabel("名称", { exact: true })).toHaveValue(

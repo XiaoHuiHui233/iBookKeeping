@@ -13,6 +13,7 @@ import {
 } from "./store";
 import { currencyRows, ledgerCurrency, useQuotes } from "./currencyCatalog";
 import { randomUUID } from "./uuid";
+import RuleCurrencySheet from "./RuleCurrencySheet.vue";
 import CurrencyFlag from "./CurrencyFlag.vue";
 defineEmits(["back"]);
 const props = defineProps<{ owner: number }>();
@@ -29,6 +30,7 @@ const search = ref(""),
   precision = ref(8),
   busy = ref(false),
   message = ref("");
+const pickingCurrency = ref(false);
 const sheet = ref<HTMLDialogElement>(),
   moving = ref("");
 type Row = (typeof rows.value)[number];
@@ -131,6 +133,11 @@ function open(which: Panel, event?: MouseEvent) {
   }
   message.value = "";
   panel.value = which;
+  if (isPicker.value) {
+    (event?.currentTarget as HTMLElement | undefined)?.focus?.({ preventScroll: true });
+    pickingCurrency.value = true;
+    return;
+  }
   nextTick(() => {
     if (!sheet.value?.open) sheet.value?.showModal();
     if (which === "edit") field.value?.focus({ preventScroll: true });
@@ -144,15 +151,14 @@ function dismiss() {
   if (busy.value) return;
   sheet.value?.close();
 }
-function choose(choice: string) {
+async function choose(choice: string) {
   const data =
     panel.value === "book"
       ? { book: book.value, bookCurrency: choice }
       : { [panel.value]: choice };
-  run(async () => {
-    await write("currencyPrefs", { owner: props.owner, ...data });
-    sheet.value?.close();
-  });
+  await run(() => write("currencyPrefs", { owner: props.owner, ...data }));
+  if (!message.value && panel.value === "mode") sheet.value?.close();
+  return !message.value;
 }
 function metadata(r: Row) {
   const source = quotes.value[r.code]?.source;
@@ -327,42 +333,24 @@ function move(code: string, offset: number) {
         </div>
       </div>
     </div>
+    <RuleCurrencySheet v-if="pickingCurrency"
+      :value="panel === 'book' ? ledgerCurrency(book) : panel === 'default' ? prefs.default : prefs.base"
+      :choices="pickerRows.map(row => row.code)" :supplied-quotes="quotes" :busy="busy"
+      :metadata="metadata"
+      :status="message || error" :save-choice="choose" @close="pickingCurrency = false" />
     <dialog
       ref="sheet"
-      :class="['fx-dialog', isPicker ? 'picker' : panel]"
+      :class="['fx-dialog', panel]"
       :aria-label="
-        isPicker ? '选择货币' : panel === 'edit' ? '设置汇率' : '记账时货币选择'
+        panel === 'edit' ? '设置汇率' : '记账时货币选择'
       "
       :style="[{ '--keyboard': keyboardInset + 'px' }, panel === 'mode' && modePosition]"
       @close="restoreFocus"
       @cancel.prevent="dismiss"
       @click="$event.target === sheet && dismiss()"
     >
-      <div v-if="isPicker" class="sheet-body">
-        <i class="grab" />
-        <header class="sheet-head">
-          <button aria-label="取消" class="close" @click="dismiss">×</button>
-          <h2>选择货币</h2>
-        </header>
-        <p class="subtitle">汇率根据本位币显示</p>
-        <div class="choices">
-          <button
-            v-for="r in pickerRows"
-            :key="r.code"
-            :title="metadata(r)"
-            :aria-label="r.code"
-            :aria-description="[r.name, r.rate, metadata(r)].join(' · ')"
-            :disabled="busy"
-            @click="choose(r.code)"
-          >
-            <CurrencyFlag :code="r.code" /><span class="identity"
-              >{{ r.name }} <b v-if="r.custom">自定义</b><small>{{ r.code }}({{ r.symbol }})</small></span
-            ><span class="quote">{{ r.rate }}</span>
-          </button>
-        </div>
-      </div>
       <form
-        v-else-if="panel === 'edit'"
+        v-if="panel === 'edit'"
         class="sheet-body"
         @submit.prevent="done"
       >
@@ -575,8 +563,7 @@ function move(code: string, offset: number) {
   flex-wrap: wrap;
   padding-left: 6px;
 }
-.fx-row + .fx-row:before,
-.choices button + button:before {
+.fx-row + .fx-row:before {
   content: "";
   position: absolute;
   top: 0;
@@ -617,8 +604,7 @@ function move(code: string, offset: number) {
   border-width: 0 0 2px 2px;
   transform: translate(3px, 4px) rotate(-45deg);
 }
-.fx-item,
-.choices button {
+.fx-item {
   display: flex;
   align-items: center;
   gap: 10px;
@@ -791,34 +777,6 @@ function move(code: string, offset: number) {
   background: var(--fx-control);
   font-size: 20px;
   padding: 0 16px;
-}
-.fx-dialog.picker {
-  bottom: 0;
-  border-radius: 28px 28px 0 0;
-  width: min(600px, 100%);
-  height: min(82dvh, 820px);
-}
-.picker .sheet-body {
-  height: 100%;
-  display: flex;
-  flex-direction: column;
-  padding-bottom: env(safe-area-inset-bottom);
-}
-.subtitle {
-  text-align: center;
-  margin: 0 0 12px;
-  color: var(--fx-muted);
-  font-size: 14px;
-}
-.choices {
-  overflow: auto;
-  overscroll-behavior: contain;
-}
-.choices button {
-  width: 100%;
-  height: 65px;
-  position: relative;
-  padding: 0 10px;
 }
 .failure {
   margin: 8px 16px;

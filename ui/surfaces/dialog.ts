@@ -45,3 +45,27 @@ export function cycleFocus(event: KeyboardEvent, root?: HTMLElement) {
     first?.focus();
   }
 }
+
+// Identify the exact history entry beneath the open currency dialog. Parent
+// listeners may run before or after the dialog's own window listener.
+let currencyReturn: { token: string; url: string } | undefined;
+const handledCurrencyReturns = new WeakSet<Event>();
+
+export function ownCurrencyHistory(token: string) {
+  currencyReturn = { token, url: location.href };
+  history.replaceState({ ...history.state, currencyReturn: token }, "");
+  history.pushState({ ...history.state, currencyReturn: null, currencyPicker: token }, "");
+}
+
+export function isCurrencyReturn(event?: Event) {
+  if (!event || event.type !== "popstate") return false;
+  if (handledCurrencyReturns.has(event)) return true;
+  if (!currencyReturn || location.href !== currencyReturn.url ||
+      (event as PopStateEvent).state?.currencyReturn !== currencyReturn.token) return false;
+  handledCurrencyReturns.add(event);
+  return true;
+}
+
+export function releaseCurrencyHistory(token: string) {
+  if (currencyReturn?.token === token) currencyReturn = undefined;
+}
