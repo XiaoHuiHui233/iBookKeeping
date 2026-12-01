@@ -273,6 +273,8 @@ def apply_account_display(account, p):
         allowed.add("icon")
     if account.get("subtype") in ("信用卡", "储蓄卡"):
         allowed.add("bank")
+    if account["kind"] == "银行" and account.get("subtype") == "储蓄卡":
+        allowed.add("selectable")
     if account["kind"] == "信贷":
         allowed.update(("statementDay", "repaymentDay", "reminderTime"))
     if account.get("subtype") == "贷款":
@@ -281,6 +283,8 @@ def apply_account_display(account, p):
     for key, item in value.items():
         if key in ("statementDay", "repaymentDay"):
             require(type(item) is int and 1 <= item <= 31, "日期无效")
+        elif key == "selectable":
+            require(item is False, "记账选择参数无效")
         elif key == "icon":
             require(item in ("transfer", "cash", "wallet", "receipt"), "账户图标无效")
         elif key == "reminderTime":
