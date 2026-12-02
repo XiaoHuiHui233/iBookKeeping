@@ -32,6 +32,7 @@ export function preferences(book: number): Row {
     hiddenBills: false,
     repayment: true,
     loans: true,
+    loansOnAssetHome: true,
     assignBook: false,
     accountOrder: [],
     ...saved,

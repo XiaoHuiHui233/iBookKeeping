@@ -214,6 +214,30 @@ class ReferenceTest(unittest.TestCase):
         self.assertEqual(prefs["archivedAccounts"], [])
         self.assertEqual(state["events"], original_events)
 
+    def test_loan_home_scope_preserves_book_identity_balances_and_values(self):
+        from ledger.asset_preferences import settings_for, summary
+
+        state = replay([("book", {"name": "A"}), ("book", {"name": "B"}),
+                        ("assetPreferences", {"book": 1, "changes": {"assignBook": True}}),
+                        ("account", {"kind": "借入", "name": "Borrow", "amount": "-250.00", "currency": "CNY",
+                                     "book": 1, "assetBook": 1, "date": DAY}),
+                        ("account", {"kind": "借出", "name": "Lend", "amount": "120.00", "currency": "CNY",
+                                     "book": 1, "date": DAY})])
+        with patch.object(sys.modules["django.utils"].timezone, "localdate", return_value=date.fromisoformat(DAY)):
+            original = deepcopy(state)
+            before = summary(state, 1, "CNY")
+            self.assertEqual(before["net"], -13000)
+            self.assertIs(settings_for(state, 1).get("loansOnAssetHome"), True)
+            service.mutate(state, "assetPreferences", {"book": 1, "changes": {"loansOnAssetHome": False}})
+            self.assertIs(settings_for(state, 1)["loansOnAssetHome"], False)
+            self.assertIs(settings_for(state, 2)["loansOnAssetHome"], True)
+            self.assertIs(settings_for(state, 1)["loans"], True)
+            self.assertEqual(summary(state, 1, "CNY"), before)
+            self.assertEqual(state["accounts"], original["accounts"])
+            self.assertEqual(state["events"], original["events"])
+            with self.assertRaises(ValueError):
+                service.mutate(state, "assetPreferences", {"book": 1, "changes": {"loansOnAssetHome": "false"}})
+
     def test_bill_images_settings_replay(self):
         self.assertEqual(service.BILL_IMAGE_DEFAULTS, {"billImagesEnabled": True, "showBillImages": False})
         commands = [("settings", {"billImagesEnabled": False, "showBillImages": True}),

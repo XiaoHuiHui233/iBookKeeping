@@ -7161,6 +7161,7 @@
 !ui/AmountCalculator.vue
 !ui/App.vue
 !ui/AppearanceSettings.vue
+!ui/AssetAccountDetail.vue
 !ui/AssetSettings.vue
 !ui/Attachments.vue
 !ui/BillFiles.vue
@@ -7189,6 +7190,7 @@
 !ui/LedgerCategory.vue
 !ui/LedgerMenu.vue
 !ui/LedgerRow.vue
+!ui/LoanManagement.vue
 !ui/LocationSettings.vue
 !ui/MobileAssetGroups.vue
 !ui/Mortgages.vue
@@ -7231,6 +7233,7 @@
 !ui/appearance.ts
 !ui/appearanceOptions.ts
 !ui/asset-home.css
+!ui/assetLoans.ts
 !ui/assetPreferences.ts
 !ui/bankCatalogs.json
 !ui/billMap.ts
@@ -7284,9 +7287,9 @@
 !ui/world-land.svg
 !vite.config.ts
 !ui/HiddenAssetsList.vue
-!dist/assets/BillMap-B7EXgl5B.js
 !dist/assets/BillMap-CZ0NXuGW.css
-!dist/assets/index-9rdbW1Af.js
-!dist/assets/index-BjVj7cga.css
+!dist/assets/BillMap-Fw9bGBJB.js
+!dist/assets/index-C7vct9kp.js
+!dist/assets/index-b8MxjDGo.css
 !dist/assets/maplibre-gl-csp-worker-IWcPH1Lr.js
 !dist/assets/world-land-D8MPixL-.svg

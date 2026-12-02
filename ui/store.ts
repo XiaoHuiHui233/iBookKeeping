@@ -2,6 +2,7 @@ import {displayAmount} from "./personalLedger";
 import {usePersonalization} from "./personalization";
 import { formatBillTime, type TimePreferences } from "./timePreferences";
 import { appBase } from "./appBase";
+import { readLoanRoute } from "./assetLoans";
 import { randomUUID } from "./uuid";
 import { computed, reactive, ref, shallowRef, watch } from "vue";
 export type Row = Record<string, any>;
@@ -135,7 +136,7 @@ export const multiBookEnabled = computed(() => s.settings.multiBookEnabled === t
 export const savingsEnabled = computed(() => s.settings.savingsEnabled ?? true);
 export const selectableBooks = computed(() => multiBookEnabled.value ? s.books : s.books.slice(0, 1));
 let refreshVersion = 0;
-export const usesBookState = (route:string) => ["","books","assets","valuation","calendar","billMap","personalization","settings","bookSettings"].includes(route) || route.startsWith("valuation/");
+export const usesBookState = (route:string) => ["","books","assets","valuation","calendar","billMap","personalization","settings","bookSettings"].includes(route) || route.startsWith("valuation/") || !!readLoanRoute(route);
 const loaded = shallowRef<{user: string; profile: number; version: string; scope: string}>();
 export const hasActiveBookState = computed(() => loaded.value?.user === user.value &&
   loaded.value.profile === profileId.value && loaded.value.scope === String(book.value));

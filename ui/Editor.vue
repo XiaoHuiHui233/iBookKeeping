@@ -46,6 +46,7 @@ import {
 } from "./store";
 const props = defineProps<{ action: string; seed: Row; owner: number }>(),
   emit = defineEmits(["close", "fresh", "templateSaved"]);
+const { fixedLoanKind, ...initialSeed } = props.seed;
 const f = reactive<Row>({
   date: day.value,
   book: book.value,
@@ -80,7 +81,7 @@ const f = reactive<Row>({
   initial: "0",
   target: "",
   end: day.value,
-  ...props.seed,
+  ...initialSeed,
 });
 const phoneWidth = props.action === "saving" && usePhoneSavingsWidth();
 // Keep the active form and its validation together when the device rotates.
@@ -244,7 +245,7 @@ const pageTitle = computed(() =>
     ? directory.value ? selected.value.name : "选择类型"
     : props.action === "saving"
       ? names[f.kind] + "存钱法"
-      : title[props.action],
+      : fixedLoanKind ? `新增${f.kind}账户` : title[props.action],
 );
 const saveLabel = computed(() =>
   props.action === "saving" && !preview.value
@@ -280,7 +281,7 @@ function back() {
   else if (changingBank.value) {
     changingBank.value = directory.value = choosing.value = false;
   } else if (directory.value) directory.value = false;
-  else if (props.action === "account" && !choosing.value) {
+  else if (props.action === "account" && !choosing.value && !fixedLoanKind) {
     directory.value = bankIndex.value >= 0;
     choosing.value = true;
   } else emit("close");
@@ -317,7 +318,7 @@ function browserBack(event: PopStateEvent) {
   if (isCurrencyReturn(event)) return;
   if (location.href !== entryUrl || event.state?.accountEditor === historyToken) return;
   event.stopImmediatePropagation();
-  if (props.action === "account" && (!choosing.value || directory.value || changingType.value)) armHistory();
+  if (props.action === "account" && !fixedLoanKind && (!choosing.value || directory.value || changingType.value)) armHistory();
   back();
 }
 onMounted(() => {
@@ -549,7 +550,7 @@ async function submit() {
           </div>
           <div class="editor-group">
             <button
-              v-if="action === 'account'"
+              v-if="action === 'account' && !fixedLoanKind"
               type="button"
               class="kind-row"
               @click="back"
