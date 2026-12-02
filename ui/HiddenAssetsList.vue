@@ -1,9 +1,10 @@
 <script setup lang="ts">
-import { computed, ref, useId } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref, useId, watch } from "vue";
 import AccountBadge from "./AccountBadge.vue";
 import Icon from "./Icon.vue";
 import { accountGroup } from "./assetPreferences";
 import type { Row } from "./store";
+import { useRowSwipe } from "./useRowSwipe";
 
 const props = defineProps<{
   accounts: Row[];
@@ -17,8 +18,46 @@ const props = defineProps<{
   credit: Row;
   mortgages: Row[];
   asOf: string;
+  inactive?: boolean;
 }>();
-const emit = defineEmits<{ open: [account: Row, trigger: EventTarget | null] }>();
+const emit = defineEmits<{
+  open: [account: Row, trigger: EventTarget | null];
+  action: [operation: "delete" | "unhide" | "edit", accounts: Row[], trigger?: HTMLElement];
+}>();
+const openTray = ref<number>();
+const trayWidth = 212;
+function reveal(id: number, open: boolean) {
+  if (open) openTray.value = id;
+  else if (openTray.value === id) openTray.value = undefined;
+}
+const swipe = useRowSwipe(() => trayWidth, reveal);
+const dragging = (id: number) => swipe.drag.value?.id === id;
+const offset = (id: number) => dragging(id) ? swipe.drag.value!.offset : openTray.value === id ? -trayWidth : 0;
+function closeOutside(event: Event) {
+  if (openTray.value === undefined || !(event.target instanceof Element)) return;
+  if (event.target.closest(".hidden-asset-swipe")?.getAttribute("data-swipe-id") !== String(openTray.value))
+    openTray.value = undefined;
+}
+onMounted(() => document.addEventListener("pointerdown", closeOutside, true));
+onBeforeUnmount(() => document.removeEventListener("pointerdown", closeOutside, true));
+watch(() => props.inactive, () => { swipe.reset(); openTray.value = undefined; });
+function open(account: Row, rowId: number, event: MouseEvent) {
+  if (openTray.value === rowId) reveal(rowId, false);
+  else emit("open", account, event.currentTarget);
+}
+function closeFromKey(id: number, event: KeyboardEvent, escape = false) {
+  if (openTray.value !== id) return;
+  if (escape) event.stopPropagation();
+  event.preventDefault();
+  reveal(id, false);
+  (event.currentTarget as HTMLElement).querySelector<HTMLElement>(".hidden-asset-open")?.focus({preventScroll:true});
+}
+function action(operation: "delete" | "unhide" | "edit", members: Row[], event: MouseEvent) {
+  if (props.inactive || openTray.value !== members[0].id) return;
+  reveal(members[0].id, false);
+  const trigger = (event.currentTarget as HTMLElement)?.closest(".hidden-asset-swipe")?.querySelector<HTMLElement>(".hidden-asset-open");
+  emit("action", operation, members, trigger ?? undefined);
+}
 const collapsed = ref(new Set<string>());
 const listId = useId();
 const toggle = (name: string) => {
@@ -87,35 +126,51 @@ function nextHint(a: Row) {
         </button>
       </h3>
       <ul v-show="!collapsed.has(name)" class="hidden-asset-list" :id="`${listId}-${i}`" role="list">
-        <li v-for="members in items" :key="members[0].id" class="hidden-asset-row" :data-account-ids="members.map(a=>a.id).join(',')">
-          <button type="button" class="hidden-asset-open" :aria-label="`${members[0].name}${members.length > 1 ? ' 账户组' : ''}详情`"
-            @click="emit('open', members[0], $event.currentTarget)">
-            <AccountBadge :account="members[0]" />
-            <span class="hidden-asset-identity">
-              <span class="hidden-asset-title">
-                <strong class="hidden-asset-name" :title="members[0].name">{{ members[0].name }}</strong>
-                <span class="asset-row-excluded" v-if="members.every(a => a.included === false)">不计入</span>
+        <li v-for="members in items" :key="members[0].id" class="hidden-asset-swipe" :data-account-ids="members.map(a=>a.id).join(',')"
+          :data-swipe-id="members[0].id" @pointerdown="swipe.down($event, members[0].id, openTray === members[0].id)"
+          @pointermove="swipe.move($event, members[0].id)" @pointerup="swipe.end($event, members[0].id)"
+          @pointercancel="swipe.end($event, members[0].id)" @lostpointercapture.self="swipe.end($event, members[0].id)"
+          @pointerleave="swipe.leave(members[0].id)" @click.capture="swipe.captureClick($event, members[0].id)"
+          @keydown.left.prevent="reveal(members[0].id, true)" @keydown.right="closeFromKey(members[0].id, $event)"
+          @keydown.esc="closeFromKey(members[0].id, $event, true)">
+          <div class="hidden-asset-row" :class="{'hidden-asset-dragging':dragging(members[0].id)}"
+            :style="{transform:`translateX(${offset(members[0].id)}px)`}">
+            <button type="button" class="hidden-asset-open" :aria-label="`${members[0].name}${members.length > 1 ? ' 账户组' : ''}详情`"
+              :aria-expanded="openTray === members[0].id" aria-keyshortcuts="ArrowLeft ArrowRight Escape"
+              title="左滑或按左方向键显示操作" @click="open(members[0], members[0].id, $event)">
+              <AccountBadge :account="members[0]" />
+              <span class="hidden-asset-identity">
+                <span class="hidden-asset-title">
+                  <strong class="hidden-asset-name" :title="members[0].name">{{ members[0].name }}</strong>
+                  <span class="asset-row-excluded" v-if="members.every(a => a.included === false)">不计入</span>
+                </span>
+                <span class="hidden-asset-meta">
+                  <span>{{ typeFor(members[0]) }}</span>
+                  <span v-if="members.length === 1 && nextHint(members[0])" class="hidden-asset-hint">{{ nextHint(members[0]) }}</span>
+                </span>
               </span>
-              <span class="hidden-asset-meta">
-                <span>{{ typeFor(members[0]) }}</span>
-                <span v-if="members.length === 1 && nextHint(members[0])" class="hidden-asset-hint">{{ nextHint(members[0]) }}</span>
-              </span>
-            </span>
-          </button>
-          <div class="hidden-asset-figures">
-            <span class="asset-row-balance">{{ balance(members) }}</span>
-            <template v-for="member in members" :key="member.id">
-              <button v-if="members.length > 1" type="button" class="hidden-asset-member"
-                :aria-label="`${member.name} ${member.currency}详情`" @click="emit('open', member, $event.currentTarget)">
-                {{ member.currency }} ›
-              </button>
-              <span v-if="credit[member.id]?.available != null" class="hidden-asset-secondary">
-                可用额度 {{ money(credit[member.id].available, member.currency) }}
-              </span>
-              <span v-if="originalLoan(member) != null" class="hidden-asset-secondary">
-                总贷款 {{ money(originalLoan(member), member.currency) }}
-              </span>
-            </template>
+            </button>
+            <div class="hidden-asset-figures">
+              <span class="asset-row-balance">{{ balance(members) }}</span>
+              <template v-for="member in members" :key="member.id">
+                <button v-if="members.length > 1" type="button" class="hidden-asset-member"
+                  :aria-label="`${member.name} ${member.currency}详情`" @click="open(member, members[0].id, $event)">
+                  {{ member.currency }} ›
+                </button>
+                <span v-if="credit[member.id]?.available != null" class="hidden-asset-secondary">
+                  可用额度 {{ money(credit[member.id].available, member.currency) }}
+                </span>
+                <span v-if="originalLoan(member) != null" class="hidden-asset-secondary">
+                  总贷款 {{ money(originalLoan(member), member.currency) }}
+                </span>
+              </template>
+            </div>
+          </div>
+          <div class="hidden-asset-swipe-actions" :style="{width:`${trayWidth}px`}"
+            :inert="openTray !== members[0].id || dragging(members[0].id)" :aria-hidden="openTray !== members[0].id || dragging(members[0].id)">
+            <button type="button" class="hidden-swipe-delete" @click="action('delete', members, $event)">删除</button>
+            <button type="button" class="hidden-swipe-unhide" @click="action('unhide', members, $event)">取消隐藏</button>
+            <button type="button" class="hidden-swipe-edit" @click="action('edit', members, $event)">编辑</button>
           </div>
         </li>
       </ul>
@@ -172,9 +227,25 @@ function nextHint(a: Row) {
   list-style: none;
   background: var(--card);
   border-radius: 20px;
+  overflow: hidden;
 }
+.hidden-asset-swipe { position: relative; overflow: hidden; touch-action: pan-y pinch-zoom; }
+.hidden-asset-swipe-actions {
+  position: absolute;
+  inset: 0 0 0 auto;
+  display: grid;
+  grid-template-columns: 1fr 1.45fr 1fr;
+}
+.hidden-asset-swipe-actions button { border: 0; border-radius: 0; padding: 4px; color: #fff; font-size: 13px; }
+.hidden-swipe-delete { background: #c43b38; }
+.hidden-swipe-unhide { background: #2268c8; }
+.hidden-swipe-edit { background: #595e66; }
 .hidden-asset-row {
   position: relative;
+  z-index: 1;
+  background: var(--card);
+  transition: transform .16s ease-out;
+  user-select: none;
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, max-content);
   align-items: start;
@@ -182,7 +253,9 @@ function nextHint(a: Row) {
   min-height: 65px;
   padding: 14px 14px 11px 20px;
 }
-.hidden-asset-row + .hidden-asset-row::before {
+.hidden-asset-row.hidden-asset-dragging { transition: none; }
+@media (prefers-reduced-motion: reduce) { .hidden-asset-row { transition: none; } }
+.hidden-asset-swipe + .hidden-asset-swipe .hidden-asset-row::before {
   content: "";
   position: absolute;
   pointer-events: none;
@@ -255,7 +328,7 @@ function nextHint(a: Row) {
 .hidden-asset-secondary { color: light-dark(#62646b, #a7a7a7); font-size: 11px; line-height: 16px; }
 @media (max-width: 360px) {
   .hidden-asset-row { padding-inline: 12px; gap: 8px; }
-  .hidden-asset-row + .hidden-asset-row::before { inset-inline-start: 12px; }
+  .hidden-asset-swipe + .hidden-asset-swipe .hidden-asset-row::before { inset-inline-start: 12px; }
   .hidden-asset-name { font-size: 16px; }
   .hidden-asset-figures .asset-row-balance { font-size: 14px; }
 }

@@ -6,8 +6,9 @@ import { tablet } from "./appearance";
 import LedgerCategory from "./LedgerCategory.vue";
 import { acct, billClock, ledgerFmt as fmt, locationPreferences, profileId, s, type Row } from "./store";
 import { appBase } from "./appBase";
-import { computed, ref } from "vue";
+import { computed } from "vue";
 import {usePersonalization} from "./personalization";
+import {useRowSwipe} from "./useRowSwipe";
 const {prefs}=usePersonalization(()=>profileId.value);
 const props = defineProps<{
   event: Row;
@@ -21,38 +22,9 @@ const emit = defineEmits<{
   action: ["refund" | "correct" | "deleteEntry"];
 }>();
 const width = computed(() => props.event.isReimbursementReceipt || props.event.kind === "receipt" ? 60 : tablet.value ? 156 : 180);
-const drag = ref<number>();
+const swipe = useRowSwipe(() => width.value, (_, open) => emit("reveal", open));
+const drag = computed(() => swipe.drag.value?.offset);
 const offset = computed(() => drag.value ?? (props.active ? -width.value : 0));
-let start: { id: number; x: number; y: number; open: boolean } | undefined;
-let suppressClick = false;
-function down(e: PointerEvent) {
-  if (!e.isPrimary || e.button !== 0) return;
-  suppressClick = false;
-  start = { id: e.pointerId, x: e.clientX, y: e.clientY, open: props.active };
-}
-function move(e: PointerEvent) {
-  if (!start || start.id !== e.pointerId) return;
-  const dx = e.clientX - start.x,
-    dy = e.clientY - start.y;
-  if (drag.value === undefined) {
-    if (Math.max(Math.abs(dx), Math.abs(dy)) < 8) return;
-    if (Math.abs(dx) <= Math.abs(dy) * 1.25) {
-      suppressClick = true;
-      start = undefined;
-      return;
-    }
-    (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
-    suppressClick = true;
-  }
-  drag.value = Math.max(-width.value, Math.min(0, (start.open ? -width.value : 0) + dx));
-}
-function end(e: PointerEvent) {
-  if (!start || start.id !== e.pointerId) return;
-  if (drag.value !== undefined && e.type === "pointerup")
-    emit("reveal", start.open ? drag.value < -width.value + 24 : drag.value < -24);
-  drag.value = undefined;
-  start = undefined;
-}
 function click() {
   if (props.active) emit("reveal", false);
   else emit("details");
@@ -89,13 +61,13 @@ const actions = [
   <div
     class="swipe-row"
     :data-event-id="event.id"
-    @pointerdown="down"
-    @pointermove="move"
-    @pointerup="end"
-    @pointercancel="end"
-    @lostpointercapture.self="end"
-    @pointerleave="drag === undefined && (start = undefined)"
-    @click.capture="suppressClick && $event.detail && $event.stopPropagation()"
+    @pointerdown="swipe.down($event, event.id, active)"
+    @pointermove="swipe.move($event, event.id)"
+    @pointerup="swipe.end($event, event.id)"
+    @pointercancel="swipe.end($event, event.id)"
+    @lostpointercapture.self="swipe.end($event, event.id)"
+    @pointerleave="swipe.leave(event.id)"
+    @click.capture="swipe.captureClick($event, event.id)"
   >
     <button
       type="button"

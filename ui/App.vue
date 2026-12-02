@@ -775,6 +775,12 @@ const hiddenFlows = computed(() => hiddenAccount.value ? accountFlows(hiddenAcco
 const hiddenCanEnter = computed(() => !!hiddenAccount.value &&
   bookAccounts(book.value, true).some(a => a.id === hiddenAssetId.value));
 type HiddenAssetOperation = "unhide" | "archive" | "delete";
+type HiddenQuickOperation = "edit" | "unhide" | "delete";
+const hiddenQuick = ref<{operation: HiddenQuickOperation; ids: number[]; selected?: number; scroll: number; trigger?: HTMLElement}>();
+const quickMembers = computed(() => hiddenQuick.value && hiddenAssetsOwner === hiddenScope.value
+  ? hiddenQuick.value.ids.flatMap(id => hiddenAssetAccounts.value.filter(a => a.id === id)) : []);
+const actionAccount = computed(() => hiddenQuick.value
+  ? quickMembers.value.find(a => a.id === hiddenQuick.value?.selected) : hiddenAccount.value);
 const hiddenAction = ref<"" | "menu" | "archive" | "delete">("");
 const hiddenActionError = ref("");
 const hiddenActionBusy = ref(false);
@@ -811,6 +817,7 @@ function closeHiddenAssets(restore = true) {
   hiddenAssetsOpen.value = false;
   hiddenAssetId.value = undefined;
   hiddenListOrigin = undefined;
+  hiddenQuick.value = undefined;
   resetHiddenAction();
   hiddenAssetsOwner = "";
   if (restore && assetEye.value?.isConnected && hiddenAssetsScroll !== undefined) {
@@ -837,6 +844,7 @@ function cancelHiddenAssetsPointer() {
 }
 function dismissHiddenAssets() {
   if (hiddenAssetsReturning || hiddenActionBusy.value) return;
+  if (hiddenQuick.value) { void finishHiddenQuick(); return; }
   if (hiddenAction.value) { void showHiddenAction(""); return; }
   if (history.state?.assetHiddenList === hiddenAssetsOwner) {
     hiddenAssetsReturning = true;
@@ -844,7 +852,7 @@ function dismissHiddenAssets() {
   } else closeHiddenAssets();
 }
 function openHiddenAccount(account: Row, trigger: EventTarget | null) {
-  if (!hiddenAssetsOpen.value || hiddenAssetsReturning || hiddenAssetId.value !== undefined ||
+  if (!hiddenAssetsOpen.value || hiddenAssetsReturning || hiddenAssetId.value !== undefined || hiddenQuick.value ||
       !hiddenScope.value || hiddenAssetsOwner !== hiddenScope.value ||
       !hiddenAssetAccounts.value.some(a => a.id === account.id)) return;
   const dialog = hiddenAssetsDialog.value;
@@ -876,8 +884,41 @@ function resetHiddenAction() {
   hiddenActionError.value = "";
   hiddenOperationKey = undefined;
 }
+async function finishHiddenQuick() {
+  const quick = hiddenQuick.value;
+  if (!quick) return;
+  hiddenQuick.value = undefined;
+  resetHiddenAction();
+  await nextTick();
+  const dialog = hiddenAssetsDialog.value;
+  if (!dialog?.open || hiddenAssetsOwner !== hiddenScope.value || hiddenQuick.value || hiddenAssetId.value !== undefined) return;
+  dialog.scrollTop = quick.scroll;
+  (quick.trigger?.isConnected ? quick.trigger : hiddenAssetsBack.value)?.focus({preventScroll:true});
+}
+function quickHiddenAction(operation: HiddenQuickOperation, accounts: Row[], trigger?: HTMLElement) {
+  const dialog = hiddenAssetsDialog.value;
+  if (!dialog?.open || hiddenAssetsReturning || hiddenAssetId.value !== undefined || hiddenQuick.value ||
+      hiddenActionBusy.value || !hiddenScope.value || hiddenAssetsOwner !== hiddenScope.value) return;
+  const ids = accounts.map(a => a.id).filter(id => hiddenAssetAccounts.value.some(a => a.id === id));
+  if (!ids.length) return;
+  hiddenQuick.value = {operation, ids, trigger, scroll:dialog.scrollTop};
+  if (ids.length === 1) selectQuickMember(ids[0]);
+  else void nextTick(() => hiddenActionFocus.value?.focus({preventScroll:true}));
+}
+function selectQuickMember(id: number) {
+  const quick = hiddenQuick.value;
+  if (!quick || quick.selected !== undefined || !quickMembers.value.some(a => a.id === id)) return;
+  quick.selected = id;
+  if (quick.operation === "delete") void showHiddenAction("delete");
+  else {
+    hiddenAction.value = "menu";
+    if (quick.operation === "edit") openHiddenEditor("editAccount");
+    else void changeHiddenAccount("unhide");
+  }
+}
 async function showHiddenAction(action: typeof hiddenAction.value) {
-  if ((action && !hiddenAccount.value) || hiddenActionBusy.value) return;
+  if ((action && !actionAccount.value) || hiddenActionBusy.value) return;
+  if (!action && hiddenQuick.value) { await finishHiddenQuick(); return; }
   resetHiddenAction();
   hiddenAction.value = action;
   await nextTick();
@@ -885,26 +926,31 @@ async function showHiddenAction(action: typeof hiddenAction.value) {
     (action ? hiddenActionFocus.value : hiddenAssetsMore.value)?.focus({ preventScroll: true });
 }
 async function changeHiddenAccount(operation: HiddenAssetOperation) {
-  const account = hiddenAccount.value;
+  const account = actionAccount.value;
+  const quick = hiddenQuick.value;
   const scope = hiddenScope.value;
   if (!account || hiddenActionBusy.value || hiddenAction.value !== (operation === "unhide" ? "menu" : operation)) return;
-  const current = () => hiddenAssetsOpen.value && hiddenAssetsOwner === scope && hiddenScope.value === scope && hiddenAssetId.value === account.id;
+  const current = () => hiddenAssetsOpen.value && hiddenAssetsOwner === scope && hiddenScope.value === scope &&
+    (quick ? hiddenQuick.value === quick : hiddenAssetId.value === account.id);
   if (hiddenOperationKey?.operation !== operation) hiddenOperationKey = {operation, key: randomUUID()};
   hiddenActionBusy.value = true;
   hiddenActionError.value = "";
   try {
     await writeAssetOrganization(operation, account.id, undefined, hiddenOperationKey.key);
   } catch (e) {
-    if (current()) hiddenActionError.value = e instanceof Error ? e.message : String(e);
+    if (current()) {
+      hiddenActionError.value = e instanceof Error ? e.message : String(e);
+      if (quick) void nextTick(() => { if (current()) hiddenActionFocus.value?.focus({preventScroll:true}); });
+    }
     return;
   } finally { hiddenActionBusy.value = false; }
   if (current()) {
-    resetHiddenAction();
-    dismissHiddenAssets();
+    if (quick) await finishHiddenQuick();
+    else { resetHiddenAction(); dismissHiddenAssets(); }
   }
 }
 function openHiddenEditor(kind: "editAccount" | "adjust" | "entry" | "repayment", trigger?: EventTarget | null) {
-  const account = hiddenAccount.value;
+  const account = kind === "editAccount" ? actionAccount.value : hiddenAccount.value;
   const dialog = hiddenAssetsDialog.value;
   if (!account || !dialog?.open || hiddenEditor.value || hiddenActionBusy.value ||
       (kind === "editAccount" ? hiddenAction.value !== "menu" : !!hiddenAction.value) ||
@@ -917,7 +963,7 @@ function openHiddenEditor(kind: "editAccount" | "adjust" | "entry" | "repayment"
     : {...fields, account:account.id, scopedAssetEntry:true, operation:"expense"};
   // The body-teleported editor must not be inert behind the native modal.
   hiddenEditor.value = {key:editorGeneration.value + 1, scroll:dialog.scrollTop,
-    trigger:kind === "editAccount" ? hiddenAssetsMore.value : (trigger as HTMLElement | null) ?? undefined};
+    trigger:kind === "editAccount" ? hiddenQuick.value?.trigger ?? hiddenAssetsMore.value : (trigger as HTMLElement | null) ?? undefined};
   history.pushState({...history.state, hiddenAssetEditor:hiddenEditor.value.key}, "");
   dialog.close();
   open(kind === "repayment" ? "entry" : kind, data);
@@ -944,7 +990,7 @@ async function resumeHiddenDetail() {
   if (!dialog || !hiddenAssetsOpen.value || !hiddenScope.value || hiddenScope.value !== hiddenAssetsOwner ||
       id !== hiddenAssetId.value || editor.value) return;
   if (!dialog.open) dialog.showModal();
-  if (id === undefined) return;
+  if (id === undefined) { await finishHiddenQuick(); return; }
   dialog.scrollTop = overlay.scroll;
   if (!hiddenAccount.value) dismissHiddenAssets();
   else if (overlay.trigger?.isConnected) overlay.trigger.focus({ preventScroll: true });
@@ -2199,28 +2245,40 @@ window.addEventListener("keydown", (e) => {
                 @click="openHiddenEditor('entry', $event.currentTarget)"><Icon name="plus" :size="21" /></button>
             </div>
           </header>
+          <section v-if="hiddenQuick || (actionAccount && hiddenAction)" class="hidden-asset-actions"
+            :class="{'hidden-asset-quick-actions':hiddenQuick}" aria-label="账户操作">
+            <template v-if="hiddenQuick && hiddenQuick.selected === undefined">
+              <h3>选择账户币种</h3>
+              <button v-for="a in quickMembers" :key="a.id" type="button" @click="selectQuickMember(a.id)">{{ a.currency }}</button>
+              <button ref="hiddenActionFocus" type="button" @click="finishHiddenQuick()">取消</button>
+            </template>
+            <template v-else-if="hiddenQuick && (hiddenAction === 'menu' || !actionAccount)">
+              <p v-if="hiddenActionBusy" role="status">正在保存…</p>
+              <p v-else-if="!actionAccount && !hiddenActionError" role="status">账户不可用</p>
+              <button ref="hiddenActionFocus" type="button" :disabled="hiddenActionBusy" @click="finishHiddenQuick()">返回列表</button>
+            </template>
+            <template v-else-if="hiddenAction === 'menu'">
+              <button ref="hiddenActionFocus" type="button" :disabled="hiddenActionBusy" @click="openHiddenEditor('editAccount')">修改</button>
+              <button type="button" :disabled="hiddenActionBusy" @click="changeHiddenAccount('unhide')">取消隐藏</button>
+              <button type="button" :disabled="hiddenActionBusy" @click="showHiddenAction('archive')">归档账户</button>
+              <button type="button" :disabled="hiddenActionBusy" @click="showHiddenAction('delete')">删除账户</button>
+            </template>
+            <template v-else-if="actionAccount && (hiddenAction === 'archive' || hiddenAction === 'delete')">
+              <h3>{{ hiddenAction === 'archive' ? '确认归档' : '确认删除' }}：{{ actionAccount.name }} · {{ actionAccount.currency }}</h3>
+              <p v-if="hiddenAction === 'archive'">归档后可在资产设置中恢复，不会删除该账户的流水。</p>
+              <p v-else>删除不可撤销。已有交易或其他引用的账户不能删除；共享账户会从所有账本移除。</p>
+              <button ref="hiddenActionFocus" type="button" :disabled="hiddenActionBusy" @click="showHiddenAction('')">取消</button>
+              <button type="button" :disabled="hiddenActionBusy" @click="changeHiddenAccount(hiddenAction)">{{ hiddenAction === 'archive' ? '确认归档' : '确认删除' }}</button>
+            </template>
+            <p v-if="hiddenActionError" role="alert">{{ hiddenActionError }}</p>
+          </section>
           <HiddenAssetsList v-if="hiddenAssetsOpen" v-show="hiddenAssetId === undefined"
             :key="profileId+'/'+book" :accounts="hiddenAssetAccounts" :groups="s.accountPresentationGroups ?? []"
             :order="prefs.enabled ? prefs.groups : assetGroups" :group-for="groupFor" :type-for="accountType" :subtotal="hiddenAssetSubtotal"
             :balance="hiddenAssetBalance" :money="hiddenAssetMoney" :credit="credit" :as-of="today()"
-            :mortgages="(s.mortgages ?? []).filter(m => m.book === book)" @open="openHiddenAccount" />
+            :mortgages="(s.mortgages ?? []).filter(m => m.book === book)" :inactive="!!hiddenQuick || hiddenAssetId !== undefined"
+            :inert="!!hiddenQuick" @open="openHiddenAccount" @action="quickHiddenAction" />
           <div v-if="hiddenAssetId !== undefined" class="account-flow hidden-account-flow">
-            <section v-if="hiddenAccount && hiddenAction" class="hidden-asset-actions" aria-label="账户操作">
-              <template v-if="hiddenAction === 'menu'">
-                <button ref="hiddenActionFocus" type="button" :disabled="hiddenActionBusy" @click="openHiddenEditor('editAccount')">修改</button>
-                <button type="button" :disabled="hiddenActionBusy" @click="changeHiddenAccount('unhide')">取消隐藏</button>
-                <button type="button" :disabled="hiddenActionBusy" @click="showHiddenAction('archive')">归档账户</button>
-                <button type="button" :disabled="hiddenActionBusy" @click="showHiddenAction('delete')">删除账户</button>
-              </template>
-              <template v-else>
-                <h3>{{ hiddenAction === 'archive' ? '确认归档' : '确认删除' }}：{{ hiddenAccount.name }} · {{ hiddenAccount.currency }}</h3>
-                <p v-if="hiddenAction === 'archive'">归档后可在资产设置中恢复，不会删除该账户的流水。</p>
-                <p v-else>删除不可撤销。已有交易或其他引用的账户不能删除；共享账户会从所有账本移除。</p>
-                <button ref="hiddenActionFocus" type="button" :disabled="hiddenActionBusy" @click="showHiddenAction('')">取消</button>
-                <button type="button" :disabled="hiddenActionBusy" @click="changeHiddenAccount(hiddenAction)">{{ hiddenAction === 'archive' ? '确认归档' : '确认删除' }}</button>
-              </template>
-              <p v-if="hiddenActionError" role="alert">{{ hiddenActionError }}</p>
-            </section>
             <div v-if="hiddenAccount" :inert="!!hiddenAction || !!hiddenEditor">
               <AssetAccountDetail :key="hiddenAssetId" ref="hiddenAssetDetail"
                 :account="hiddenAccount" :flows="hiddenFlows" :display="display" :credit="credit[hiddenAccount.id]"

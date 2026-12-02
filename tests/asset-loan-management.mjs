@@ -62,6 +62,7 @@ globalThis.matchMedia = query => ({ matches: query === '(max-width: 600px)', add
 const { outputFiles } = await build({
   stdin: { resolveDir: process.cwd(), contents: `
     export {default as LoanManagement} from './ui/LoanManagement.vue';
+    export {default as LedgerRow} from './ui/LedgerRow.vue';
     export {default as AssetSettings} from './ui/AssetSettings.vue';
     export {default as App} from './ui/App.vue';
     export {phone} from './ui/appearance';
@@ -81,7 +82,7 @@ const { outputFiles } = await build({
 });
 const bundle = { exports: {} };
 new Function('module', 'exports', 'require', outputFiles[0].text)(bundle, bundle.exports, createRequire(import.meta.url));
-const { LoanManagement, App, AssetSettings, phone, accountGroup, groups, preferences, accountGroups, s, book, reload } = bundle.exports;
+const { LoanManagement, LedgerRow, App, AssetSettings, phone, accountGroup, groups, preferences, accountGroups, s, book, reload } = bundle.exports;
 
 function node(tag, text = '') {
   return markRaw({ tag, text, props: {}, children: [], style: {}, classList: { add() {}, remove() {} },
@@ -91,10 +92,14 @@ function node(tag, text = '') {
     get isConnected() { return !!this.parent; },
     showModal() { this.open = true; }, close() { this.open = false; },
     getBoundingClientRect() { return { bottom: 0 }; },
-    closest(tag) { for (let at = this; at; at = at.parent) if (at.tag === tag) return at; },
+    closest(selector) {
+      for (let at = this; at; at = at.parent)
+        if (selector.startsWith('.') ? (at.props.class || '').split(' ').includes(selector.slice(1)) : at.tag === selector) return at;
+    },
     querySelector(selector) {
       const attr = /^\[([^=]+)="([^"]*)"\]$/.exec(selector);
-      return attr ? flatten(this).find(el => String(el.props[attr[1]]) === attr[2]) : undefined;
+      if (attr) return flatten(this).find(el => String(el.props[attr[1]]) === attr[2]);
+      if (selector.startsWith('.')) return flatten(this).find(el => (el.props.class || '').split(' ').includes(selector.slice(1)));
     },
   });
 }
@@ -736,4 +741,129 @@ test('eye tap masks amounts and a hold opens the list without toggling them', as
     delete document.elementFromPoint;
     v.app.unmount();
   }
+});
+
+test('swiping a hidden row reveals the three shortcuts without writing or opening details', async () => {
+  const v = await mountHiddenAssets();
+  const pointer = (type, x, y) => ({type, isPrimary:true, button:0, pointerId:9, clientX:x, clientY:y});
+  const rowFor = ids => v.inside().find(n => n.props['data-account-ids']===ids);
+  const gesture = (row, x, y) => {
+    assert.equal(typeof row.props.onPointerdown,'function','the list row owns the swipe gesture');
+    row.props.onPointerdown({...pointer('pointerdown',180,10),currentTarget:row});
+    row.props.onPointermove({...pointer('pointermove',x,y),currentTarget:row});
+    row.props.onPointerup({...pointer('pointerup',x,y),currentTarget:row});
+  };
+  const returned = data => ({ok:true,json:async()=>data});
+  v.handleWrite = ({action,data}) => {
+    assert.equal(data.owner,19);
+    assert.equal(data.book,7);
+    if (action==='editAccount') {
+      assert.equal(data.id,104);
+      assert.equal(data.currency,'CNY');
+      assert.equal(data.visible,false);
+      return returned({id:104});
+    }
+    assert.equal(action,'assetPreferences');
+    const {operation,account} = data.changes.organize;
+    if (operation==='delete') {
+      assert.equal(account,102);
+      return {ok:false,status:400,json:async()=>({error:'账户已有流水，无法删除'})};
+    }
+    assert.equal(operation,'unhide');
+    assert.equal(account,104);
+    v.accounts.find(a=>a.id===account).visible=true;
+    return returned({id:account});
+  };
+  try {
+    await v.open();
+    const row = rowFor('104');
+    const front = () => v.find('button','隐藏信用样本详情',v.inside());
+    const inRow = () => flatten(row);
+    const tray = () => inRow().find(el=>el.props.class==='hidden-asset-swipe-actions');
+    gesture(row,175,90);  // vertical scrolling stays vertical
+    await v.settle();
+    assert.equal(tray().props.inert,true);
+    gesture(row,80,11);
+    await v.settle();
+    assert.equal(front().props['aria-expanded'],true);
+    assert.equal(tray().props.inert,false);
+    assert.deepEqual(tray().children.filter(el=>el.tag==='button').map(text),['删除','取消隐藏','编辑']);
+    assert.deepEqual(tray().children.filter(el=>el.tag==='button').map(el=>el.props.class),
+      ['hidden-swipe-delete','hidden-swipe-unhide','hidden-swipe-edit']);
+    let consumed = false;
+    row.props.onClickCapture({detail:1,preventDefault(){},stopPropagation(){consumed=true;}});
+    assert.equal(consumed,true);
+    assert.ok(v.find('h2','已隐藏资产',v.inside()));
+    assert.deepEqual(v.writes,[]);
+
+    v.dialog().scrollTop=155;
+    v.click('编辑',inRow());
+    await v.settle();
+    assert.ok(v.find('h2','编辑账户'));
+    const editForm = v.all().find(el=>el.props.id==='ledger-editor-form');
+    await editForm.props.onSubmit({preventDefault(){}});
+    await v.settle();
+    assert.ok(v.find('h2','已隐藏资产',v.inside()));
+    assert.equal(v.dialog().scrollTop,155);
+    assert.strictEqual(document.activeElement,front());
+    assert.equal(v.accounts.find(a=>a.id===104).visible,false);
+    assert.equal(tray().props.inert,true);
+
+    const multi = rowFor('101,102');
+    gesture(multi,70,11);
+    await v.settle();
+    v.click('删除',flatten(multi));
+    await v.settle();
+    assert.ok(v.find('h2','已隐藏资产',v.inside()));
+    v.click('USD',v.inside());
+    await v.settle();
+    assert.equal(v.writes.length,1);
+    v.click('确认删除',v.inside());
+    await v.settle();
+    assert.ok(v.find('p','账户已有流水，无法删除',v.inside()));
+    v.click('取消',v.inside());
+    await v.settle();
+    assert.ok(rowFor('101,102'));
+
+    gesture(row,70,11);
+    await v.settle();
+    gesture(row,230,11);
+    await v.settle();
+    assert.equal(tray().props.inert,true);
+    gesture(row,70,11);
+    await v.settle();
+    v.click('取消隐藏',inRow());
+    await v.settle();
+    assert.ok(v.find('h2','已隐藏资产',v.inside()));
+    assert.equal(rowFor('104'),undefined);
+    assert.deepEqual(v.writes.map(x=>x.action),['editAccount','assetPreferences','assetPreferences']);
+  } finally { v.app.unmount(); }
+});
+
+test('shared swipe keeps existing ledger row details, cancellation and edit dispatch', async () => {
+  const root = node('root'), state = reactive({active:false}), commands = [];
+  const event = {id:111,book:7,date:'2025-01-01',kind:'expense',currency:'CNY',postings:[[1,-500]],
+    tags:[],expense:500,income:0,canEdit:true,note:''};
+  const app = renderer.createApp({render:()=>h(LedgerRow,{event,active:state.active,
+    onReveal:open=>{state.active=open;},onDetails:()=>commands.push('details'),onAction:op=>commands.push(op)})});
+  try {
+    app.mount(root);
+    const row = flatten(root).find(n=>n.props['data-event-id']===111);
+    const front = () => flatten(row).find(n=>n.tag==='button');
+    const pointer = (type,x,y=20) => ({type,clientX:x,clientY:y,isPrimary:true,button:0,pointerId:4,currentTarget:row});
+    front().props.onClick();
+    assert.deepEqual(commands,['details']);
+    row.props.onPointerdown(pointer('pointerdown',150));
+    row.props.onPointermove(pointer('pointermove',55));
+    row.props.onPointercancel(pointer('pointercancel',55));
+    await nextTick();
+    assert.equal(front().props['aria-expanded'],false);
+    row.props.onPointerdown(pointer('pointerdown',150));
+    row.props.onPointermove(pointer('pointermove',55));
+    row.props.onPointerup(pointer('pointerup',55));
+    await nextTick();
+    assert.equal(front().props['aria-expanded'],true);
+    flatten(row).find(n=>n.tag==='button' && text(n)==='编辑').props.onClick();
+    assert.deepEqual(commands,['details','correct']);
+  } finally { app.unmount(); }
 });
