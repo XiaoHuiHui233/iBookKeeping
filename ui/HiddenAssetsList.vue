@@ -18,6 +18,7 @@ const props = defineProps<{
   mortgages: Row[];
   asOf: string;
 }>();
+const emit = defineEmits<{ open: [account: Row, trigger: EventTarget | null] }>();
 const collapsed = ref(new Set<string>());
 const listId = useId();
 const toggle = (name: string) => {
@@ -87,20 +88,27 @@ function nextHint(a: Row) {
       </h3>
       <ul v-show="!collapsed.has(name)" class="hidden-asset-list" :id="`${listId}-${i}`" role="list">
         <li v-for="members in items" :key="members[0].id" class="hidden-asset-row" :data-account-ids="members.map(a=>a.id).join(',')">
-          <AccountBadge :account="members[0]" />
-          <div class="hidden-asset-identity">
-            <div class="hidden-asset-title">
-              <strong class="hidden-asset-name" :title="members[0].name">{{ members[0].name }}</strong>
-              <span class="asset-row-excluded" v-if="members.every(a => a.included === false)">不计入</span>
-            </div>
-            <div class="hidden-asset-meta">
-              <span>[{{ typeFor(members[0]) }}]</span>
-              <span v-if="members.length === 1 && nextHint(members[0])" class="hidden-asset-hint">{{ nextHint(members[0]) }}</span>
-            </div>
-          </div>
+          <button type="button" class="hidden-asset-open" :aria-label="`${members[0].name}${members.length > 1 ? ' 账户组' : ''}详情`"
+            @click="emit('open', members[0], $event.currentTarget)">
+            <AccountBadge :account="members[0]" />
+            <span class="hidden-asset-identity">
+              <span class="hidden-asset-title">
+                <strong class="hidden-asset-name" :title="members[0].name">{{ members[0].name }}</strong>
+                <span class="asset-row-excluded" v-if="members.every(a => a.included === false)">不计入</span>
+              </span>
+              <span class="hidden-asset-meta">
+                <span>{{ typeFor(members[0]) }}</span>
+                <span v-if="members.length === 1 && nextHint(members[0])" class="hidden-asset-hint">{{ nextHint(members[0]) }}</span>
+              </span>
+            </span>
+          </button>
           <div class="hidden-asset-figures">
             <span class="asset-row-balance">{{ balance(members) }}</span>
             <template v-for="member in members" :key="member.id">
+              <button v-if="members.length > 1" type="button" class="hidden-asset-member"
+                :aria-label="`${member.name} ${member.currency}详情`" @click="emit('open', member, $event.currentTarget)">
+                {{ member.currency }} ›
+              </button>
               <span v-if="credit[member.id]?.available != null" class="hidden-asset-secondary">
                 可用额度 {{ money(credit[member.id].available, member.currency) }}
               </span>
@@ -168,7 +176,7 @@ function nextHint(a: Row) {
 .hidden-asset-row {
   position: relative;
   display: grid;
-  grid-template-columns: 36px minmax(0, 1fr) minmax(0, max-content);
+  grid-template-columns: minmax(0, 1fr) minmax(0, max-content);
   align-items: start;
   gap: 12px;
   min-height: 65px;
@@ -184,7 +192,21 @@ function nextHint(a: Row) {
   transform: scaleY(.5);
   transform-origin: top;
 }
-.hidden-asset-row > .account-badge { width: 36px; height: 36px; }
+.hidden-asset-open {
+  display: grid;
+  grid-template-columns: 36px minmax(0, 1fr);
+  align-items: start;
+  gap: inherit;
+  text-align: start;
+  color: inherit;
+  padding: 0;
+  min-width: 0;
+  border: 0;
+  background: none;
+}
+.hidden-asset-open::after { content: ""; position: absolute; inset: 0; }
+.hidden-asset-open > .account-badge { width: 36px; height: 36px; }
+.hidden-asset-member { position: relative; min-height: 32px; background: none; padding: 0 4px; }
 .hidden-asset-identity { min-width: 0; display: grid; gap: 2px; }
 .hidden-asset-title { display: flex; align-items: center; gap: 5px; min-width: 0; }
 .hidden-asset-name {

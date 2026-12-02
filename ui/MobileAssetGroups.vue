@@ -69,7 +69,7 @@ const hints = computed(() => {
           <span class="asset-row-identity">
             <span class="asset-row-name">{{ a.name }}</span>
             <span class="asset-row-meta">
-              <span class="asset-row-type">[{{ typeFor(a) }}]</span>
+              <span class="asset-row-type">{{ typeFor(a) }}</span>
               <span class="asset-row-excluded" v-if="members.every(member => !member.included)">不计入</span>
               <span class="asset-row-hint" v-if="members.length === 1 && hints.has(a.id)">{{ hints.get(a.id) }}</span>
             </span>

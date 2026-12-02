@@ -296,10 +296,10 @@ def apply_account_display(account, p):
     account["accountDisplay"] = dict(value)
 
 
-def mutate(s, action, p, *, protected=(), stamp=None, manual_claim=False, strict_currency=False):
+def mutate(s, action, p, *, protected=(), native_opening=None, stamp=None, manual_claim=False, strict_currency=False):
     if action == "assetPreferences":
         from .asset_preferences import update
-        return update(s, p)
+        return update(s, p, native_opening=native_opening, protected=protected)
     from .transaction_templates import ACTIONS, change as template_change
     if action in ACTIONS:
         return template_change(s, action, p)
@@ -574,6 +574,19 @@ def apply(user, action, p, key, *, executed_at=None, replay=False, calendar_vers
         return prior.result
     from .entries import protected_events
     protected = protected_events(user) if action == "deleteEntry" else ()
+    native_opening = None
+    changes = data.get("changes") if action == "assetPreferences" else None
+    organize = changes.get("organize") if type(changes) is dict else None
+    if type(organize) is dict and organize.get("operation") == "delete" and type(organize.get("account")) is int:
+        ident = organize["account"]
+        # An opening is only eligible if that id was created by our native
+        # journal. The owner ledger is locked before checking its attachments.
+        if Command.objects.filter(ledger=ledger, action="account", result__id=ident).exists():
+            from .extras.models import HistoryItem
+            native_opening = ident + 1
+            protected = protected_events(user)
+            if HistoryItem.objects.filter(archive__ledger=ledger, event=native_opening).exists():
+                protected.add(native_opening)
     stamp = datetime.fromisoformat(executed_at) if executed_at else None
     timestamp_schedule = action in ("editRule", "resume") or (action == "rule" and p.get("backfill") is False)
     if (timestamp_schedule or action == RESUME) and not replay:
@@ -598,7 +611,8 @@ def apply(user, action, p, key, *, executed_at=None, replay=False, calendar_vers
             obj = resume(s, data, stamp)
             proof = authorization(obj, key, data, stamp, replay, history_proof)
         else:
-            obj = mutate(s, action, deepcopy(data), protected=protected, stamp=stamp, manual_claim=manual_claim, strict_currency=strict_currency)
+            obj = mutate(s, action, deepcopy(data), protected=protected, native_opening=native_opening, stamp=stamp,
+                         manual_claim=manual_claim, strict_currency=strict_currency)
     finally:
         replaying.reset(token)
         legacy_month_days.reset(calendar_token)

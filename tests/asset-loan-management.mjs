@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { setMaxListeners } from 'node:events';
 import { test } from 'node:test';
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
@@ -10,6 +11,8 @@ import { readLoanRoute } from '../ui/assetLoans.ts';
 // Only the platform boundary is stubbed. There is no browser or network.
 const windowEvents = new EventTarget();
 const documentEvents = new EventTarget();
+// Repeated in-memory mounts exercise a root whose production listeners live for the page lifetime.
+setMaxListeners(0,windowEvents,documentEvents);
 const storage = new Map();
 globalThis.localStorage = globalThis.sessionStorage = {
   getItem: key => storage.get(key) ?? null, setItem: (key, value) => storage.set(key, value),
@@ -33,6 +36,12 @@ globalThis.history = {
     location.hash = hash.startsWith('#') ? hash : new URL(hash).hash;
     windowEvents.dispatchEvent(new PopStateEvent(state));
   },
+  forward() {
+    if (index + 1 >= stack.length) return;
+    const { hash, state } = stack[++index];
+    location.hash = hash.startsWith('#') ? hash : new URL(hash).hash;
+    windowEvents.dispatchEvent(new PopStateEvent(state));
+  },
 };
 globalThis.window = {
   location, scrollY: 0, setTimeout, clearTimeout, setInterval() {}, isSecureContext: true,
@@ -40,13 +49,14 @@ globalThis.window = {
   addEventListener: windowEvents.addEventListener.bind(windowEvents),
   removeEventListener: windowEvents.removeEventListener.bind(windowEvents),
 };
-globalThis.document = {
+globalThis.Document = class {};
+globalThis.document = Object.assign(new Document(), {
   cookie: '',
   documentElement: { dataset: {}, style: { setProperty() {} }, classList: { toggle() {}, remove() {} } },
   addEventListener: documentEvents.addEventListener.bind(documentEvents),
   removeEventListener: documentEvents.removeEventListener.bind(documentEvents),
   querySelector() { return null; },
-};
+});
 globalThis.matchMedia = query => ({ matches: query === '(max-width: 600px)', addEventListener() {}, removeEventListener() {} });
 
 const { outputFiles } = await build({
@@ -57,7 +67,7 @@ const { outputFiles } = await build({
     export {phone} from './ui/appearance';
     export {accountGroup, groups, preferences} from './ui/assetPreferences';
     export {accountGroups} from './ui/accountTemplates';
-    export {s} from './ui/store';
+    export {s, book, reload} from './ui/store';
   ` }, bundle: true, write: false,
   platform: 'node', format: 'cjs', external: ['vue', 'maplibre-gl/*'], loader: { '.svg': 'text', '.css': 'empty' },
   plugins: [{
@@ -71,13 +81,14 @@ const { outputFiles } = await build({
 });
 const bundle = { exports: {} };
 new Function('module', 'exports', 'require', outputFiles[0].text)(bundle, bundle.exports, createRequire(import.meta.url));
-const { LoanManagement, App, AssetSettings, phone, accountGroup, groups, preferences, accountGroups, s } = bundle.exports;
+const { LoanManagement, App, AssetSettings, phone, accountGroup, groups, preferences, accountGroups, s, book, reload } = bundle.exports;
 
 function node(tag, text = '') {
   return markRaw({ tag, text, props: {}, children: [], style: {}, classList: { add() {}, remove() {} },
     get options() { return this.children.filter(child => child.tag === 'option'); },
     ownerDocument: document, getRootNode() { return document; },
     focus() { document.activeElement = this; }, scrollTo() {}, addEventListener() {}, removeEventListener() {},
+    get isConnected() { return !!this.parent; },
     showModal() { this.open = true; }, close() { this.open = false; },
     getBoundingClientRect() { return { bottom: 0 }; },
     closest(tag) { for (let at = this; at; at = at.parent) if (at.tag === tag) return at; },
@@ -387,8 +398,8 @@ test('assets and hidden assets share classification and keep the book’s explic
     assert.match(text(byClass(funds, 'asset-group-total')[0]), /^余额：¥/);
     assert.ok(byClass(funds, 'asset-row-balance').some(row => /^HKD/.test(text(row))));
     assert.ok(byClass(funds, 'asset-row-balance').some(row => /^¥ 2(?:\.00)?$/.test(text(row))));
-    assert.match(text(home[homeNames.indexOf('信用账户')]), /计划对应样本\[房贷\]/);
-    assert.match(text(home[homeNames.indexOf('自定义组')]), /样本2\[公积金\]/);
+    assert.match(text(home[homeNames.indexOf('信用账户')]), /计划对应样本房贷/);
+    assert.match(text(home[homeNames.indexOf('自定义组')]), /样本2公积金/);
     assert.doesNotMatch(text(root), /归档充值样本|往来样本/);
     const eye = flatten(root).find(el => el.props['aria-keyshortcuts'] === 'Shift+Enter');
     eye.props.onKeydown({key:'Enter', shiftKey:true, preventDefault() {}});
@@ -397,8 +408,8 @@ test('assets and hidden assets share classification and keep the book’s explic
     const hiddenNames = groupNames(hiddenGroups, 'hidden-group-name');
     assert.deepEqual(hiddenNames, [...saved.groups, '自定义组']);
     verifyRows(hiddenGroups, hiddenNames, 'hidden-asset-name');
-    assert.match(text(hiddenGroups[hiddenNames.indexOf('自定义组')]), /样本2不计入\[公积金\]/);
-    assert.match(text(hiddenGroups[hiddenNames.indexOf('信用账户')]), /\[蚂蚁花呗\]/);
+    assert.match(text(hiddenGroups[hiddenNames.indexOf('自定义组')]), /样本2不计入公积金/);
+    assert.match(text(hiddenGroups[hiddenNames.indexOf('信用账户')]), /蚂蚁花呗/);
     history.back();
     await settle();
     assert.match(loanAmount('借入'), /^¥ 2(?:\.00)?$/);
@@ -443,4 +454,286 @@ test('assets and hidden assets share classification and keep the book’s explic
     await settle();
     assert.ok(flatten(root).some(el => el.tag === 'p' && text(el) === '暂无数据'));
   } finally { app.unmount(); phone.value = true; }
+});
+
+async function mountHiddenAssets() {
+  index = 0;
+  stack = [point('#assets', null)];
+  location.hash = '#assets';
+  window.scrollY = 0;
+  storage.delete('active-book:fixture');
+  book.value = 7;
+  const saved = {};
+  const accounts = [
+    a(101,'钱包','[原名]合并样本',{visible:false,included:false}),
+    a(102,'钱包','[原名]合并样本',{visible:false,currency:'USD'}),
+    a(103,'钱包','[原名]合并样本',{currency:'HKD'}),
+    a(104,'信贷','隐藏信用样本',{visible:false,subtype:'信用卡',accountDisplay:{statementDay:6}}),
+    a(105,'钱包','其他账本账户',{visible:false,assetBook:8}),
+    a(106,'银行','空白样本',{visible:false}),
+  ];
+  const e = (id,date,postings,operationLabel,book=7) => ({id,book,date,time:'08:12',currency:'CNY',kind:'income',tags:[],postings,operationLabel});
+  const events = [e(1,'2025-04-01',[[101,500]],'最早流水'),
+    e(2,'2025-05-05',[[101,-100],[103,100]],'样本转出'), e(3,'2025-05-05',[[101,300]],'样本转入'),
+    e(4,'2025-05-04',[[102,250]],'美元流水'), e(5,'2025-05-05',[[101,99900]],'其他账本流水',8)];
+  const writes = [], fixture = {accounts,saved,events,writes,currencyPrefs:undefined};
+  globalThis.fetch = async (url, options) => {
+    const endpoint = url.split('?')[0].split('/').at(-1);
+    if (endpoint === 'write') {
+      writes.push(JSON.parse(options.body));
+      assert.ok(fixture.handleWrite, 'unexpected write');
+      return fixture.handleWrite(writes.at(-1));
+    }
+    const responses = {
+      session:{user:'fixture',profileId:19}, 'state-version':{version:String(writes.length+1)},
+      state:{books:[{id:7,name:'样本账本'},{id:8,name:'其他账本'}],accounts,events,
+        catalogs:{7:{expense:{其他:{name:'其他',parent:'',hidden:false}}}},
+        accountPresentationGroups:[[101,102,103]],currencyPrefs:fixture.currencyPrefs,settings:{multiBookEnabled:true,assetBooks:{7:saved}}},
+      assetSummary:{balances:{101:700,102:250,103:100},balancesCny:{101:'700',102:'1800',103:'90'}},credit:{},
+      'fx-quotes':{rows:[]},
+    };
+    assert.ok(endpoint in responses, `unexpected request: ${options.method} ${url}`);
+    return {ok:true,json:async () => structuredClone(responses[endpoint])};
+  };
+  const root = node('root'), app = renderer.createApp(App);
+  const visible = el => el.style.display !== 'none' && (el.tag !== 'dialog' || el.open) && (!el.parent || visible(el.parent));
+  const all = () => [...flatten(root),...flatten(portal)].filter(visible);
+  const find = (tag,label,from=all()) => from.find(el => el.tag===tag && (el.props['aria-label'] || text(el).trim())===label);
+  const dialog = () => all().find(el => el.tag==='dialog' && el.props['aria-labelledby']==='hidden-assets-title');
+  const inside = () => dialog() ? flatten(dialog()).filter(visible) : [];
+  const settle = async () => { await new Promise(resolve => setImmediate(resolve)); await nextTick(); };
+  function click(label,from) {
+    const button = find('button',label,from);
+    assert.ok(button,`missing button: ${label}`);
+    button.props.onClick({currentTarget:button,detail:0,preventDefault(){}});
+    return button;
+  }
+  app.mount(root);
+  await settle();
+  const eye = () => all().find(el => el.props['aria-keyshortcuts']==='Shift+Enter');
+  const open = async () => {
+    eye().props.onKeydown({key:'Enter',shiftKey:true,preventDefault(){}});
+    await settle();
+  };
+  return Object.assign(fixture,{all,root,app,settle,eye,open,dialog,inside,find,click});
+}
+
+test('hidden detail scopes transactions and returns to the mounted list', async () => {
+  const v = await mountHiddenAssets();
+  try {
+    window.scrollY = 298;
+    await v.open();
+    assert.ok(v.dialog());
+    assert.doesNotMatch(text(v.dialog()), /其他账本账户|HKD ›/);
+    const creditToggle = v.inside().find(el => el.props['aria-expanded'] && text(el).startsWith('信用账户'));
+    creditToggle.props.onClick();
+    v.dialog().scrollTop = 137;
+    const row = v.click('[原名]合并样本 CNY详情',v.inside());
+    await v.settle();
+    assert.ok(v.find('h2','账户详情',v.inside()));
+    assert.match(text(v.dialog()), /样本 · 当前余额 · CNY7(?:\.00)?/);
+    assert.match(text(v.dialog()), /2025-05 · 2 笔\s*流入 3(?:\.00)? · 流出 1(?:\.00)?/);
+    assert.match(text(v.dialog()), /2025-05-05\s*流入 3\.00 · 流出 1\.00.*样本转入.*样本转出/s);
+    assert.doesNotMatch(text(v.dialog()), /美元流水|其他账本流水/);
+    assert.deepEqual(v.inside().filter(el => el.tag==='details').map(el => el.props.open),[true,false]);
+    history.back();
+    await v.settle();
+    assert.ok(v.find('h2','已隐藏资产',v.inside()));
+    assert.equal(v.dialog().scrollTop,137);
+    assert.strictEqual(document.activeElement,row);
+    assert.equal(creditToggle.props['aria-expanded'],false);
+    v.dialog().scrollTop = 150;
+    history.forward();
+    await v.settle();
+    assert.match(text(v.dialog()), /样本转入/);
+    history.back();
+    await v.settle();
+    assert.equal(v.dialog().scrollTop,150);
+    assert.strictEqual(document.activeElement,row);
+    v.click('[原名]合并样本 USD详情',v.inside());
+    await v.settle();
+    assert.match(text(v.dialog()), /当前余额 · USD2\.50.*美元流水/s);
+    assert.doesNotMatch(text(v.dialog()), /样本转出/);
+    v.click('返回',v.inside());
+    await v.settle();
+    v.click('空白样本详情',v.inside());
+    await v.settle();
+    assert.ok(v.find('p','暂无交易',v.inside()));
+    v.click('返回',v.inside());
+    await v.settle();
+    v.click('返回',v.inside());
+    await v.settle();
+    assert.equal(v.dialog(),undefined);
+    assert.equal(window.scrollY,298);
+    assert.strictEqual(document.activeElement,v.eye());
+    assert.ok(!v.find('button','空白样本详情'));
+    assert.ok(s.accounts.filter(a=>[101,102,104,106].includes(a.id)).every(a=>!a.visible));
+    assert.deepEqual(v.writes,[]);
+  } finally { v.app.unmount(); }
+});
+
+test('hidden detail actions use the chosen native account and only write on confirmation', async () => {
+  const v = await mountHiddenAssets();
+  const ok = () => ({ok:true,json:async()=>({})});
+  const failed = error => ({ok:false,status:400,json:async()=>({error})});
+  v.handleWrite = ({action,data}) => {
+    assert.equal(data.book,7);
+    assert.equal(data.owner,19);
+    if (action==='adjust') {
+      assert.equal(data.account,102);
+      assert.equal(data.currency,'USD');
+      assert.equal(data.amount,'12.50');
+      assert.equal(data.assetScope,true);
+      return ok();
+    }
+    assert.equal(action,'assetPreferences');
+    const {operation,account} = data.changes.organize;
+    if (operation==='delete' && account===102) return failed('账户已有流水，无法删除');
+    if (operation==='unhide') v.accounts.find(a=>a.id===account).visible=true;
+    if (operation==='archive') v.saved.archivedAccounts=[account];
+    if (operation==='delete') v.accounts.splice(v.accounts.findIndex(a=>a.id===account),1);
+    return ok();
+  };
+  const choose = async (label) => { v.click(label,v.inside()); await v.settle(); };
+  const more = () => choose('更多');
+  try {
+    await v.open();
+    await choose('[原名]合并样本 USD详情');
+    assert.equal(v.find('button','记一笔',v.inside()).props.disabled,true);
+    await more();
+    await choose('修改');
+    assert.ok(v.find('h2','编辑账户'));
+    assert.ok(v.find('p','币种 USD'));
+    assert.equal(v.find('input','名称').props['onUpdate:modelValue'] instanceof Function,true);
+    history.back();
+    await v.settle();
+    assert.ok(v.find('h2','账户详情',v.inside()));
+    assert.deepEqual(v.writes,[]);
+    await choose('调整余额');
+    assert.ok(v.find('h2','调整余额'));
+    assert.ok(v.find('p','[原名]合并样本 · USD'));
+    const amount = v.all().find(el=>el.tag==='input' && el.props.placeholder==='0.00');
+    assert.equal(amount.value,'');
+    amount.props['onUpdate:modelValue']('12.50');
+    const form = v.all().find(el=>el.props.id==='ledger-editor-form');
+    await form.props.onSubmit({preventDefault(){}});
+    await v.settle();
+    assert.ok(v.find('h2','账户详情',v.inside()));
+    await more(); await choose('删除账户');
+    assert.equal(v.writes.length,1);
+    await choose('取消');
+    assert.equal(v.writes.length,1);
+    await more(); await choose('删除账户'); await choose('确认删除');
+    assert.ok(v.find('p','账户已有流水，无法删除',v.inside()));
+    assert.equal(v.accounts.find(a=>a.id===102).visible,false);
+    await choose('取消');
+    await more(); await choose('取消隐藏');
+    assert.ok(v.find('h2','已隐藏资产',v.inside()));
+    assert.ok(!v.find('button','[原名]合并样本 USD详情',v.inside()));
+    assert.equal(v.accounts.find(a=>a.id===102).visible,true);
+    await choose('隐藏信用样本详情');
+    await more(); await choose('归档账户'); await choose('取消');
+    assert.equal(v.saved.archivedAccounts,undefined);
+    await more(); await choose('归档账户'); await choose('确认归档');
+    assert.ok(!v.find('button','隐藏信用样本详情',v.inside()));
+    assert.equal(v.accounts.find(a=>a.id===104).visible,false);
+    await choose('空白样本详情');
+    await more(); await choose('删除账户'); await choose('确认删除');
+    assert.ok(!v.find('button','空白样本详情',v.inside()));
+    assert.deepEqual(v.writes.slice(1).map(({data})=>data.changes.organize),[
+      {operation:'delete',account:102},{operation:'unhide',account:102},
+      {operation:'archive',account:104},{operation:'delete',account:106},
+    ]);
+  } finally { v.app.unmount(); }
+});
+
+test('eligible hidden account prefills native currency and a changed book cannot reuse its draft', async () => {
+  const v = await mountHiddenAssets();
+  try {
+    v.handleWrite = ({action,data}) => {
+      assert.equal(action,'expense');
+      assert.equal(data.owner,19);
+      assert.equal(data.book,7);
+      assert.equal(data.account,102);
+      assert.equal(data.currency,'USD');
+      assert.equal(Number(data.amount),8);
+      return {ok:true,json:async()=>({id:9001})};
+    };
+    v.saved.chooseHidden=true;
+    v.currencyPrefs={base:'CNY',default:'CNY',mode:'跟随本位币',order:['CNY','USD'],enabled:['CNY','USD']};
+    await reload();
+    await v.open();
+    v.click('[原名]合并样本 USD详情',v.inside());
+    await v.settle();
+    v.click('记一笔',v.inside());
+    await v.settle();
+    assert.ok(!v.dialog(), 'native list dialog is suspended for the existing body editor');
+    assert.ok(v.all().some(el=>el.tag==='button' && text(el).trim()==='[原名]合并样本'));
+    assert.ok(v.all().some(el=>text(el)==='$'));
+    history.back();
+    await v.settle();
+    assert.ok(v.find('h2','账户详情',v.inside()));
+    assert.deepEqual(v.writes,[]);
+    v.click('记一笔',v.inside());
+    await v.settle();
+    v.click('8');
+    await v.settle();
+    v.click('完成');
+    await v.settle();
+    assert.equal(v.writes.length,1);
+    assert.ok(v.find('h2','账户详情',v.inside()));
+    v.click('记一笔',v.inside());
+    await v.settle();
+    book.value=8;
+    await v.settle();
+    assert.ok(!v.dialog());
+    assert.equal(flatten(portal).some(el=>el.props['aria-modal']==='true'),false);
+    assert.equal(v.writes.length,1);
+  } finally { v.app.unmount(); }
+});
+
+test('eye tap masks amounts and a hold opens the list without toggling them', async () => {
+  const v = await mountHiddenAssets();
+  const realSet = window.setTimeout, realClear = window.clearTimeout;
+  let hold;
+  try {
+    window.setTimeout = (callback,ms) => {
+      if (ms!==550) return realSet(callback,ms);
+      hold=callback;
+      return 'eye-hold';
+    };
+    window.clearTimeout = id => { if (id==='eye-hold') hold=undefined; else realClear(id); };
+    const eye = v.eye();
+    const pointer = {isPrimary:true,button:0,pointerId:21,clientX:25,clientY:26,currentTarget:eye,preventDefault(){}};
+    eye.contains = target => target===eye;
+    document.elementFromPoint = () => eye;
+    eye.props.onPointerdown(pointer);
+    eye.props.onPointerup(pointer);
+    await v.settle();
+    assert.equal(v.eye().props['aria-label'],'显示金额');
+    assert.ok(!v.dialog());
+    eye.props.onPointerdown(pointer);
+    assert.equal(typeof hold,'function');
+    hold();
+    eye.props.onPointerup(pointer);
+    eye.props.onClick({detail:1});
+    await v.settle();
+    assert.ok(v.dialog());
+    v.click('[原名]合并样本 USD详情',v.inside());
+    await v.settle();
+    assert.match(text(v.dialog()), /当前余额 · USD••••/);
+    assert.match(text(v.dialog()), /流入 •••• · 流出 ••••/);
+    assert.doesNotMatch(text(v.dialog()), /2\.50/);
+    history.back();
+    await v.settle();
+    history.back();
+    await v.settle();
+    assert.equal(v.eye().props['aria-label'],'显示金额');
+    assert.deepEqual(v.writes,[]);
+  } finally {
+    window.setTimeout=realSet;
+    window.clearTimeout=realClear;
+    delete document.elementFromPoint;
+    v.app.unmount();
+  }
 });

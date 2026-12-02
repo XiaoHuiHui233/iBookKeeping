@@ -247,14 +247,15 @@ async function saveArchive() {
   } catch (e) { error.value = String(e); }
   finally { archiveBusy.value = false; }
 }
-function accountFlows(account: Row) {
+function accountFlows(account: Row, fromHiddenAssets = false) {
   let balance = account.balance;
   const groups: Record<string, {event: Row, delta: number, balance: number}[]> = {};
   const events = s.events.filter(e => e.book===book.value && e.postings.some(([id]: number[]) => id === account.id))
     .sort((a,b) => b.date.localeCompare(a.date) || (b.time || "00:00").localeCompare(a.time || "00:00") || b.id-a.id);
   for (const event of events) {
     const delta = event.postings.reduce((sum: number, [id, amount]: number[]) => sum + (id === account.id ? amount : 0), 0);
-    if (visibleReceipt(event)) (groups[bounds(event.date,"按月查看",timePrefs.value)[0].slice(0,7)] ||= []).push({event,delta,balance});
+    if ((fromHiddenAssets || billVisible(event)) && receiptTypeVisible(event))
+      (groups[bounds(event.date,"按月查看",timePrefs.value)[0].slice(0,7)] ||= []).push({event,delta,balance});
     balance -= delta;
   }
   return groups;
@@ -515,7 +516,9 @@ function clearSearch() {
   searchField.value?.focus({ preventScroll: true });
 }
 function visibleReceipt(event:Row) {
-  if (!billVisible(event)) return false;
+  return billVisible(event) && receiptTypeVisible(event);
+}
+function receiptTypeVisible(event:Row) {
   if (event.kind === "receipt" || event.isReimbursementReceipt === true) return s.settings.showReceipts !== false;
   return event.kind !== "refund" || s.settings.showRefundReceipts !== false;
 }
@@ -760,6 +763,25 @@ const assetEye = ref<HTMLButtonElement>();
 const hiddenAssetsDialog = ref<HTMLDialogElement>();
 const hiddenAssetsOpen = ref(false);
 const hiddenAssetsScrolled = ref(false);
+const hiddenAssetsBack = ref<HTMLButtonElement>();
+const hiddenAssetsMore = ref<HTMLButtonElement>();
+const hiddenActionFocus = ref<HTMLButtonElement>();
+const hiddenAssetDetail = ref<InstanceType<typeof AssetAccountDetail>>();
+const hiddenAssetId = ref<number>();
+const hiddenScope = computed(() => user.value && hasActiveBookState.value ? `${profileId.value}/${book.value}` : "");
+const hiddenAccount = computed(() => hiddenAssetsOpen.value && hiddenScope.value &&
+  hiddenAssetsOwner === hiddenScope.value ? hiddenAssetAccounts.value.find(a => a.id === hiddenAssetId.value) : undefined);
+const hiddenFlows = computed(() => hiddenAccount.value ? accountFlows(hiddenAccount.value, true) : {});
+const hiddenCanEnter = computed(() => !!hiddenAccount.value &&
+  bookAccounts(book.value, true).some(a => a.id === hiddenAssetId.value));
+type HiddenAssetOperation = "unhide" | "archive" | "delete";
+const hiddenAction = ref<"" | "menu" | "archive" | "delete">("");
+const hiddenActionError = ref("");
+const hiddenActionBusy = ref(false);
+let hiddenOperationKey: {operation: HiddenAssetOperation; key: string} | undefined;
+const hiddenEditor = ref<{ key: number; scroll: number; trigger?: HTMLElement }>();
+let hiddenAssetsOwner = "";
+let hiddenListOrigin: { trigger: HTMLElement | null; scroll: number } | undefined;
 let hiddenAssetsScroll: number | undefined;
 let hiddenAssetsReturning = false;
 let hiddenAssetsPointerStarted = false;
@@ -767,8 +789,10 @@ let assetEyePress: { id: number; x: number; y: number; timer: number } | undefin
 
 function showHiddenAssets() {
   const dialog = hiddenAssetsDialog.value;
-  if (!phoneAssetHome.value || phoneAssetDetail.value || !dialog || dialog.open) return;
-  if (!history.state?.assetHiddenList) history.pushState({ ...history.state, assetHiddenList: true }, "");
+  if (route.value !== "assets" || !hiddenScope.value || !phoneAssetHome.value || phoneAssetDetail.value || !dialog || hiddenAssetsOpen.value) return;
+  hiddenAssetsOwner = hiddenScope.value;
+  if (history.state?.assetHiddenList !== hiddenAssetsOwner)
+    history.pushState({ ...history.state, assetHiddenList: hiddenAssetsOwner, hiddenAssetId: null }, "");
   hiddenAssetsScroll = window.scrollY;
   hiddenAssetsScrolled.value = false;
   hiddenAssetsPointerStarted = false;
@@ -778,8 +802,17 @@ function showHiddenAssets() {
   dialog.scrollTop = 0;
 }
 function closeHiddenAssets(restore = true) {
+  if (hiddenEditor.value) {
+    hiddenEditor.value = undefined;
+    editor.value = "";
+    seed.value = {};
+  }
   hiddenAssetsDialog.value?.close();
   hiddenAssetsOpen.value = false;
+  hiddenAssetId.value = undefined;
+  hiddenListOrigin = undefined;
+  resetHiddenAction();
+  hiddenAssetsOwner = "";
   if (restore && assetEye.value?.isConnected && hiddenAssetsScroll !== undefined) {
     window.scrollTo(0, hiddenAssetsScroll);
     assetEye.value.focus({ preventScroll: true });
@@ -803,11 +836,119 @@ function cancelHiddenAssetsPointer() {
   hiddenAssetsPointerStarted = false;
 }
 function dismissHiddenAssets() {
-  if (hiddenAssetsReturning) return;
-  if (history.state?.assetHiddenList) {
+  if (hiddenAssetsReturning || hiddenActionBusy.value) return;
+  if (hiddenAction.value) { void showHiddenAction(""); return; }
+  if (history.state?.assetHiddenList === hiddenAssetsOwner) {
     hiddenAssetsReturning = true;
     history.back();
   } else closeHiddenAssets();
+}
+function openHiddenAccount(account: Row, trigger: EventTarget | null) {
+  if (!hiddenAssetsOpen.value || hiddenAssetsReturning || hiddenAssetId.value !== undefined ||
+      !hiddenScope.value || hiddenAssetsOwner !== hiddenScope.value ||
+      !hiddenAssetAccounts.value.some(a => a.id === account.id)) return;
+  const dialog = hiddenAssetsDialog.value;
+  if (!dialog?.open) return;
+  hiddenListOrigin = { trigger: trigger as HTMLElement | null, scroll: dialog.scrollTop };
+  history.pushState({ ...history.state, hiddenAssetId: account.id }, "");
+  void showHiddenAccount(account.id);
+}
+async function showHiddenAccount(id?: number) {
+  if (id === hiddenAssetId.value) return;
+  resetHiddenAction();
+  if (id !== undefined && hiddenAssetId.value === undefined && hiddenAssetsDialog.value?.open) {
+    // Forward can re-enter a detail without another click on the list.
+    hiddenListOrigin = {trigger:hiddenListOrigin?.trigger ?? null, scroll:hiddenAssetsDialog.value.scrollTop};
+  }
+  hiddenAssetId.value = id;
+  const origin = hiddenListOrigin;
+  await nextTick();
+  const dialog = hiddenAssetsDialog.value;
+  if (!dialog?.open || id !== hiddenAssetId.value) return;
+  dialog.scrollTop = id === undefined ? origin?.scroll ?? 0 : 0;
+  if (id === undefined) {
+    (origin?.trigger?.isConnected ? origin.trigger : hiddenAssetsBack.value)?.focus({ preventScroll: true });
+  } else if (hiddenAccount.value) hiddenAssetDetail.value?.focusTitle();
+  else hiddenAssetsBack.value?.focus({ preventScroll: true });
+}
+function resetHiddenAction() {
+  hiddenAction.value = "";
+  hiddenActionError.value = "";
+  hiddenOperationKey = undefined;
+}
+async function showHiddenAction(action: typeof hiddenAction.value) {
+  if ((action && !hiddenAccount.value) || hiddenActionBusy.value) return;
+  resetHiddenAction();
+  hiddenAction.value = action;
+  await nextTick();
+  if (hiddenAction.value === action)
+    (action ? hiddenActionFocus.value : hiddenAssetsMore.value)?.focus({ preventScroll: true });
+}
+async function changeHiddenAccount(operation: HiddenAssetOperation) {
+  const account = hiddenAccount.value;
+  const scope = hiddenScope.value;
+  if (!account || hiddenActionBusy.value || hiddenAction.value !== (operation === "unhide" ? "menu" : operation)) return;
+  const current = () => hiddenAssetsOpen.value && hiddenAssetsOwner === scope && hiddenScope.value === scope && hiddenAssetId.value === account.id;
+  if (hiddenOperationKey?.operation !== operation) hiddenOperationKey = {operation, key: randomUUID()};
+  hiddenActionBusy.value = true;
+  hiddenActionError.value = "";
+  try {
+    await writeAssetOrganization(operation, account.id, undefined, hiddenOperationKey.key);
+  } catch (e) {
+    if (current()) hiddenActionError.value = e instanceof Error ? e.message : String(e);
+    return;
+  } finally { hiddenActionBusy.value = false; }
+  if (current()) {
+    resetHiddenAction();
+    dismissHiddenAssets();
+  }
+}
+function openHiddenEditor(kind: "editAccount" | "adjust" | "entry" | "repayment", trigger?: EventTarget | null) {
+  const account = hiddenAccount.value;
+  const dialog = hiddenAssetsDialog.value;
+  if (!account || !dialog?.open || hiddenEditor.value || hiddenActionBusy.value ||
+      (kind === "editAccount" ? hiddenAction.value !== "menu" : !!hiddenAction.value) ||
+      ((kind === "entry" || kind === "repayment") && !hiddenCanEnter.value)) return;
+  resetHiddenAction();
+  const fields = {book:book.value, currency:account.currency};
+  const data = kind === "editAccount" ? {...account, ...fields} : kind === "adjust"
+    ? {...fields, account:account.id, assetScope:true}
+    : kind === "repayment" ? {...fields, repayTo:account.id}
+    : {...fields, account:account.id, scopedAssetEntry:true, operation:"expense"};
+  // The body-teleported editor must not be inert behind the native modal.
+  hiddenEditor.value = {key:editorGeneration.value + 1, scroll:dialog.scrollTop,
+    trigger:kind === "editAccount" ? hiddenAssetsMore.value : (trigger as HTMLElement | null) ?? undefined};
+  history.pushState({...history.state, hiddenAssetEditor:hiddenEditor.value.key}, "");
+  dialog.close();
+  open(kind === "repayment" ? "entry" : kind, data);
+}
+function closeEditor() {
+  const overlay = hiddenEditor.value;
+  if (!overlay) editor.value = "";
+  else if (history.state?.hiddenAssetEditor === overlay.key) {
+    if (hiddenAssetsReturning) return;
+    hiddenAssetsReturning = true;
+    history.back();
+  } else void resumeHiddenDetail();
+}
+async function resumeHiddenDetail() {
+  const overlay = hiddenEditor.value;
+  const id = hiddenAssetId.value;
+  if (!overlay) return;
+  hiddenAssetsReturning = false;
+  hiddenEditor.value = undefined;
+  editor.value = "";
+  seed.value = {};
+  await nextTick();
+  const dialog = hiddenAssetsDialog.value;
+  if (!dialog || !hiddenAssetsOpen.value || !hiddenScope.value || hiddenScope.value !== hiddenAssetsOwner ||
+      id !== hiddenAssetId.value || editor.value) return;
+  if (!dialog.open) dialog.showModal();
+  if (id === undefined) return;
+  dialog.scrollTop = overlay.scroll;
+  if (!hiddenAccount.value) dismissHiddenAssets();
+  else if (overlay.trigger?.isConnected) overlay.trigger.focus({ preventScroll: true });
+  else hiddenAssetDetail.value?.focusTitle();
 }
 watch(hiddenAssetsDialog, (dialog, _, cleanup) => {
   if (!dialog) return;
@@ -816,13 +957,18 @@ watch(hiddenAssetsDialog, (dialog, _, cleanup) => {
 });
 function syncHiddenAssetsHistory(event: PopStateEvent) {
   const sameAssetPage = route.value === "assets" && routeFromHash() === "assets";
-  if (hiddenAssetsScroll !== undefined) {
-    if (!event.state?.assetHiddenList || !sameAssetPage) closeHiddenAssets(sameAssetPage);
-    return sameAssetPage;
-  }
-  if (sameAssetPage && event.state?.assetHiddenList && phoneAssetHome.value && !phoneAssetDetail.value) {
+  if (sameAssetPage && phoneAssetHome.value && !phoneAssetDetail.value && hiddenScope.value &&
+      event.state?.assetHiddenList === hiddenScope.value) {
     showHiddenAssets();
+    hiddenAssetsReturning = false;
+    const id = event.state.hiddenAssetId;
+    void showHiddenAccount(Number.isSafeInteger(id) && id > 0 ? id : undefined);
+    if (hiddenEditor.value && event.state.hiddenAssetEditor !== hiddenEditor.value.key) void resumeHiddenDetail();
     return true;
+  }
+  if (hiddenAssetsOpen.value) {
+    closeHiddenAssets(sameAssetPage);
+    return sameAssetPage;
   }
   return false;
 }
@@ -865,8 +1011,14 @@ function activateAssetEye(event: MouseEvent) {
   if (event.detail === 0) hidden.value = !hidden.value;
 }
 watch(assetEye, cancelAssetEyePress, { flush: "sync" });
-watch([phoneAssetHome, phoneAssetDetail, book, profileId], () => {
-  if (hiddenAssetsDialog.value?.open) dismissHiddenAssets();
+watch([route, phoneAssetHome, phoneAssetDetail, hiddenScope], () => {
+  if (hiddenAssetsOpen.value && (route.value !== "assets" || !phoneAssetHome.value || phoneAssetDetail.value || hiddenAssetsOwner !== hiddenScope.value)) {
+    if (history.state?.assetHiddenList === hiddenAssetsOwner && route.value === "assets") {
+      const {assetHiddenList, hiddenAssetId: previousId, hiddenAssetEditor, ...state} = history.state;
+      history.replaceState(state, "");
+    }
+    closeHiddenAssets(false);
+  }
 });
 onMounted(() => {
   window.addEventListener("blur", cancelAssetEyePress);
@@ -937,10 +1089,13 @@ async function organize(operation: string, account?: number, name?: string | nul
   if (organizing.value) return;
   organizing.value = true;
   try {
-    await write("assetPreferences", {book:book.value, owner:profileId.value, changes:{organize:{operation, account, name}}});
+    await writeAssetOrganization(operation, account, name);
     if (operation === "create") { folderDialog.value?.close(); folderName.value = ""; }
   } catch (e) { error.value = String(e); }
   finally { organizing.value = false; }
+}
+function writeAssetOrganization(operation: string, account?: number, name?: string | null, key?: string) {
+  return write("assetPreferences", {book:book.value, owner:profileId.value, changes:{organize:{operation, account, name}}}, key);
 }
 function groupFor(account: Row) {
   return folderFor(account.id) ?? accountGroup(account);
@@ -1415,7 +1570,7 @@ function fallbackParent() {
   return "books";
 }
 function back() {
-  if (editor.value) editor.value = "";
+  if (editor.value) closeEditor();
   else if (detail.value) detail.value = undefined;
   else if (menu.value) menu.value = false;
   else if (!loanPage.value && phoneAssetDetail.value) void closePhoneAssetDetail();
@@ -2034,14 +2189,47 @@ window.addEventListener("keydown", (e) => {
           @pointerdown.capture="beginHiddenAssetsPointer" @pointercancel.capture="cancelHiddenAssetsPointer"
           @cancel.prevent="dismissHiddenAssets" @keydown="cycleFocus($event, hiddenAssetsDialog)">
           <header>
-            <button type="button" autofocus aria-label="返回" @click="dismissHiddenAssets"><Icon name="back" :size="23" /></button>
-            <h2 id="hidden-assets-title">已隐藏资产</h2>
+            <button ref="hiddenAssetsBack" type="button" autofocus aria-label="返回" @click="dismissHiddenAssets"><Icon name="back" :size="23" /></button>
+            <h2 id="hidden-assets-title">{{ hiddenAssetId === undefined ? '已隐藏资产' : '账户详情' }}</h2>
+            <div v-if="hiddenAccount" class="hidden-asset-toolbar">
+              <button ref="hiddenAssetsMore" type="button" aria-label="更多" :aria-expanded="hiddenAction !== ''"
+                :disabled="hiddenActionBusy" @click="showHiddenAction(hiddenAction ? '' : 'menu')">⋯</button>
+              <button type="button" aria-label="记一笔" :disabled="!hiddenCanEnter || hiddenActionBusy || !!hiddenAction"
+                :title="hiddenCanEnter ? '记一笔' : '此账户当前不可用于记账'"
+                @click="openHiddenEditor('entry', $event.currentTarget)"><Icon name="plus" :size="21" /></button>
+            </div>
           </header>
-          <HiddenAssetsList v-if="hiddenAssetsOpen"
+          <HiddenAssetsList v-if="hiddenAssetsOpen" v-show="hiddenAssetId === undefined"
             :key="profileId+'/'+book" :accounts="hiddenAssetAccounts" :groups="s.accountPresentationGroups ?? []"
             :order="prefs.enabled ? prefs.groups : assetGroups" :group-for="groupFor" :type-for="accountType" :subtotal="hiddenAssetSubtotal"
             :balance="hiddenAssetBalance" :money="hiddenAssetMoney" :credit="credit" :as-of="today()"
-            :mortgages="(s.mortgages ?? []).filter(m => m.book === book)" />
+            :mortgages="(s.mortgages ?? []).filter(m => m.book === book)" @open="openHiddenAccount" />
+          <div v-if="hiddenAssetId !== undefined" class="account-flow hidden-account-flow">
+            <section v-if="hiddenAccount && hiddenAction" class="hidden-asset-actions" aria-label="账户操作">
+              <template v-if="hiddenAction === 'menu'">
+                <button ref="hiddenActionFocus" type="button" :disabled="hiddenActionBusy" @click="openHiddenEditor('editAccount')">修改</button>
+                <button type="button" :disabled="hiddenActionBusy" @click="changeHiddenAccount('unhide')">取消隐藏</button>
+                <button type="button" :disabled="hiddenActionBusy" @click="showHiddenAction('archive')">归档账户</button>
+                <button type="button" :disabled="hiddenActionBusy" @click="showHiddenAction('delete')">删除账户</button>
+              </template>
+              <template v-else>
+                <h3>{{ hiddenAction === 'archive' ? '确认归档' : '确认删除' }}：{{ hiddenAccount.name }} · {{ hiddenAccount.currency }}</h3>
+                <p v-if="hiddenAction === 'archive'">归档后可在资产设置中恢复，不会删除该账户的流水。</p>
+                <p v-else>删除不可撤销。已有交易或其他引用的账户不能删除；共享账户会从所有账本移除。</p>
+                <button ref="hiddenActionFocus" type="button" :disabled="hiddenActionBusy" @click="showHiddenAction('')">取消</button>
+                <button type="button" :disabled="hiddenActionBusy" @click="changeHiddenAccount(hiddenAction)">{{ hiddenAction === 'archive' ? '确认归档' : '确认删除' }}</button>
+              </template>
+              <p v-if="hiddenActionError" role="alert">{{ hiddenActionError }}</p>
+            </section>
+            <div v-if="hiddenAccount" :inert="!!hiddenAction || !!hiddenEditor">
+              <AssetAccountDetail :key="hiddenAssetId" ref="hiddenAssetDetail"
+                :account="hiddenAccount" :flows="hiddenFlows" :display="display" :credit="credit[hiddenAccount.id]"
+                :repay="hiddenCanEnter && hiddenAccount.kind === '信贷' && prefs.enabled && prefs.repayment"
+                compact daily :show-signs="personal.showSigns" @repayment="openHiddenEditor('repayment', $event)"
+                @adjust="openHiddenEditor('adjust', $event)" />
+            </div>
+            <p v-else role="status">账户不可用</p>
+          </div>
         </dialog></template
       >
       <template v-else-if="route === 'savings'"
@@ -2236,7 +2424,7 @@ window.addEventListener("keydown", (e) => {
       <button :disabled="deleting" @click="confirmDeletion">确定删除</button></div>
   </dialog>
   <RuleEditor v-if="['rule','editRule'].includes(editor)" :rule="editor==='editRule'?seed:undefined" :owner="profileId" @close="editor=''" />
-  <Editor v-else-if="editor" :key="profileId + '/' + editorGeneration" @template-saved="editor=''; if ($event && s.settings.templateReturnHome) nav('books')" @fresh="open('entry')" :owner="profileId" :action="editor" :seed="seed" @close="editor = ''" />
+  <Editor v-else-if="editor" :key="profileId + '/' + editorGeneration" @template-saved="editor=''; if ($event && s.settings.templateReturnHome) nav('books')" @fresh="open('entry')" :owner="profileId" :action="editor" :seed="seed" :scoped-asset="!!hiddenEditor" @close="closeEditor" />
 </template>
 
 <style scoped>

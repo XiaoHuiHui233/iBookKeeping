@@ -14,7 +14,51 @@ def opted_out(account):
             and account.get("accountDisplay", {}).get("selectable") is False)
 
 
-def update(s, p):
+def remove_unused_account(s, account, native_opening, protected):
+    ident = account["id"]
+    # A native create always emits a zero opening even when no amount was
+    # entered. Only that blank, journal-proven placeholder may be removed;
+    # historical, annotated and referenced postings still protect the account.
+    opening_fields = set("id book date time timezone kind postings expense income currency category note tags location".split())
+    opening = next((e for e in s["events"] if native_opening is not None and e["id"] == native_opening
+                    and e["kind"] == "opening" and e["postings"] == [[ident, 0]]
+                    and e["currency"] == account["currency"] and e.keys() <= opening_fields
+                    and e.get("category") == "其他" and not any(e.get(k) for k in ("expense", "income", "note", "tags", "location"))), None)
+    if opening is not None:
+        from .entries import linked_events
+        require(opening["id"] not in protected, "账户期初流水关联附件或历史记录，无法删除；可改为归档")
+        require(opening["id"] not in linked_events(s), "账户期初流水已有引用，无法删除；可改为归档")
+    # Inspect all books and transaction revisions, not the current projection.
+    require(not account.get("balance") and not any(
+        any(posting[0] == ident for posting in version.get("postings", ()))
+        for event in s["events"] for version in (event, *event.get("revisions", ()))
+        if version is not opening
+    ), "账户已有流水，无法删除；可改为归档")
+    require(not account.get("source_id") and "importedBadge" not in account,
+            "账户关联迁移历史，无法删除；可改为归档")
+    references = [row.get("params", {}) for group in ("rules", "installments") for row in s[group]]
+    references += [row.get("parameters", {}) for row in s["savings"]]
+    references += s.get("mortgages", [])
+    references += [row.get("fields", {}) for row in s.get("transactionTemplates", [])]
+    require(not any(ident in (row.get("account"), row.get("to"), row.get("liability")) for row in references),
+            "账户已被计划或模板引用，无法删除；可改为归档")
+    require(not any(ident in group for group in s.get("accountPresentationGroups", [])),
+            "账户属于合并账户组，无法删除；可改为归档")
+    asset_books = s["settings"].get("assetBooks", {})
+    require(not any(ident in (prefs.get("expense"), prefs.get("income")) for prefs in asset_books.values()),
+            "账户设为默认记账账户，无法删除；可改为归档")
+    for prefs in asset_books.values():
+        for key in ("accountOrder", "archivedAccounts"):
+            if key in prefs:
+                prefs[key] = [i for i in prefs[key] if i != ident]
+        for name, accounts in prefs.get("folders", {}).items():
+            prefs["folders"][name] = [i for i in accounts if i != ident]
+    s["accounts"].remove(account)
+    if opening is not None:
+        s["events"].remove(opening)
+
+
+def update(s, p, *, native_opening=None, protected=()):
     require(type(p.get("book")) is int, "账本无效")
     book = lookup(s["books"], p["book"])["id"]
     changes = p.get("changes")
@@ -28,6 +72,18 @@ def update(s, p):
         command = changes["organize"]
         require(len(changes) == 1 and type(command) is dict, "分组操作无效")
         operation = command.get("operation")
+        if operation in ("unhide", "delete"):
+            ident = command.get("account")
+            require(command.keys() == {"operation", "account"} and type(ident) is int and ident in ids,
+                    "账户不属于当前账本或不可用")
+            account = lookup(s["accounts"], ident)
+            require(account.get("visible") is False and ident not in settings_for(s, book).get("archivedAccounts", []),
+                    "账户不在已隐藏资产中，请刷新")
+            if operation == "unhide":
+                account["visible"] = True
+            else:
+                remove_unused_account(s, account, native_opening, protected)
+            return account
         settings = s["settings"].setdefault("assetBooks", {}).setdefault(str(book), {})
         folders = settings.get("folders", {})
         if operation == "create":

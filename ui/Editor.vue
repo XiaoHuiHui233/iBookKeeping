@@ -44,7 +44,7 @@ import {
   type Row,
   currencies,
 } from "./store";
-const props = defineProps<{ action: string; seed: Row; owner: number }>(),
+const props = defineProps<{ action: string; seed: Row; owner: number; scopedAsset?: boolean }>(),
   emit = defineEmits(["close", "fresh", "templateSaved"]);
 const { fixedLoanKind, ...initialSeed } = props.seed;
 const f = reactive<Row>({
@@ -137,7 +137,7 @@ const title: Record<string, string> = {
 const needAccount = computed(() =>
   ["refund", "settle", "adjust"].includes(
     props.action,
-  ),
+  ) && !(props.scopedAsset && props.action === "adjust"),
 );
 const choosing = ref(props.action === "account" && !props.seed.loan);
 const backButton = ref<HTMLButtonElement>();
@@ -322,13 +322,13 @@ function browserBack(event: PopStateEvent) {
   back();
 }
 onMounted(() => {
-  if (!accountEditor) return;
+  if (!accountEditor || props.scopedAsset) return;
   armHistory();
   window.addEventListener("popstate", browserBack, true);
 });
 onBeforeUnmount(() => {
   window.removeEventListener("popstate", browserBack, true);
-  if (accountEditor) afterNumericPop(() => {
+  if (accountEditor && !props.scopedAsset) afterNumericPop(() => {
     if (history.state?.accountEditor === historyToken && location.href === entryUrl) history.back();
   });
   nextTick(() => origin?.focus());
@@ -562,6 +562,7 @@ async function submit() {
               >{{ action === "saving" ? "开始日期" : "日期"
               }}<input type="date" v-model="f.date" required
             /></label>
+            <p v-if="scopedAsset && action === 'adjust'">{{ acct(f.account) }} · {{ f.currency }}</p>
             <label v-if="needAccount"
               >资金账户<select v-model="f.account" required>
                 <option v-for="a in bookAccounts(f.book,true)" :value="a.id">

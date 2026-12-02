@@ -2,6 +2,7 @@
 import json
 import sys
 from types import ModuleType
+from typing import Any
 from unittest.mock import patch
 from pathlib import Path
 
@@ -32,6 +33,100 @@ def run():
         vars(hooks[name]).update(attrs)
     with patch.dict(sys.modules, hooks), patch("ledger.service.amendment_handlers", return_value={}):
         exercise(get_user_model(), apply, RequestFactory(), api)
+        if "--browser" not in sys.argv:
+            exercise_hidden_operations(get_user_model(), apply, RequestFactory(), api)
+            exercise_unused_account_delete(get_user_model(), apply)
+
+
+def exercise_hidden_operations(users, apply, factory, api):
+    from ledger.models import Command, Ledger
+    from ledger.service import snapshot
+
+    owner = users.objects.create(username="hidden-asset-fixture")
+    other_owner = users.objects.create(username="other-asset-fixture")
+    book = apply(owner, "book", {"name": "First"}, "first")["id"]
+    other = apply(owner, "book", {"name": "Other"}, "other")["id"]
+    cash = apply(owner, "account", dict(name="Native", book=book, date="2025-01-01",
+                 currency="USD", visible=False, included=False, note="Keep this", amount="5"), "wallet")["id"]
+    unreferenced = 100
+    before: dict[str, Any] = snapshot(owner)
+    before["seq"] = unreferenced
+    before["accounts"].append(dict(id=unreferenced, assetBook=book, name="No postings",
+                                    kind="钱包", currency="CNY", balance=0, visible=False, included=True))
+    Ledger.objects.filter(owner=owner).update(state=before)
+
+    def request(operation, ident, key, selected=book, login=owner):
+        req = factory.post("/api/v1/write", dict(action="assetPreferences", key=key,
+            data=dict(owner=owner.pk, book=selected, changes=dict(organize=dict(operation=operation, account=ident)))),
+            content_type="application/json")
+        req.user = login
+        reply = api(req, "write")
+        return reply.status_code, json.loads(reply.content)
+
+    commands = Command.objects.filter(ledger__owner=owner)
+    count = commands.count()
+    status, body = request("delete", cash, "used")
+    assert status == 400 and "流水" in body["error"], (status, body)
+    assert request("delete", unreferenced, "other-book", other)[0] == 400
+    assert request("delete", unreferenced, "other-owner", login=other_owner)[0] == 400
+    assert snapshot(owner) == before and commands.count() == count
+
+    # An account without postings may still be needed by a different book's template.
+    linked = {**before, "transactionTemplates":[dict(id=110, book=other, fields={"account": unreferenced})]}
+    Ledger.objects.filter(owner=owner).update(state=linked)
+    assert request("delete", unreferenced, "in-template")[0] == 400
+    assert snapshot(owner) == linked and commands.count() == count
+    Ledger.objects.filter(owner=owner).update(state=before)
+    assert request("unhide", cash, "unhide")[0] == 200
+    state: dict[str, Any] = snapshot(owner)
+    assert next(a for a in state["accounts"] if a["id"] == cash) == {
+        **next(a for a in before["accounts"] if a["id"] == cash), "visible": True
+    }
+    assert state["events"] == before["events"]
+    assert request("archive", cash, "archive")[0] == 200
+    archived: dict[str, Any] = snapshot(owner)
+    assert archived["settings"]["assetBooks"][str(book)]["archivedAccounts"] == [cash]
+    assert request("delete", unreferenced, "delete")[0] == 200
+    assert request("delete", unreferenced, "delete")[0] == 200  # idempotent retry after readback failure
+    state = snapshot(owner)
+    assert [a["id"] for a in state["accounts"]] == [cash]
+    assert state["events"] == before["events"] and state["seq"] == unreferenced
+    assert commands.count() == count + 3
+
+
+def exercise_unused_account_delete(users, apply):
+    from ledger.attachments import backup, restore
+    from ledger.models import Ledger, Receipt
+    from ledger.service import snapshot
+
+    owner = users.objects.create(username="native-unused-fixture")
+    book = apply(owner, "book", {"name":"Fixture"}, "book")["id"]
+    fields = dict(book=book, date="2025-01-01", visible=False)
+    empty = apply(owner, "account", dict(fields, name="Unused"), "empty")["id"]
+    attached = apply(owner, "account", dict(fields, name="Has attachment"), "attached")["id"]
+    zero = attached + 1
+    receipt = Receipt.objects.create(ledger=Ledger.objects.get(owner=owner), event=zero, name="fixture.txt",
+                                     content=b"fixture", digest="0" * 64)
+    def delete(ident):
+        return apply(owner, "assetPreferences", dict(owner=owner.pk, book=book,
+            changes={"organize":{"operation":"delete", "account":ident}}), f"delete-{ident}")
+    before = snapshot(owner)
+    try:
+        delete(attached)
+    except ValueError as exc:
+        assert "附件" in str(exc), str(exc)
+    else:
+        raise AssertionError("must not remove an opening with an attachment")
+    assert snapshot(owner) == before
+    assert Receipt.objects.filter(pk=receipt.pk).exists()
+    receipt.delete()
+    assert delete(empty)["id"] == empty
+    after: dict[str, Any] = snapshot(owner)
+    assert [a["id"] for a in after["accounts"]] == [attached]
+    assert [e["id"] for e in after["events"]] == [zero]
+    restored = users.objects.create(username="native-unused-replay-fixture")
+    restore(restored, backup(owner))
+    assert snapshot(restored) == after
 
 
 def exercise(users, apply, factory, api):

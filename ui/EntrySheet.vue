@@ -45,11 +45,13 @@ const mode = ref<Mode>(prefilled
   ? (seed.operation === "repayment" ? "transfer" : seed.operation)
   : seed.repayTo ? "transfer" : seed.operation ?? defaultMode);
 const f = reactive({ ...seed, tags: [...seed.tags] } as Row);
+const assetEntry = seed.scopedAssetEntry === true;
+const draftCurrency = (account?: number) => (assetEntry && bookAccounts(f.book, true).find(a => a.id === account)?.currency) || entryCurrency(account, f.book);
 if (!prefilled) {
-  f.currency=entryCurrency(f.account,f.book);
+  f.currency=draftCurrency(f.account);
   if(s.accounts.find(a=>a.id===f.account)?.currency!==f.currency) f.account=null;
 }
-const source = ref<number|undefined>(prefilled ? seed.account : undefined),
+const source = ref<number|undefined>(prefilled || assetEntry ? seed.account : undefined),
   target = ref<number|undefined>(prefilled ? seed.to : seed.repayTo);
 const selectedAccount = computed(() => s.accounts.find(a => a.id === f.account));
 const outgoingAccount = computed(() => s.accounts.find(a => a.id === source.value));
@@ -75,7 +77,7 @@ const categories = reactive({
 });
 const accountManual=ref(prefilled || seed.account!=null);
 function suggest() {
-  if (prefilled || mode.value==="transfer") return;
+  if (prefilled || assetEntry || mode.value==="transfer") return;
   if (accountManual.value && (f.account==null || bookAccounts(f.book,true).some(a=>a.id===f.account))) return;
   accountManual.value=false;
   f.account=recommended(f.book,mode.value,categories[mode.value]);
@@ -287,11 +289,13 @@ function payload() {
   const transfer = mode.value === "transfer",
     account = transfer ? source.value : f.account;
   if(seed.copied && (owner!==profileId.value || activeBook.value!==seed.book || f.book!==seed.book)) throw Error("账本已切换，请重新复制");
-  if (template || seed.copied) {
+  if (assetEntry && (owner !== profileId.value || activeBook.value !== seed.book || f.book !== seed.book))
+    throw Error("账本已切换，请重新打开账户");
+  if (template || seed.copied || assetEntry) {
     const eligible = bookAccounts(f.book, true);
     const selected = transfer ? [account, target.value] : [account];
     if (selected.some(id => id != null && !eligible.some(a => a.id === id)))
-      throw Error(seed.copied ? "账户不可用，请重新选择" : "模板账户不可用，请重新选择");
+      throw Error(template ? "模板账户不可用，请重新选择" : "账户不可用，请重新选择");
   }
   if (transfer && !account) throw Error("请选择转出账户");
   if (transfer && (!target.value || target.value === account))
@@ -436,13 +440,14 @@ async function save(again: boolean) {
     f.received = "";
     files.value = [];
     Object.assign(f,{location:null,excludeBudget:false,excludeStats:false,tagChanges:undefined,account:seed.account});
-    f.currency=entryCurrency(seed.account,f.book);
+    f.currency=draftCurrency(seed.account);
     if(s.accounts.find(a=>a.id===seed.account)?.currency!==f.currency) f.account=null;
     manual.value=false;
     rate.value=quotes.value[sourceCode.value]?.rate || "";
     accountManual.value=seed.account!=null;
     suggest();
-    source.value=target.value=undefined;
+    source.value=assetEntry ? seed.account : undefined;
+    target.value=undefined;
     claim.value = false;
     if (!seed.copied) captureDraftLocation();
     panel.value = "";
