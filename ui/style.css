@@ -708,6 +708,19 @@ td {
 .assets section h2 small {
   font-weight: 400;
 }
+.asset-wide-funds-toggle {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  padding: 0;
+  background: transparent;
+  font: inherit;
+  text-align: start;
+}
+.asset-wide-funds-toggle small { margin-inline-start: auto; white-space: nowrap; }
+.asset-wide-funds-toggle svg { flex-shrink: 0; color: var(--muted); }
+.asset-wide-funds-toggle[aria-expanded="false"] svg { transform: rotate(-90deg); }
 
 .books .period {
   margin: 8px 0;

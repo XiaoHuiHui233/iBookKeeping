@@ -62,6 +62,14 @@ const valuationAccounts = [
   sample(102, "美元样本", "银行", "储蓄卡", {currency:"USD"}),
   sample(103, "无汇率样本", "银行", "储蓄卡", {currency:"EUR",included:false}),
   sample(104, "零额样本", "银行", "储蓄卡", {currency:"KRW"}),
+  sample(111, "合并资金样本", "银行", "储蓄卡"),
+  sample(112, "合并资金样本", "银行", "储蓄卡", {currency:"HKD"}),
+  sample(113, "合并资金样本", "银行", "储蓄卡", {currency:"EUR",included:false}),
+  sample(114, "隐藏资金样本", "银行", "储蓄卡", {currency:"HKD",visible:false}),
+  sample(115, "归档资金样本", "银行", "储蓄卡"),
+  sample(116, "港币样本", "银行", "储蓄卡", {currency:"HKD"}),
+  sample(117, "同币展示组样本", "银行", "储蓄卡", {currency:"EUR",included:false}),
+  sample(118, "同币展示组样本", "银行", "储蓄卡", {currency:"EUR",included:false}),
   sample(201, "组合样本", "信贷", "信用卡"),
   sample(261, "组合样本", "信贷", "信用卡", {currency:"USD",included:false}),
   sample(262, "组合样本", "信贷", "信用卡", {currency:"JPY"}),
@@ -69,23 +77,28 @@ const valuationAccounts = [
   sample(502, "隐藏缺报价", "借出", "借出", {visible:false,currency:"GBP"}),
 ];
 const valuationEvents = valuationAccounts.map((a,i) => ({...events[i], id:i+1, currency:a.currency,
-  postings:[[a.id,[12345,10001,100,0,-2000,-1234,10000,-300,400][i]]]}));
+  postings:[[a.id,[12345,10001,100,0,3125,2500,999,1,98765,2000,345,655,-2000,-1234,10000,-300,400][i]]]}));
 valuationEvents.push(
   {...events[0], id:90, date:"2026-02-17", postings:[[101,10000]]},
   {...events[0], id:91, book:2, postings:[[101,900]]},
 );
-const rates = {"USD/CNY":{"2026-02-01":"7.005","2026-02-17":"99"}, "CNY/JPY":{"2026-02-01":"20"}};
+const rates = {"USD/CNY":{"2026-02-01":"7.005","2026-02-17":"99"}, "HKD/CNY":{"2026-02-01":"0.92"},
+  "EUR/CNY":{"2026-02-01":"8"}, "CNY/JPY":{"2026-02-01":"20"}};
 const valuationState = {
   books:[{id:1,name:"合成甲"},{id:2,name:"合成乙"}], accounts:valuationAccounts, events:valuationEvents,
-  accountPresentationGroups:[[201,261,262]], settings:{rates,multiBookEnabled:true},
+  // Defensive UI fixture: even an existing group with duplicate currency
+  // codes must not need FX merely because it contains more than one member.
+  accountPresentationGroups:[[111,112,113],[117,118],[201,261,262]],
+  settings:{rates,multiBookEnabled:true,assetBooks:{1:{archivedAccounts:[115]}}},
 };
 const updatedRates = {...rates, "USD/CNY":{...rates["USD/CNY"],"2026-02-16":"8"}};
 const scenarios = {
   visual:state, recorded:valuationState,
   updated:{...valuationState, settings:{...valuationState.settings, rates:updatedRates}},
   throughFuture:{...valuationState, settings:{...valuationState.settings, rates:updatedRates,
-    assetBooks:{1:{throughToday:false}}}},
-  missing:{...valuationState, settings:{...valuationState.settings, rates:{"CNY/JPY":rates["CNY/JPY"]}}},
+    assetBooks:{1:{...valuationState.settings.assetBooks[1],throughToday:false}}}},
+  missing:{...valuationState, settings:{...valuationState.settings, rates:{"CNY/JPY":rates["CNY/JPY"],"HKD/CNY":rates["HKD/CNY"]}}},
+  zero:{...valuationState, events:[], settings:{...valuationState.settings,rates:{}}},
 };
 const summaries = JSON.parse(execFileSync(process.env.PYTHON || "python3", ["tests/test_currency_reference.py", "--asset-home-fixture"], {
   input:JSON.stringify(["2026-02-16", scenarios]), encoding:"utf8", env:{...process.env, PYTHONDONTWRITEBYTECODE:"1"},
@@ -230,7 +243,7 @@ try {
       await expect(rows(funds).first()).toContainText("[储蓄卡]");
       await expect(rows(funds).nth(3).locator(".asset-row-name")).toHaveText("示例资金 4 [保留]");
       await expect(hero.locator("strong")).toHaveText("¥ 2,345.07");
-      await expect(funds.locator(".asset-group-total")).toHaveText("CNY 445.73");
+      await expect(funds.locator(".asset-group-total")).toHaveText("余额：¥445.73");
       await expect(combined.getByRole("button",{name:/演示信用组合 (CNY|USD)详情/})).toHaveCount(2);
       await expect(rows(credit).nth(1)).toContainText("可用额度 ¥ 3,050.05");
       await expect(rows(credit).nth(1)).toContainText("4天后出账");
@@ -483,20 +496,61 @@ try {
       await page.reload();
       const balanceOf = (name, from = main) => from.locator(".row").filter({has:button(`${name}详情`)}).locator(".asset-row-balance");
       const yuan = balanceOf("人民币样本"), dollars = balanceOf("美元样本");
-      const missing = balanceOf("无汇率样本"), zero = balanceOf("零额样本");
+      const hkd = balanceOf("港币样本"), missing = balanceOf("无汇率样本"), zero = balanceOf("零额样本");
       const combo = rows(credit).filter({has:button("组合样本 USD详情")}).locator(".asset-row-balance");
       const subtotal = group => group.locator(phone ? ".asset-group-total" : "h2 small");
-      await expect(yuan).toHaveText("¥ 123.45");
-      await expect(dollars).toHaveText("¥ 700.57");
-      await expect(missing).toHaveText("缺少汇率");
-      await expect(zero).toHaveText("¥ 0.00");
+      const fundsHeading = funds.getByRole("heading");
+      const fundsTotal = subtotal(funds);
+      const fundsToggle = fundsHeading.getByRole("button");
+      const mergedFunds = rows(funds).filter({has:button("合并资金样本 HKD详情")});
+      const mergedBalance = mergedFunds.locator(".asset-row-balance");
+      const sameCurrencyRows = rows(funds).filter({has:button("同币展示组样本 EUR详情")});
+      const sameCurrencyTotal = sameCurrencyRows.locator(".asset-row-balance");
+      const expectFunds = async expected => {
+        await expect(fundsTotal).toHaveCount(1);
+        await fundsTotal.scrollIntoViewIfNeeded();
+        await expect(fundsTotal).toBeInViewport();
+        // Check the literal visible string and ensure it fits, not just DOM text.
+        await expect.poll(() => fundsTotal.innerText()).toBe(expected);
+        assert.equal((await fundsHeading.innerText()).replace(/^资金账户\s*\(\d+\)\s*/, ""), expected);
+        assert.ok(await fundsTotal.evaluate(el => el.scrollWidth <= el.clientWidth), "funds total is not clipped");
+        assert.ok((await fundsHeading.locator("[title]").evaluateAll(nodes => nodes.map(el => el.title)))
+          .every(title => title === expected));
+      };
+      await expect(hkd).toHaveText("HKD 20.00");
+      await expect(yuan).toHaveText("¥ 223.45"); // The original row includes the future posting; the subtotal cuts off today.
+      await expect(dollars).toHaveText("USD 100.01");
+      await expect(missing).toHaveText("EUR 1.00");
+      await expect(zero).toHaveText("KRW 0.00");
+      await expect(sameCurrencyTotal).toHaveText("EUR 10.00");
+      await expect(button("同币展示组样本 EUR详情", sameCurrencyRows)).toHaveCount(2);
+      await expect(mergedBalance).toHaveText("¥ 134.17"); // 31.25 CNY + 25 HKD × .92 + 9.99 EUR × 8.
       await expect(combo).toHaveText("¥ -101.44");
       await expect(subtotal(credit)).toContainText("CNY -20.00 · JPY 100.00");
-      await expect(subtotal(funds)).toContainText("CNY 123.45");
+      // 123.45 CNY + 100.01 USD × 7.005 (700.57 after rounding)
+      // + 31.25 CNY + 45 HKD × .92 + .01 hidden HKD × .92. Excluded
+      // EUR legs and archived CNY are not counted; the KRW leg is zero.
+      const recordedFunds = "余额：¥896.68";
+      await expectFunds(recordedFunds);
+      await expect(mergedFunds).toHaveCount(1);
+      await expect(button("合并资金样本 EUR详情", mergedFunds)).toBeVisible();
+      await expect(fundsToggle.locator("svg")).toBeVisible();
+      await expect(fundsToggle).toHaveAttribute("aria-expanded", "true");
+      await fundsTotal.tap();
+      await expect(fundsToggle).toHaveAttribute("aria-expanded", "false");
+      await expect(mergedFunds).toBeHidden();
+      await expectFunds(recordedFunds);
+      await fundsToggle.press("Enter");
+      await expect(fundsToggle).toHaveAttribute("aria-expanded", "true");
+      await expect(mergedFunds).toBeVisible();
+      await button("合并资金样本 HKD详情", mergedFunds).tap();
+      const detail = main.locator(".account-flow");
+      await expect(detail.locator(".hero")).toContainText(/合并资金样本.*当前余额.*HKD/s);
+      await expect(detail.locator(".hero strong")).toHaveText("25.00");
+      if (phone) await button("返回资产",detail).tap();
 
       const detailUsd = button("组合样本 USD详情",credit);
       await detailUsd.tap();
-      const detail = main.locator(".account-flow");
       await expect(detail.locator(".hero")).toContainText(/组合样本.*当前余额.*USD/s);
       await expect(detail.locator(".hero strong")).toHaveText("-12.34");
       await expect(detail.getByText("余额 -12.34 USD",{exact:true})).toBeVisible();
@@ -508,18 +562,35 @@ try {
       await button("查看隐藏账户",menu).tap();
       await page.keyboard.press("Escape");
       const hiddenDollar = balanceOf("隐藏美元");
-      await expect(hiddenDollar).toHaveText("¥ -21.02");
-      await expect(balanceOf("隐藏缺报价")).toHaveText("缺少汇率");
+      await expect(hiddenDollar).toHaveText("USD -3.00");
+      await expect(balanceOf("隐藏缺报价")).toHaveText("GBP 4.00");
+      await loans.nth(1).tap();
+      await expect(button("隐藏缺报价 · GBP 4.00",main)).toBeVisible();
+      await loans.nth(1).tap();
       const eye = hero.getByRole("button",{name:/^(显示|遮蔽)金额$/});
       if (phone) {
         await eye.press("Shift+Enter");
         const hidden = page.getByRole("dialog",{name:"已隐藏资产",exact:true});
-        await expect(hidden.locator(".asset-row-balance")).toHaveText(["¥ -21.02","缺少汇率"]);
+        await expect(hidden.locator(".asset-row-balance")).toHaveText(["HKD 0.01","USD -3.00","GBP 4.00"]);
         await button("返回",hidden).tap();
       }
       await eye.tap();
-      for (const value of [yuan,dollars,missing,zero,combo,hiddenDollar]) await expect(value).toHaveText("••••");
+      for (const value of [yuan,dollars,hkd,missing,zero,combo,mergedBalance,sameCurrencyTotal,hiddenDollar]) await expect(value).toHaveText("••••");
+      if (phone) {
+        await eye.press("Shift+Enter");
+        const hidden = page.getByRole("dialog",{name:"已隐藏资产",exact:true});
+        await expect(hidden.locator(".asset-row-balance")).toHaveText(["••••","••••","••••"]);
+        await button("返回",hidden).tap();
+      }
+      await expectFunds("余额：••••");
+      assert.ok(!(await fundsHeading.evaluate(el => el.outerHTML)).includes("896.68"));
+      await fundsTotal.tap();
+      await expect(mergedFunds).toBeHidden();
+      await expectFunds("余额：••••");
       await eye.tap();
+      await expectFunds(recordedFunds);
+      await fundsToggle.press("Enter");
+      await expect(mergedFunds).toBeVisible();
 
       if (phone) await showMore();
       const selectCurrency = async code => {
@@ -529,9 +600,11 @@ try {
         await expect(picker).toHaveCount(0);
       };
       await selectCurrency("USD");
-      await expect(dollars).toHaveText("¥ 700.57");
+      await expect(dollars).toHaveText("USD 100.01");
+      await expect(hkd).toHaveText("HKD 20.00");
       await expect(combo).toHaveText("¥ -101.44");
-      await expect(subtotal(funds)).toContainText("USD 100.01");
+      await expect(mergedBalance).toHaveText("¥ 134.17");
+      await expectFunds(recordedFunds);
       await expect(subtotal(credit)).toContainText("CNY -20.00 · JPY 100.00");
       await expect(hero.locator("strong")).toHaveText(phone ? "USD 97.01" : "97.01");
 
@@ -546,34 +619,50 @@ try {
       };
       await selectCurrency("CNY");
       await expect.poll(() => !!oldRequest).toBe(true);
-      await expect(dollars).toHaveText("读取中");
+      await expect(dollars).toHaveText("USD 100.01");
+      await expect(combo).toHaveText("读取中");
+      await expectFunds("余额：读取中");
       const refresh = async next => {
         scenario = next;
         revision++;
         await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
       };
       await refresh("updated");
-      await expect(dollars).toHaveText("¥ 800.08");
       await expect(combo).toHaveText("¥ -113.72");
       const staleResponse = page.waitForResponse(response => response.request() === oldRequest, {timeout:5000});
       oldSummary.release();
       await (await staleResponse).finished();
       await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
-      await expect(dollars).toHaveText("¥ 800.08");
-      await expect(yuan).toHaveText("¥ 123.45");
+      await expect(dollars).toHaveText("USD 100.01");
+      await expect(yuan).toHaveText("¥ 223.45");
+      await expectFunds("余额：¥996.19");
       await refresh("throughFuture");
       await expect(yuan).toHaveText("¥ 223.45");
-      await expect(dollars).toHaveText("¥ 800.08");
+      await expect(dollars).toHaveText("USD 100.01");
+      await expectFunds("余额：¥1,096.19");
       await refresh("missing");
       await expect(combo).toHaveText("缺少汇率");
-      await expect(dollars).toHaveText("缺少汇率");
-      await expect(zero).toHaveText("¥ 0.00");
+      await expect(mergedBalance).toHaveText("缺少汇率");
+      await expect(dollars).toHaveText("USD 100.01");
+      await expect(missing).toHaveText("EUR 1.00");
+      await expect(sameCurrencyTotal).toHaveText("EUR 10.00");
+      await expect(zero).toHaveText("KRW 0.00");
+      await expectFunds("余额：缺少汇率");
+      await refresh("zero");
+      await expect(yuan).toHaveText("¥ 0.00");
+      await expect(hkd).toHaveText("HKD 0.00");
+      await expect(mergedBalance).toHaveText("¥ 0.00");
+      await expectFunds("余额：¥0.00");
       interceptSummary = route => route.fulfill({status:503,json:{error:"合成接口失败"}});
       await refresh("recorded");
-      for (const value of [yuan,dollars,missing,zero,combo,hiddenDollar]) await expect(value).toHaveText("余额不可用");
+      for (const value of [combo,mergedBalance]) await expect(value).toHaveText("余额不可用");
+      await expect(hkd).toHaveText("HKD 20.00");
+      await expect(dollars).toHaveText("USD 100.01");
+      await expect(hiddenDollar).toHaveText("USD -3.00");
+      await expectFunds("余额：不可用");
       interceptSummary = undefined;
       await refresh("recorded");
-      await expect(dollars).toHaveText("¥ 700.57");
+      await expect(combo).toHaveText("¥ -101.44");
 
       const bookState = latch();
       let bookRequested = false;
@@ -592,8 +681,9 @@ try {
       await expect(yuan).toHaveText("读取中");
       bookState.release();
       await expect(yuan).toHaveText("¥ 9.00");
-      await expect(dollars).toHaveText("¥ 0.00");
-      console.log(`${width}×${height}: verified CNY rows, FX refresh/cutoff, missing/zero, masking, details and stale responses`);
+      await expect(dollars).toHaveText("USD 0.00");
+      await expectFunds("余额：¥9.00");
+      console.log(`${width}×${height}: exact CNY funds header, native single-currency rows, converted multi-currency rows, collapse, masking, FX update/cutoff, missing/zero and stale responses`);
     }
     assert.deepEqual(denied, []);
     assert.deepEqual(errors, []);

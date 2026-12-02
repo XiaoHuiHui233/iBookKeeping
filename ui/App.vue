@@ -848,11 +848,14 @@ function showAssetPanel(panel: "groups" | "archive") {
 const folderName = ref("");
 const folderDialog = ref<HTMLDialogElement>();
 const organizing = ref(false);
+const fundsSection = "资金账户";
+const wideFundsCollapsed = ref(false);
 watch([route, book, profileId], () => {
   assetPanel.value = "";
   assetDetailOrigin = undefined;
   folderDialog.value?.close();
   folderName.value = "";
+  wideFundsCollapsed.value = false;
 });
 const archivedIds = computed(() => new Set<number>(prefs.value.archivedAccounts ?? []));
 const folders = computed<Record<string, number[]>>(() => prefs.value.folders ?? {});
@@ -904,6 +907,13 @@ const assetRows = computed(() => {
   return sections;
 });
 function sectionSubtotal(section: string) {
+  if (section === fundsSection) {
+    // Use the subtotal's account scope, independent of display currency or
+    // collapsed/hidden presentation rows. Each ledger account is valued once.
+    const members = listedAccounts.value.filter(a => a.included && groupFor(a) === section);
+    const balance = cnyAssetBalance(members);
+    return `余额：${typeof balance === "bigint" ? yuanSymbol.value + formatCnyCents(balance) : balance}`;
+  }
   if (assetRows.value.get(section)?.some(row => row.members.length > 1)) {
     const totals = new Map<string, number>();
     for (const a of listedAccounts.value) {
@@ -926,23 +936,38 @@ function assetMoney(amount: number, code: string) {
   return hidden.value ? formatted : `${code === "CNY" ? describe(code).symbol : code} ${formatted}`;
 }
 const yuanSymbol = computed(() => describe("CNY").symbol);
-function assetRowBalance(members: Row[]) {
+function cnyAssetBalance(members: Row[]) {
   if (hidden.value) return "••••";
-  if (!valuation.value || !hasActiveBookState.value) return valuationFailed.value ? "余额不可用" : "读取中";
+  if (!valuation.value || !hasActiveBookState.value) return valuationFailed.value ? "不可用" : "读取中";
   let cents = 0n;
   for (const member of members) {
     const value = valuation.value.balancesCny?.[member.id];
     if (value === null) return "缺少汇率";
-    if (typeof value !== "string" || !/^-?\d+$/.test(value)) return "余额不可用";
+    if (typeof value !== "string" || !/^-?\d+$/.test(value)) return "不可用";
     cents += BigInt(value);
   }
+  return cents;
+}
+function formatCnyCents(cents: bigint) {
   // Apply the display preference to the exact sum of individually valued cents.
   const digits = personal.value.minimumDecimals;
   const step = 10n ** BigInt(Math.max(0, 2 - digits));
   const rounded = ((cents < 0n ? -cents : cents) + step / 2n) / step * step;
   const whole = (rounded / 100n).toLocaleString("zh-CN", {useGrouping: personal.value.groupThousands});
   const fraction = String(rounded % 100n).padStart(2, "0").slice(0, digits).padEnd(digits, "0");
-  return `${yuanSymbol.value} ${cents < 0n && rounded ? "-" : ""}${whole}${digits ? "." + fraction : ""}`;
+  return `${cents < 0n && rounded ? "-" : ""}${whole}${digits ? "." + fraction : ""}`;
+}
+function assetRowBalance(members: Row[]) {
+  if (hidden.value) return "••••";
+  const first = members[0];
+  if (!first || !hasActiveBookState.value) return "读取中";
+  // A row only needs FX if its confirmed presentation group contains
+  // different currencies. Native balances must remain usable without FX.
+  if (members.every(member => member.currency === first.currency))
+    return assetMoney(members.reduce((sum, member) => sum + member.balance, 0), first.currency);
+  const balance = cnyAssetBalance(members);
+  return typeof balance === "bigint" ? `${yuanSymbol.value} ${formatCnyCents(balance)}`
+    : balance === "不可用" ? "余额不可用" : balance;
 }
 const assetValuationText = computed(() => accounts.value.some(a => a.currency !== currency.value)
   ? `全账户估值 · ${currency.value} · ${valuation.value?.missing?.length
@@ -1805,12 +1830,21 @@ window.addEventListener("keydown", (e) => {
         <template v-else><section
           class="asset-account-group" :key="k" v-for="k in orderedGroups"
         >
-          <h2>
+          <h2 v-if="k === fundsSection">
+            <button type="button" class="asset-wide-funds-toggle" :aria-expanded="!wideFundsCollapsed"
+              @click="wideFundsCollapsed = !wideFundsCollapsed">
+              <span>{{ k }} ({{ assetRows.get(k)?.length ?? 0 }})</span>
+              <small class="asset-group-total">{{ sectionSubtotal(k) }}</small>
+              <Icon name="down" :size="14" />
+            </button>
+          </h2>
+          <h2 v-else>
             {{ k }} <span v-if="tablet">({{ assetRows.get(k)?.length }})</span>
             <small>纳入小计 {{ sectionSubtotal(k) }}</small>
           </h2>
           <div
             class="row"
+            v-show="k !== fundsSection || !wideFundsCollapsed"
             v-for="{ first: a, members } in assetRows.get(k)" :key="a.id"
           >
             <AccountBadge :account="a" />

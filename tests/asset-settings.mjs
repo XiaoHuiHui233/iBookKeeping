@@ -209,7 +209,7 @@ try {
     await expect(rows).toHaveCount(3);
     const singles = rows.filter({ has: button("Sample详情") });
     await expect(singles).toHaveCount(2);
-    await expect(singles.locator(".asset-row-balance")).toHaveText(["¥ 7.77", "¥ 2.23"]);
+    await expect(singles.locator(".asset-row-balance")).toHaveText(["USD 1.11", "¥ 2.23"]);
     await expect(rows.first().locator(".asset-row-balance")).toHaveText("¥ 143.16");
     await expect(rows.first().locator(width === 393 ? ".asset-row-name" : "strong")).toHaveText("Sample");
     await expect(rows.first().locator(".account-badge")).toHaveCount(1);
