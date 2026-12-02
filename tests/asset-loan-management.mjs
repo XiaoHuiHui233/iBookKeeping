@@ -52,8 +52,12 @@ globalThis.matchMedia = query => ({ matches: query === '(max-width: 600px)', add
 const { outputFiles } = await build({
   stdin: { resolveDir: process.cwd(), contents: `
     export {default as LoanManagement} from './ui/LoanManagement.vue';
+    export {default as AssetSettings} from './ui/AssetSettings.vue';
     export {default as App} from './ui/App.vue';
     export {phone} from './ui/appearance';
+    export {accountGroup, groups, preferences} from './ui/assetPreferences';
+    export {accountGroups} from './ui/accountTemplates';
+    export {s} from './ui/store';
   ` }, bundle: true, write: false,
   platform: 'node', format: 'cjs', external: ['vue', 'maplibre-gl/*'], loader: { '.svg': 'text', '.css': 'empty' },
   plugins: [{
@@ -67,13 +71,14 @@ const { outputFiles } = await build({
 });
 const bundle = { exports: {} };
 new Function('module', 'exports', 'require', outputFiles[0].text)(bundle, bundle.exports, createRequire(import.meta.url));
-const { LoanManagement, App, phone } = bundle.exports;
+const { LoanManagement, App, AssetSettings, phone, accountGroup, groups, preferences, accountGroups, s } = bundle.exports;
 
 function node(tag, text = '') {
   return markRaw({ tag, text, props: {}, children: [], style: {}, classList: { add() {}, remove() {} },
     get options() { return this.children.filter(child => child.tag === 'option'); },
     ownerDocument: document, getRootNode() { return document; },
     focus() { document.activeElement = this; }, scrollTo() {}, addEventListener() {}, removeEventListener() {},
+    showModal() { this.open = true; }, close() { this.open = false; },
     getBoundingClientRect() { return { bottom: 0 }; },
     closest(tag) { for (let at = this; at; at = at.parent) if (at.tag === tag) return at; },
     querySelector(selector) {
@@ -107,6 +112,48 @@ const renderer = createRenderer({
 const flatten = el => [el, ...el.children.flatMap(flatten)];
 const text = el => (typeof el.text === 'string' && el.tag !== 'comment' ? el.text : '') + el.children.map(text).join('');
 const a = (id, kind, name, extra) => ({ id, kind, name, currency: 'CNY', balance: id * 10, visible: true, ...extra });
+
+const badge = label => ({ type: 'preset', label });
+const classificationCases = [
+  ['资金账户', '银行', { subtype: '借记卡' }],
+  ['资金账户', '其他', { importedBadge: badge('公积金') }],
+  ['资金账户', '钱包', { subtype: '现金钱包', currency: 'HKD', balance: -123 }],
+  ['资金账户', '日常账户', { subtype: '微信零钱通' }],
+  ['信用账户', '借入', { importedBadge: badge('蚂蚁花呗'), balance: 123 }],
+  ['信用账户', '信贷', { subtype: '贷记卡', balance: 123 }],
+  ['信用账户', '借入', { importedBadge: badge('其他信用') }],
+  ['信用账户', '房贷', {}],
+  ['信用账户', '借入', { subtype: '公积金房贷' }],
+  ['充值账户', '交通卡', { subtype: '公交卡' }],
+  ['充值账户', '其他', { importedBadge: badge('话费') }],
+  ['充值账户', '其他', { subtype: '商城储值卡' }],
+  ['理财账户', '投资', { importedBadge: badge('股票') }],
+  ['理财账户', '其他', { subtype: '券商' }],
+];
+
+test('iCost classification uses structured types regardless of signs, currencies and inclusion', () => {
+  assert.deepEqual(groups.slice(0, 4), ['资金账户', '信用账户', '充值账户', '理财账户']);
+  for (const [expected, kind, fields] of classificationCases) {
+    const account = a(9001, kind, '同名样本', fields);
+    for (const variant of [account, { ...account, visible: false, included: false },
+      { ...account, currency: 'JPY', balance: -account.balance }]) {
+      Object.freeze(variant);
+      assert.equal(accountGroup(variant), expected, `${kind}/${fields.subtype ?? fields.importedBadge?.label ?? ''}`);
+    }
+  }
+});
+
+test('creation presets agree with the default list and unknown imports are not classified by name', () => {
+  for (const { title, items } of accountGroups)
+    for (const { kind, name } of items)
+      assert.equal(accountGroup({ kind, subtype: name }), title, name);
+  assert.equal(accountGroup({ kind: '其他', name: '话费', importedBadge: { type: 'bank', label: '话费' } }), '其他');
+  assert.equal(accountGroup({ kind: '借入', name: '公积金房贷', importedBadge: badge('借入') }), '应付账户');
+  assert.equal(accountGroup({ kind: '银行', subtype: '储蓄卡', importedBadge: badge('公积金房贷') }), '资金账户');
+  assert.equal(accountGroup({ kind: '银行', subtype: '未识别', importedBadge: badge('贷款') }), '资金账户');
+  assert.equal(accountGroup({ kind: '信贷', importedBadge: badge('公积金') }), '信用账户');
+  assert.equal(accountGroup({ kind: '其他', importedBadge: badge('其他应付') }), '其他');
+});
 function mount(path, overrides = {}) {
   const writes = [], add = [], nav = [];
   let backs = 0;
@@ -286,5 +333,114 @@ test('phone asset entries navigate independently and back restores the actual ho
     assert.ok(find('button', '借入管理'));
     assert.equal(find('button', '借入样本详情'), undefined);
     assert.equal(find('button', '借出样本详情'), undefined);
+  } finally { app.unmount(); phone.value = true; }
+});
+
+test('assets and hidden assets share classification and keep the book’s explicit groups and order', async () => {
+  index = 0;
+  stack = [point('#assets', null)];
+  location.hash = '#assets';
+  const active = classificationCases.map(([, kind, fields], i) => a(i + 1, kind, `样本${i + 1}`, {included:true, ...fields}));
+  const hidden = active.map(account => ({...account, id: account.id + 100, visible:false, included:false}));
+  const linkedMortgage = a(40, '借入', '计划对应样本', {included:true});
+  const personalLoan = a(41, '借入', '往来样本', {included:true});
+  const archived = a(42, '其他', '归档充值样本', {subtype:'商城储值卡'});
+  const combined = a(43, '钱包', active[2].name, {subtype:'现金钱包', currency:'USD', included:true});
+  const standalone = a(44, '钱包', '港币零钱样本', {subtype:'现金钱包', currency:'HKD', included:true});
+  const archivedLoan = a(45, '借入', '已归档往来', {included:true});
+  const accounts = [...active, ...hidden, linkedMortgage, personalLoan, archived, combined, standalone, archivedLoan];
+  const saved = { groups: ['理财账户', '充值账户', '资金账户', '信用账户'], folders: { 自定义组: [2, 102] }, archivedAccounts:[42,45], loansOnAssetHome:false };
+  const fx = Object.fromEntries(accounts.map(({id}) => [id, '100']));
+  const native = Object.fromEntries(accounts.map(({id}) => [id, 200]));
+
+  globalThis.fetch = async (url, options) => {
+    const endpoint = url.split('?')[0].split('/').at(-1);
+    const responses = {
+      session: {user:'fixture', profileId:19}, 'state-version':{version:'7'},
+      state: {books:[{id:7, name:'分类样本'}], accounts, events:[], accountPresentationGroups:[[3,43]],
+        mortgages:[{book:7, liability:40, currency:'CNY', remaining:500, original:1000}], settings:{assetBooks:{7:saved}}},
+      assetSummary: {balances:native, balancesCny:fx}, credit:{},
+    };
+    assert.ok(endpoint in responses, `unexpected request: ${options.method} ${url}`);
+    return {ok:true, json:async () => structuredClone(responses[endpoint])};
+  };
+  const root = node('root'), app = renderer.createApp(App);
+  const byClass = (el, cls) => flatten(el).filter(n => typeof n.props.class === 'string' && n.props.class.split(' ').includes(cls));
+  const groupNames = (items, label) => items.map(item => text(byClass(item, label)[0]).replace(/\s*\(\d+\)$/, ''));
+  const loanEntry = kind => flatten(root).find(el => el.props['aria-label'] === `${kind}管理`);
+  const loanAmount = kind => text(byClass(loanEntry(kind), 'asset-loan-amount')[0]);
+  function verifyRows(sections, names, rowClass) {
+    for (const [i, [expected]] of classificationCases.entries()) {
+      const section = sections[names.indexOf(i === 1 ? '自定义组' : expected)];
+      assert.equal(byClass(section, rowClass).filter(row => text(row) === active[i].name).length, 1, active[i].name);
+    }
+  }
+  const settle = async () => { await new Promise(resolve => setImmediate(resolve)); await nextTick(); };
+  try {
+    app.mount(root);
+    await settle();
+    const home = byClass(root, 'asset-phone-group');
+    const homeNames = groupNames(home, 'asset-group-label');
+    assert.deepEqual(homeNames, [...saved.groups, '自定义组']);
+    verifyRows(home, homeNames, 'asset-row-name');
+    const funds = home[homeNames.indexOf('资金账户')];
+    assert.match(text(byClass(funds, 'asset-group-total')[0]), /^余额：¥/);
+    assert.ok(byClass(funds, 'asset-row-balance').some(row => /^HKD/.test(text(row))));
+    assert.ok(byClass(funds, 'asset-row-balance').some(row => /^¥ 2(?:\.00)?$/.test(text(row))));
+    assert.match(text(home[homeNames.indexOf('信用账户')]), /计划对应样本\[房贷\]/);
+    assert.match(text(home[homeNames.indexOf('自定义组')]), /样本2\[公积金\]/);
+    assert.doesNotMatch(text(root), /归档充值样本|往来样本/);
+    const eye = flatten(root).find(el => el.props['aria-keyshortcuts'] === 'Shift+Enter');
+    eye.props.onKeydown({key:'Enter', shiftKey:true, preventDefault() {}});
+    await settle();
+    const hiddenGroups = byClass(root, 'hidden-asset-group');
+    const hiddenNames = groupNames(hiddenGroups, 'hidden-group-name');
+    assert.deepEqual(hiddenNames, [...saved.groups, '自定义组']);
+    verifyRows(hiddenGroups, hiddenNames, 'hidden-asset-name');
+    assert.match(text(hiddenGroups[hiddenNames.indexOf('自定义组')]), /样本2不计入\[公积金\]/);
+    assert.match(text(hiddenGroups[hiddenNames.indexOf('信用账户')]), /\[蚂蚁花呗\]/);
+    history.back();
+    await settle();
+    assert.match(loanAmount('借入'), /^¥ 2(?:\.00)?$/);
+    loanEntry('借入').props.onClick();
+    await settle();
+    const loanDetails = byClass(root, 'loan-row-content').filter(el => el.tag === 'button');
+    assert.deepEqual(loanDetails.map(el => el.props['aria-label']), ['往来样本详情']);
+    assert.deepEqual(preferences(7).groups.slice(0, 4), saved.groups);
+    for (const panel of ['groups', 'income']) {
+      const settingsRoot = node('root');
+      const settingsApp = renderer.createApp({render: () => h(AssetSettings, {owner:19, masked:false, panel})});
+      settingsApp.mount(settingsRoot);
+      try {
+        await settle();
+        const labels = byClass(settingsRoot, 'name').map(text);
+        if (panel === 'groups') assert.deepEqual(labels, [...saved.groups, '应收账户', '应付账户']);
+        else assert.ok(labels.includes('样本2公积金'), 'picker shows the reviewed import type');
+      } finally { settingsApp.unmount(); }
+    }
+    assert.deepEqual(JSON.parse(JSON.stringify(s.accounts)), accounts);
+    assert.deepEqual(JSON.parse(JSON.stringify(s.settings.assetBooks[7])), saved);
+
+    // An empty personal-loan book still has credit and mortgage accounts.
+    // Other books, a placeholder, signs, labels and names cannot fill it.
+    history.back();
+    s.accounts = [linkedMortgage, a(6, '信贷', '借入', {subtype:'信用卡', included:true, tags:['借入']}),
+      a(8, '房贷', '借出', {included:true}), a(41, '借出', '其他账本', {assetBook:8, included:true}),
+      a(42, '借入', '占位', {placeholder:true, included:true})];
+    await settle();
+    for (const kind of ['借入', '借出']) {
+      assert.match(loanAmount(kind), /^¥ 0(?:\.00)?$/);
+      loanEntry(kind).props.onClick();
+      await settle();
+      assert.deepEqual(byClass(root, 'loan-row-content'), []);
+      assert.deepEqual(byClass(root, 'loan-empty').map(text), ['暂无数据']);
+      history.back();
+      await settle();
+    }
+    phone.value = false;
+    await settle();
+    loanEntry('借入').props.onClick();
+    await settle();
+    assert.ok(flatten(root).some(el => el.tag === 'p' && text(el) === '暂无数据'));
   } finally { app.unmount(); phone.value = true; }
 });

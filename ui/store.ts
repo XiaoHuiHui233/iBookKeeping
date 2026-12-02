@@ -19,6 +19,7 @@ interface State {
   events: Row[];
   rules: Row[];
   installments: Row[];
+  mortgages?: Row[];
   historicalInstallments?: {book: number; cards: Row[]};
   claims: Row[];
   savings: Row[];

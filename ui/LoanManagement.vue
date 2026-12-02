@@ -2,6 +2,7 @@
 import { computed, nextTick, ref, watch } from "vue";
 import AccountBadge from "./AccountBadge.vue";
 import Icon from "./Icon.vue";
+import { isPersonalLoan } from "./assetPreferences";
 import { loanAccounts, loanEditorSeed, loanKinds, loanRoute, reorderLoanAccounts, type LoanKind, type LoanPage } from "./assetLoans";
 import type { Row } from "./store";
 
@@ -23,9 +24,9 @@ const emit = defineEmits<{
   add: [seed: ReturnType<typeof loanEditorSeed>];
 }>();
 const activeRows = computed(() => props.active
-  ? loanAccounts(props.accounts, props.ownerBook, props.page.kind, props.archivedIds) : []);
+  ? loanAccounts(props.accounts, props.ownerBook, props.page.kind, props.archivedIds).filter(isPersonalLoan) : []);
 const rows = computed(() => props.page.panel === "archive" && props.active
-  ? loanAccounts(props.accounts, props.ownerBook, props.page.kind, props.archivedIds, true) : activeRows.value);
+  ? loanAccounts(props.accounts, props.ownerBook, props.page.kind, props.archivedIds, true).filter(isPersonalLoan) : activeRows.value);
 const selected = computed(() => {
   const page = props.page;
   return page.panel === "detail" ? activeRows.value.find(a => a.id === page.accountId) : undefined;

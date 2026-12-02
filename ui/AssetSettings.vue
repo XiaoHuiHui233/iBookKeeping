@@ -4,6 +4,7 @@ import { computed, ref, watch, nextTick } from "vue";
 import { api, book, month, fmt, write, type Row } from "./store";
 import {
   accountGroup,
+  accountType,
   bookAccounts,
   groups,
   preferences,
@@ -123,7 +124,7 @@ watch(
   { immediate: true },
 );
 const visibleGroups = computed(() => {
-  const existing = new Set(bookAccounts(book.value).map(a => accountGroup(a.kind)));
+  const existing = new Set(bookAccounts(book.value).map(accountGroup));
   return prefs.value.groups.filter((name: string) =>
     prefs.value.loans || existing.has(name) || !["应收账户", "应付账户"].includes(name)
   );
@@ -277,7 +278,7 @@ function drop(e: PointerEvent, from: number) {
           <AccountBadge v-if="!groupSort" :account="a" />
           <span class="name"
             >{{ a.name
-            }}<small v-if="!groupSort">{{ a.subtype || a.kind }}</small></span
+            }}<small v-if="!groupSort">{{ accountType(a) }}</small></span
           >
           <span v-if="sheet && prefs[panel] === a.id" aria-hidden="true">✓</span>
           <span class="amount" v-if="!groupSort"

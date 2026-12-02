@@ -6,7 +6,7 @@ import SavingForm from "./SavingForm.vue";
 import { fmt as currencyAmount } from "./store";
 import { archiveCards, archiveKinds, archivePeriods, chineseDate, type ArchiveCard } from "./savingTitles";
 import { describe } from "./currencyCatalog";
-import { accountGroup, bookAccounts, preferences, groups as assetGroups, billVisible} from "./assetPreferences";
+import { accountGroup, accountType, bookAccounts, preferences, groups as assetGroups, billVisible, isPersonalLoan } from "./assetPreferences";
 import { defineAsyncComponent } from "vue";
 const BillMap = defineAsyncComponent(() => import("./BillMap.vue"));
 import LocationSettings from "./LocationSettings.vue";
@@ -918,6 +918,8 @@ watch([assetHomeRoute, book, profileId], () => {
 const archivedIds = computed(() => new Set<number>(prefs.value.archivedAccounts ?? []));
 const folders = computed<Record<string, number[]>>(() => prefs.value.folders ?? {});
 const listedAccounts = computed(() => accounts.value.filter(a => !archivedIds.value.has(a.id)));
+const inlineLoanRows = computed(() => listedAccounts.value.filter(a =>
+  a.kind === loanKind.value && isPersonalLoan(a) && (a.visible || showHidden.value)));
 const hiddenAssetAccounts = computed(() => listedAccounts.value.filter(a => !a.visible));
 const hiddenAssetNativeBalances = computed(() => {
   const cutoff = prefs.value.enabled && prefs.value.throughToday ? today() : undefined;
@@ -941,7 +943,7 @@ async function organize(operation: string, account?: number, name?: string | nul
   finally { organizing.value = false; }
 }
 function groupFor(account: Row) {
-  return folderFor(account.id) ?? accountGroup(account.kind);
+  return folderFor(account.id) ?? accountGroup(account);
 }
 function orderedGroupNames(rows: Row[]) {
   const shown = new Set(rows.map(groupFor));
@@ -950,7 +952,7 @@ function orderedGroupNames(rows: Row[]) {
 }
 const loansOnAssetHome = computed(() => prefs.value.loansOnAssetHome !== false);
 const orderedGroups = computed(() => orderedGroupNames(listedAccounts.value.filter(a =>
-  loanAccountOnHome(a, !prefs.value.enabled || loansOnAssetHome.value) && (a.visible || showHidden.value))));
+  loanAccountOnHome(a, !prefs.value.enabled || loansOnAssetHome.value, isPersonalLoan) && (a.visible || showHidden.value))));
 const assetRows = computed(() => {
   const membership = new Map<number, number>();
   for (const group of s.accountPresentationGroups ?? [])
@@ -964,7 +966,7 @@ const assetRows = computed(() => {
     const group = membership.get(a.id);
     // Later edits can move members independently, including into a folder
     // whose name matches the default section.
-    const key = JSON.stringify([group, folderFor(a.id), !!a.visible, a.assetBook, a.kind, a.name]);
+    const key = JSON.stringify([group, section, folderFor(a.id), !!a.visible, a.assetBook, a.kind, a.name, isPersonalLoan(a)]);
     const existing = group === undefined ? undefined : merged.get(key);
     if (existing) existing.push(a);
     else {
@@ -978,7 +980,7 @@ const assetRows = computed(() => {
 const shownAssetRows = computed(() => {
   if (!prefs.value.enabled || loansOnAssetHome.value) return assetRows.value;
   return new Map([...assetRows.value].map(([name, rows]) =>
-    [name, rows.filter(row => loanAccountOnHome(row.first, false))]));
+    [name, rows.filter(row => loanAccountOnHome(row.first, false, isPersonalLoan))]));
 });
 function sectionSubtotal(section: string) {
   if (section === fundsSection) {
@@ -1003,7 +1005,10 @@ function sectionSubtotal(section: string) {
   return currency.value + " " + display(total);
 }
 function loanTotal(kind: string) {
-  return included.value.filter(a => a.kind === kind).reduce((sum, a) => sum + Math.abs(a.balance), 0);
+  // Like the active management list, do not include archived accounts.
+  // Keep the existing valuation cutoff, currency and inclusion preference.
+  return included.value.filter(a => a.kind === kind && !archivedIds.value.has(a.id) && isPersonalLoan(a))
+    .reduce((sum, a) => sum + Math.abs(a.balance), 0);
 }
 function assetMoney(amount: number, code: string) {
   const formatted = display(amount, code);
@@ -1881,7 +1886,7 @@ window.addEventListener("keydown", (e) => {
               <h3>{{ group }}</h3>
               <div class="row" v-for="a in listedAccounts.filter(account => groupFor(account) === group)" :key="a.id">
                 <label>{{ a.name }} · {{ a.currency }}<select :value="folderFor(a.id) ?? ''" :disabled="organizing" @change="organize('move', a.id, ($event.target as HTMLSelectElement).value || null)">
-                  <option value="">{{ accountGroup(a.kind) }}</option>
+                  <option value="">{{ accountGroup(a) }}</option>
                   <option v-for="(_,name) in folders" :key="name">{{ name }}</option>
                 </select></label>
                 <button :disabled="organizing" @click="organize('archive', a.id)">归档</button>
@@ -1936,12 +1941,13 @@ window.addEventListener("keydown", (e) => {
         </div>
         <section v-if="!phoneAssetHome && prefs.enabled && prefs.loans && loanKind">
           <h2>{{ loanKind }}管理</h2>
-          <button v-for="a in listedAccounts.filter(a=>a.kind===loanKind && (a.visible || showHidden))" :key="a.id" @click="open('editAccount',{...a})">{{ a.name }} · {{ assetRowBalance([a]) }}</button>
+          <p v-if="!inlineLoanRows.length" role="status">暂无数据</p>
+          <button v-for="a in inlineLoanRows" :key="a.id" @click="open('editAccount',{...a})">{{ a.name }} · {{ assetRowBalance([a]) }}</button>
           <button @click="open('account',{kind:loanKind,loan:true})">新增{{ loanKind }}账户</button>
         </section>
         <MobileAssetGroups v-if="phoneAssetHome" :key="profileId+'/'+book"
           :names="orderedGroups" :rows="shownAssetRows" :subtotal="sectionSubtotal" :money="assetMoney" :balance="assetRowBalance"
-          :credit="credit" :as-of="today()" @open="openPhoneAssetDetail"
+          :credit="credit" :as-of="today()" :type-for="accountType" @open="openPhoneAssetDetail"
           @adjust="a=>open('adjust',{account:a.id,assetScope:true})" />
         <template v-else><section
           class="asset-account-group" :key="k" v-for="k in orderedGroups"
@@ -2033,9 +2039,9 @@ window.addEventListener("keydown", (e) => {
           </header>
           <HiddenAssetsList v-if="hiddenAssetsOpen"
             :key="profileId+'/'+book" :accounts="hiddenAssetAccounts" :groups="s.accountPresentationGroups ?? []"
-            :order="prefs.enabled ? prefs.groups : assetGroups" :subtotal="hiddenAssetSubtotal"
+            :order="prefs.enabled ? prefs.groups : assetGroups" :group-for="groupFor" :type-for="accountType" :subtotal="hiddenAssetSubtotal"
             :balance="hiddenAssetBalance" :money="hiddenAssetMoney" :credit="credit" :as-of="today()"
-            :mortgages="((s as Row).mortgages ?? []).filter((m: Row) => m.book === book)" />
+            :mortgages="(s.mortgages ?? []).filter(m => m.book === book)" />
         </dialog></template
       >
       <template v-else-if="route === 'savings'"

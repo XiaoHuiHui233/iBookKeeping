@@ -1,12 +1,21 @@
 import { computed } from "vue";
-import { accountGroups } from "./accountTemplates";
+import { accountClassification, accountGroups } from "./accountTemplates";
 import { iconForAccount } from "./iconTokens";
 import { s, type Row } from "./store";
 
 export const groups = accountGroups.map(group => group.title);
-export function accountGroup(kind: string) {
-  if (kind === "日常账户") return "资金账户";
-  return accountGroups.find(group => group.items.some(item => item.kind === kind))?.title ?? kind;
+const mortgageLiabilities = computed(() => new Set<number>(s.mortgages?.map(m => m.liability)));
+function classification(account: Row) {
+  return accountClassification(account, mortgageLiabilities.value.has(account.id));
+}
+export function accountGroup(account: Row) {
+  return classification(account).group;
+}
+export function accountType(account: Row) {
+  return classification(account).type;
+}
+export function isPersonalLoan(account: Row) {
+  return account.kind === "借出" || (account.kind === "借入" && accountGroup(account) !== "信用账户");
 }
 export const switches: Record<string, string> = {
   enabled: "开启资产",

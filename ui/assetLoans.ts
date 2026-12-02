@@ -29,8 +29,9 @@ export function loanAccounts<T extends ScopedAccount>(accounts: readonly T[], bo
     (a.assetBook == null || a.assetBook === book) && archivedIds.has(a.id) === archived);
 }
 
-export function loanAccountOnHome(a: Pick<ScopedAccount, "kind">, showLoans: boolean) {
-  return showLoans || !isLoanKind(a.kind);
+export function loanAccountOnHome<T extends Pick<ScopedAccount, "kind">>(a: T, showLoans: boolean,
+    managed: (account: T) => boolean = account => isLoanKind(account.kind)) {
+  return showLoans || !managed(a);
 }
 
 // Reorder this segment's slots in the native account order. Accounts from

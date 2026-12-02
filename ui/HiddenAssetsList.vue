@@ -3,13 +3,14 @@ import { computed, ref, useId } from "vue";
 import AccountBadge from "./AccountBadge.vue";
 import Icon from "./Icon.vue";
 import { accountGroup } from "./assetPreferences";
-import { accountGroups } from "./accountTemplates";
 import type { Row } from "./store";
 
 const props = defineProps<{
   accounts: Row[];
   groups: number[][];
   order: string[];
+  groupFor: (account: Row) => string;
+  typeFor: (account: Row) => string;
   subtotal: (members: Row[]) => string;
   balance: (members: Row[]) => string;
   money: (amount: number, currency: string) => string;
@@ -23,26 +24,13 @@ const toggle = (name: string) => {
   if (collapsed.value.has(name)) collapsed.value.delete(name);
   else collapsed.value.add(name);
 };
-const presets = new Map(accountGroups.flatMap(group => group.items.map(item => [item.name, item] as const)));
-const importedPreset = (a: Row) => a.importedBadge?.type === "preset" ? presets.get(a.importedBadge.label) : undefined;
-const typeFor = (a: Row) => a.subtype || importedPreset(a)?.name || a.kind;
-function sectionFor(a: Row) {
-  // Original imports retain their broad ledger kind. Use only the reviewed
-  // preset (when present), not a substring of the owner's account name.
-  if (a.kind === "投资") return "理财账户";
-  if (a.kind === "房贷") return "信用账户";
-  const preset = importedPreset(a);
-  if (preset && (a.kind !== "借入" || preset.kind !== "借入")) return preset.title;
-  if (a.kind === "借入" && a.importedBadge?.type === "preset") return "信用账户";
-  return a.kind === "其他" ? "资金账户" : accountGroup(a.kind);
-}
 const sections = computed(() => {
   const membership = new Map<number, number>();
   for (const group of props.groups) for (const id of group) membership.set(id, group[0]);
   const rows = new Map<string, Row[][]>();
   const joined = new Map<string, Row[]>();
   for (const account of props.accounts) {
-    const section = sectionFor(account), group = membership.get(account.id);
+    const section = props.groupFor(account), group = membership.get(account.id);
     if (!rows.has(section)) rows.set(section, []);
     // Keep an edited member separate, as on the assets home. Only hidden
     // members entered this view; never include a visible member in its total.
@@ -68,7 +56,7 @@ const originalLoan = (a: Row) => {
 };
 
 function nextHint(a: Row) {
-  if (sectionFor(a) !== "信用账户") return "";
+  if (accountGroup(a) !== "信用账户") return "";
   const date = new Date(`${props.asOf}T00:00:00Z`);
   const y = date.getUTCFullYear(), m = date.getUTCMonth();
   function daysUntil(day: unknown) {

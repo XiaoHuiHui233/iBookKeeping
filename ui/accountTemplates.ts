@@ -137,3 +137,45 @@ export const accountGroups = [
     ["其他应付", "receipt", "red"],
   ]),
 ];
+
+// Use the picker catalog for default groups. Aliases are exact structured
+// types from the reference, never patterns matched against account names.
+const presets = new Map(accountGroups.flatMap(group => group.items.map(item => [item.name, item] as const)));
+const kindGroups = new Map<string, string>([...presets.values()].map(item => [item.kind, item.title]));
+const typeAliases = new Map([
+  ["借记卡", "储蓄卡"], ["零钱通", "微信零钱通"],
+  ["贷记卡", "信用卡"], ["花呗", "蚂蚁花呗"],
+  ["房贷", "贷款"], ["公积金房贷", "贷款"],
+  ["商城储值卡", "其他充值卡"], ["储值卡", "其他充值卡"],
+  ["证券", "股票"], ["券商", "股票"],
+]);
+const presetGroup = (type: string) => presets.get(typeAliases.get(type) ?? type)?.title;
+
+type AccountType = {
+  kind?: string;
+  subtype?: string;
+  importedBadge?: { type: string; label: string };
+};
+
+export function accountClassification(account: AccountType, mortgage = false) {
+  const { kind = "", subtype, importedBadge } = account;
+  // A native mortgage plan identifies its liability even when the persisted
+  // kind is the older 借入. Never rewrite the kind or its accounting rules.
+  if (mortgage || kind === "房贷") return { group: "信用账户", type: "房贷" };
+  const defaultGroup = kindGroups.get(kind) ?? presetGroup(kind) ??
+    (kind === "日常账户" ? "资金账户" : kind === "投资" ? "理财账户" : kind);
+  // Only the reviewed historical preset badge carries type evidence. Bank
+  // branding does not distinguish credit/debit; an explicit subtype wins.
+  const imported = !subtype && importedBadge?.type === "preset" ? importedBadge.label : "";
+  const type = subtype || (presetGroup(imported) ? imported : kind);
+  const typedGroup = presetGroup(type);
+  if (typedGroup === defaultGroup) return { group: defaultGroup, type };
+  if (kind === "借入" && typedGroup === "信用账户") return { group: typedGroup, type };
+  // Import metadata can refine broad kinds, but cannot turn credit into an
+  // asset or make an account part of the personal borrowing/lending feature.
+  if (typedGroup && typedGroup !== "应收账户" && typedGroup !== "应付账户" &&
+    kind !== "借入" && kind !== "借出" && defaultGroup !== "信用账户" &&
+    (imported || kind === "其他" || kind === "日常账户"))
+    return { group: typedGroup, type };
+  return { group: defaultGroup, type: subtype || kind };
+}
