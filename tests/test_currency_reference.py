@@ -1,8 +1,10 @@
 """Synthetic command replay and Vue read-model regressions. Run after npm ci."""
 import json
 from copy import deepcopy
+from datetime import date
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 import subprocess
 import sys
 import unittest
@@ -49,6 +51,44 @@ def replay(commands):
 
 
 class ReferenceTest(unittest.TestCase):
+    def test_asset_rows_reuse_dated_recorded_rates_for_scoped_balances(self):
+        from ledger.asset_preferences import summary
+
+        state: dict[str, Any] = service.initial()
+        state.update(
+            books=[{"id": 1}, {"id": 2}],
+            accounts=[dict(id=i, currency=code, included=i != 2, visible=i != 3,
+                           assetBook=2 if i == 9 else None, balance=99999)
+                      for i, code in enumerate(("CNY", "USD", "JPY", "EUR", "KRW", "HKD", "CAD", "USD", "USD"), 1)],
+            events=[
+                dict(book=1, date=DAY, postings=[(1, 12345), (2, -101), (3, 10000), (4, 200), (6, 1), (7, -1), (8, 10), (9, 9000)]),
+                dict(book=1, date=AFTER, postings=[(2, -100)]),
+                dict(book=2, date=DAY, postings=[(1, 900), (9, 100)]),
+            ],
+        )
+        state["events"][0].update(confirmedRate="99", rateTarget="CNY")
+        state["settings"].update(
+            rates={"USD/CNY": {DAY: "7.005", AFTER: "9"}, "CNY/JPY": {DAY: "20"},
+                   "HKD/CNY": {DAY: "0.5"}, "CAD/CNY": {DAY: "0.5"}},
+            referenceRates={"USD": {DAY: {"rate": "7", "source": "reference", "overridePair": "USD/CNY"}}},
+        )
+        expected = {1: "12345", 2: "-708", 3: "500", 4: None, 5: "0", 6: "1", 7: "-1", 8: "70"}
+        original = deepcopy(state)
+        with patch.object(sys.modules["django.utils"].timezone, "localdate", return_value=date.fromisoformat(DAY)):
+            cny = summary(state, 1, "CNY")
+            usd = summary(state, 1, "USD")
+            self.assertEqual(cny.get("balancesCny"), expected)
+            self.assertEqual(usd["balancesCny"], expected)
+            self.assertEqual(cny["balances"], {1: 12345, 2: -101, 3: 10000, 4: 200, 5: 0, 6: 1, 7: -1, 8: 10})
+            self.assertEqual((cny["missing"], cny["net"], usd["currency"]), (["EUR"], None, "USD"))
+            self.assertEqual(summary(state, 2, "CNY")["balancesCny"], {
+                1: "900", 2: "0", 3: "0", 4: "0", 5: "0", 6: "0", 7: "0", 8: "0", 9: "701"})
+            self.assertEqual(state, original)
+            state["settings"]["assetBooks"] = {"1": {"throughToday": False}}
+            self.assertEqual(summary(state, 1, "CNY")["balancesCny"], expected | {2: "-1408"})
+            state["settings"]["rates"]["USD/CNY"][DAY] = "8"
+            self.assertEqual(summary(state, 1, "CNY")["balancesCny"], expected | {2: "-1608", 8: "80"})
+
     def setUp(self):
         self.commands = [
             ("currencyPrefs", {"base": "JPY", "enabled": ["JPY", "EUR"],
@@ -362,4 +402,14 @@ run().catch(error=>{console.error(error);process.exitCode=1});
 """
 
 if __name__ == "__main__":
-    unittest.main()
+    if "--asset-home-fixture" in sys.argv:
+        setUpModule()
+        from ledger.asset_preferences import summary
+
+        day, scenarios = json.load(sys.stdin)
+        with patch.object(sys.modules["django.utils"].timezone, "localdate", return_value=date.fromisoformat(day)):
+            json.dump({name: {book["id"]: {code: summary(state, book["id"], code)
+                                         for code in ("CNY", "USD")} for book in state["books"]}
+                       for name, state in scenarios.items()}, sys.stdout)
+    else:
+        unittest.main()

@@ -81,8 +81,15 @@ def exercise(users, apply, factory, api):
     account = next(a for a in request("/api/v1/state")["body"]["accounts"] if a["id"] == ident)
     assert account["visible"] and account["included"]
     assert account["accountDisplay"]["selectable"] is False
-    totals = request("/api/v1/assetSummary", dict(book=book, currency="CNY"))["body"]
+    from ledger.models import Command
+    from ledger.service import snapshot as ledger_snapshot
+
+    before = (ledger_snapshot(user), Command.objects.filter(ledger__owner=user).count())
+    totals = request("/api/v1/assetSummary", dict(book=book, currency="CNY", owner=user.pk))["body"]
     assert totals["net"] == -123
+    assert totals["balancesCny"] == {str(ident): "-123"}
+    assert request("/api/v1/assetSummary", dict(book=book, currency="CNY", owner=user.pk+1))["status"] == 400
+    assert before == (ledger_snapshot(user), Command.objects.filter(ledger__owner=user).count())
     # A duplicate name creates another id. Omitting amount uses the ledger default.
     duplicate = apply(user, "account", {k: v for k, v in data.items() if k != "amount"}, "duplicate")
     assert duplicate["id"] != account["id"]

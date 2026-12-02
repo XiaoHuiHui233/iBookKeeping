@@ -1,5 +1,6 @@
 import { chromium, expect } from "@playwright/test";
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { mkdir, readFile, realpath, writeFile } from "node:fs/promises";
 import { resolve, sep } from "node:path";
@@ -43,7 +44,7 @@ const events = accounts.map((a, i) => ({ id: i + 1, kind: "opening", book: 1,
   currency: a.currency, date: "2026-02-01", time: "09:00", expense: 0, income: 0,
   postings: [[a.id, balances[a.id]]], tags: [],
 }));
-const settings = {};
+const settings = {rates: {"USD/CNY": {"2026-02-01": "7"}}};
 const state = { settings, books: [{id: 1, name: "视觉验收账本"}], accounts, events,
   accountPresentationGroups: [[210, 261]],
 };
@@ -51,21 +52,57 @@ const avatar = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 96"><rec
 const fixtures = {
   session: { user: "fixture", profileId: 7, hasAvatar: true }, "state-version": {version: "1"}, state,
   "books/1/month": {days: {}, rows: []}, "books/1/reimbursements": {rows: []},
-  assetSummary: {balances, net: 765432, missing: []},
   report: {start: "2026-02-01", end: "2026-02-28", days: [], scope: {books: [1], tags: [], accounts: []}},
   credit: Object.fromEntries(accounts.filter(a => a.kind === "信贷").map(a => [a.id, {
     available: a.limit == null ? null : a.limit + balances[a.id], debt: -balances[a.id], statement: 121,
   }])),
 };
+const valuationAccounts = [
+  sample(101, "人民币样本", "银行", "储蓄卡"),
+  sample(102, "美元样本", "银行", "储蓄卡", {currency:"USD"}),
+  sample(103, "无汇率样本", "银行", "储蓄卡", {currency:"EUR",included:false}),
+  sample(104, "零额样本", "银行", "储蓄卡", {currency:"KRW"}),
+  sample(201, "组合样本", "信贷", "信用卡"),
+  sample(261, "组合样本", "信贷", "信用卡", {currency:"USD",included:false}),
+  sample(262, "组合样本", "信贷", "信用卡", {currency:"JPY"}),
+  sample(501, "隐藏美元", "借入", "借入", {visible:false,currency:"USD"}),
+  sample(502, "隐藏缺报价", "借出", "借出", {visible:false,currency:"GBP"}),
+];
+const valuationEvents = valuationAccounts.map((a,i) => ({...events[i], id:i+1, currency:a.currency,
+  postings:[[a.id,[12345,10001,100,0,-2000,-1234,10000,-300,400][i]]]}));
+valuationEvents.push(
+  {...events[0], id:90, date:"2026-02-17", postings:[[101,10000]]},
+  {...events[0], id:91, book:2, postings:[[101,900]]},
+);
+const rates = {"USD/CNY":{"2026-02-01":"7.005","2026-02-17":"99"}, "CNY/JPY":{"2026-02-01":"20"}};
+const valuationState = {
+  books:[{id:1,name:"合成甲"},{id:2,name:"合成乙"}], accounts:valuationAccounts, events:valuationEvents,
+  accountPresentationGroups:[[201,261,262]], settings:{rates,multiBookEnabled:true},
+};
+const updatedRates = {...rates, "USD/CNY":{...rates["USD/CNY"],"2026-02-16":"8"}};
+const scenarios = {
+  visual:state, recorded:valuationState,
+  updated:{...valuationState, settings:{...valuationState.settings, rates:updatedRates}},
+  throughFuture:{...valuationState, settings:{...valuationState.settings, rates:updatedRates,
+    assetBooks:{1:{throughToday:false}}}},
+  missing:{...valuationState, settings:{...valuationState.settings, rates:{"CNY/JPY":rates["CNY/JPY"]}}},
+};
+const summaries = JSON.parse(execFileSync(process.env.PYTHON || "python3", ["tests/test_currency_reference.py", "--asset-home-fixture"], {
+  input:JSON.stringify(["2026-02-16", scenarios]), encoding:"utf8", env:{...process.env, PYTHONDONTWRITEBYTECODE:"1"},
+}));
+function latch() {
+  let release;
+  const wait = new Promise(resolve => { release = resolve; });
+  return {wait,release};
+}
 const browser = await chromium.launch({ executablePath: process.env.REPORT_CHROMIUM, args: ["--force-color-profile=srgb"] });
 const near = (actual, target, tolerance, label) =>
   assert.ok(Math.abs(actual - target) <= tolerance, `${label}: ${actual} versus ${target} ±${tolerance}`);
 const hash = bytes => createHash("sha256").update(bytes).digest("hex");
 
 try {
-  const cases = target ? [[393, 852, 59, 34, "dark"]] : [
-    [393, 852, 59, 34, "dark"], [320, 568, 0, 0, "light"], [744, 1133, 0, 0, "dark"], [1194, 830, 24, 20, "dark"],
-  ];
+  const cases = [[393, 852, 59, 34, "dark"], [1194, 830, 24, 20, "dark"]];
+  if (!target) cases.splice(1, 0, [320, 568, 0, 0, "light"], [744, 1133, 0, 0, "dark"]);
   for (const [width,height,top,bottom,colorScheme] of cases) {
     const phone = width <= 600, tablet = width === 1194;
     const page = await browser.newPage({ viewport: {width,height}, deviceScaleFactor: width === 393 ? 1080/393 : 1,
@@ -73,7 +110,7 @@ try {
     });
     page.setDefaultTimeout(5000);
     const context = page.context(), denied = [], errors = [], assets = {};
-    let responses = fixtures;
+    let responses = fixtures, scenario = "visual", revision = 1, interceptSummary, interceptState;
     page.on("pageerror", error => errors.push(error.message));
     await context.routeWebSocket("**/*", socket => socket.close());
     await context.route("**/*", async route => {
@@ -85,6 +122,23 @@ try {
         return route.fulfill({contentType: "image/svg+xml", body: avatar});
       if (path.startsWith("api/v1/")) {
         const key = path.slice("api/v1/".length);
+        if (key === "assetSummary" && req.method() === "POST") {
+          const requested = req.postDataJSON();
+          const result = summaries[scenario][requested.book]?.[requested.currency];
+          if (!result || requested.owner !== fixtures.session.profileId) return deny();
+          return interceptSummary ? interceptSummary(route, requested, result) : route.fulfill({json:result});
+        }
+        if (scenario !== "visual" && key === "credit" && req.method() === "POST") return route.fulfill({json:{}});
+        if (scenario !== "visual" && req.method() === "GET") {
+          if (key === "state-version") return route.fulfill({json:{version:String(revision)}});
+          if (key === "state") {
+            const book = Number(url.searchParams.get("book")) || 1;
+            const state = scenarios[scenario];
+            const result = {...state, events:state.events.filter(e => e.book === book)};
+            return interceptState ? interceptState(route, book, result) : route.fulfill({json:result});
+          }
+          if (key === "books/2/month") return route.fulfill({json:fixtures["books/1/month"]});
+        }
         const method = ["assetSummary", "credit", "report"].includes(key) ? "POST" : "GET";
         return req.method() === method && Object.hasOwn(responses, key)
           ? route.fulfill({json: responses[key]}) : deny();
@@ -125,6 +179,11 @@ try {
     await expect(rows(recharge)).toHaveCount(5);
     await expect(rows(wealth)).toHaveCount(2);
     await expect(hero.locator("strong")).not.toHaveText("0.00");
+    const combined = rows(credit).filter({has: button("演示信用组合 USD详情")});
+    if (!baseline) {
+      await expect(rows(funds).first().locator(".asset-row-balance")).toHaveText("¥ 46.11");
+      await expect(combined.locator(".asset-row-balance")).toHaveText("¥ -401.85");
+    }
     if (!tablet) await expect.poll(() => header.locator(".avatar img").evaluate(img => img.naturalWidth)).toBeGreaterThan(0);
     await expect(nav.locator("[aria-current=page]")).toHaveText("资产");
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
@@ -172,9 +231,7 @@ try {
       await expect(rows(funds).nth(3).locator(".asset-row-name")).toHaveText("示例资金 4 [保留]");
       await expect(hero.locator("strong")).toHaveText("¥ 2,345.07");
       await expect(funds.locator(".asset-group-total")).toHaveText("CNY 445.73");
-      const combined = rows(credit).filter({has: button("演示信用组合 USD详情")});
       await expect(combined.getByRole("button",{name:/演示信用组合 (CNY|USD)详情/})).toHaveCount(2);
-      await expect(combined).toContainText("43.56");
       await expect(rows(credit).nth(1)).toContainText("可用额度 ¥ 3,050.05");
       await expect(rows(credit).nth(1)).toContainText("4天后出账");
       await expect(rows(credit).nth(3)).not.toContainText("可用额度");
@@ -420,6 +477,123 @@ try {
     } else if (!phone && !baseline) {
       await expect(hero.locator(".asset-phone-eye")).toHaveCount(0);
       if (tablet) await expect(hero.getByRole("button", {name:"遮蔽金额",exact:true})).toBeVisible();
+    }
+    if (!baseline && (width === 393 || tablet)) {
+      scenario = "recorded";
+      await page.reload();
+      const balanceOf = (name, from = main) => from.locator(".row").filter({has:button(`${name}详情`)}).locator(".asset-row-balance");
+      const yuan = balanceOf("人民币样本"), dollars = balanceOf("美元样本");
+      const missing = balanceOf("无汇率样本"), zero = balanceOf("零额样本");
+      const combo = rows(credit).filter({has:button("组合样本 USD详情")}).locator(".asset-row-balance");
+      const subtotal = group => group.locator(phone ? ".asset-group-total" : "h2 small");
+      await expect(yuan).toHaveText("¥ 123.45");
+      await expect(dollars).toHaveText("¥ 700.57");
+      await expect(missing).toHaveText("缺少汇率");
+      await expect(zero).toHaveText("¥ 0.00");
+      await expect(combo).toHaveText("¥ -101.44");
+      await expect(subtotal(credit)).toContainText("CNY -20.00 · JPY 100.00");
+      await expect(subtotal(funds)).toContainText("CNY 123.45");
+
+      const detailUsd = button("组合样本 USD详情",credit);
+      await detailUsd.tap();
+      const detail = main.locator(".account-flow");
+      await expect(detail.locator(".hero")).toContainText(/组合样本.*当前余额.*USD/s);
+      await expect(detail.locator(".hero strong")).toHaveText("-12.34");
+      await expect(detail.getByText("余额 -12.34 USD",{exact:true})).toBeVisible();
+      if (phone) await button("返回资产",detail).tap();
+
+      const showMore = () => button("更多", phone ? header : hero).tap();
+      const menu = page.getByRole("dialog",{name:"更多",exact:true});
+      await showMore();
+      await button("查看隐藏账户",menu).tap();
+      await page.keyboard.press("Escape");
+      const hiddenDollar = balanceOf("隐藏美元");
+      await expect(hiddenDollar).toHaveText("¥ -21.02");
+      await expect(balanceOf("隐藏缺报价")).toHaveText("缺少汇率");
+      const eye = hero.getByRole("button",{name:/^(显示|遮蔽)金额$/});
+      if (phone) {
+        await eye.press("Shift+Enter");
+        const hidden = page.getByRole("dialog",{name:"已隐藏资产",exact:true});
+        await expect(hidden.locator(".asset-row-balance")).toHaveText(["¥ -21.02","缺少汇率"]);
+        await button("返回",hidden).tap();
+      }
+      await eye.tap();
+      for (const value of [yuan,dollars,missing,zero,combo,hiddenDollar]) await expect(value).toHaveText("••••");
+      await eye.tap();
+
+      if (phone) await showMore();
+      const selectCurrency = async code => {
+        await button("展示币种",phone ? menu : main).tap();
+        const picker = page.getByRole("dialog",{name:"选择货币",exact:true});
+        await picker.getByRole("button",{name:new RegExp(code)}).tap();
+        await expect(picker).toHaveCount(0);
+      };
+      await selectCurrency("USD");
+      await expect(dollars).toHaveText("¥ 700.57");
+      await expect(combo).toHaveText("¥ -101.44");
+      await expect(subtotal(funds)).toContainText("USD 100.01");
+      await expect(subtotal(credit)).toContainText("CNY -20.00 · JPY 100.00");
+      await expect(hero.locator("strong")).toHaveText(phone ? "USD 97.01" : "97.01");
+
+      const oldSummary = latch();
+      let oldRequest;
+      interceptSummary = async (route, request, data) => {
+        if (request.currency === "CNY" && scenario === "recorded") {
+          oldRequest = route.request();
+          await oldSummary.wait;
+          await route.fulfill({json:data});
+        } else await route.fulfill({json:data});
+      };
+      await selectCurrency("CNY");
+      await expect.poll(() => !!oldRequest).toBe(true);
+      await expect(dollars).toHaveText("读取中");
+      const refresh = async next => {
+        scenario = next;
+        revision++;
+        await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+      };
+      await refresh("updated");
+      await expect(dollars).toHaveText("¥ 800.08");
+      await expect(combo).toHaveText("¥ -113.72");
+      const staleResponse = page.waitForResponse(response => response.request() === oldRequest, {timeout:5000});
+      oldSummary.release();
+      await (await staleResponse).finished();
+      await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+      await expect(dollars).toHaveText("¥ 800.08");
+      await expect(yuan).toHaveText("¥ 123.45");
+      await refresh("throughFuture");
+      await expect(yuan).toHaveText("¥ 223.45");
+      await expect(dollars).toHaveText("¥ 800.08");
+      await refresh("missing");
+      await expect(combo).toHaveText("缺少汇率");
+      await expect(dollars).toHaveText("缺少汇率");
+      await expect(zero).toHaveText("¥ 0.00");
+      interceptSummary = route => route.fulfill({status:503,json:{error:"合成接口失败"}});
+      await refresh("recorded");
+      for (const value of [yuan,dollars,missing,zero,combo,hiddenDollar]) await expect(value).toHaveText("余额不可用");
+      interceptSummary = undefined;
+      await refresh("recorded");
+      await expect(dollars).toHaveText("¥ 700.57");
+
+      const bookState = latch();
+      let bookRequested = false;
+      interceptState = async (route, book, data) => {
+        if (book === 2) { bookRequested = true; await bookState.wait; }
+        await route.fulfill({json:data});
+      };
+      if (phone) await page.keyboard.press("Escape");
+      await button("打开设置",phone ? header : nav).tap();
+      await button("账本管理",page.locator("main.settings")).tap();
+      await page.getByRole("combobox",{name:"切换账本"}).selectOption("2");
+      await expect.poll(() => bookRequested).toBe(true);
+      await page.goBack();
+      await page.goBack();
+      await expect(page).toHaveURL(/#assets$/);
+      await expect(yuan).toHaveText("读取中");
+      bookState.release();
+      await expect(yuan).toHaveText("¥ 9.00");
+      await expect(dollars).toHaveText("¥ 0.00");
+      console.log(`${width}×${height}: verified CNY rows, FX refresh/cutoff, missing/zero, masking, details and stale responses`);
     }
     assert.deepEqual(denied, []);
     assert.deepEqual(errors, []);

@@ -38,9 +38,25 @@ def set_rate(s, p):
     return {}
 
 
-def value_accounts(s, target, day, ids=None, balances=None):
+def converted_balances(s, accounts, balances, target, day):
+    """Value each account at the same recorded quote and cutoff as asset totals."""
     supported_currency(target)
     date.fromisoformat(day)
+    quotes = {}
+    result = {}
+    for account in accounts:
+        ident, source = account["id"], account["currency"]
+        amount = balances.get(ident, 0)
+        if amount and source != target:
+            if source not in quotes:
+                quotes[source] = resolve(s, source, target, day)
+            quote = quotes[source]
+            amount = converted_minor(amount, quote["rate"], target) if quote else None
+        result[ident] = amount
+    return result
+
+
+def value_accounts(s, target, day, ids=None, balances=None):
     accounts = {
         a["id"]: a
         for a in s["accounts"]
@@ -53,18 +69,19 @@ def value_accounts(s, target, day, ids=None, balances=None):
                 for ident, delta in e["postings"]:
                     if ident in accounts:
                         balances[ident] += delta
+    converted = converted_balances(s, accounts.values(), balances, target, day)
+    return valuation_totals(accounts.values(), converted, target, day)
+
+
+def valuation_totals(accounts, converted, target, day):
+    """Summarize the included account set chosen by the caller."""
     missing = set()
     assets = debt = 0
-    for ident, a in accounts.items():
-        n = balances.get(ident, 0)
-        if not n:
+    for a in accounts:
+        n = converted[a["id"]]
+        if n is None:
+            missing.add(a["currency"])
             continue
-        if a["currency"] != target:
-            quote = resolve(s, a["currency"], target, day)
-            if not quote:
-                missing.add(a["currency"])
-                continue
-            n = converted_minor(n, quote["rate"], target)
         assets += max(0, n)
         debt -= min(0, n)
     return {

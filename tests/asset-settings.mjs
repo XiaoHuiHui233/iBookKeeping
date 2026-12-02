@@ -63,6 +63,7 @@ try {
           settings: { assetBooks: { 1: prefs } },
         },
         credit: { 1: { available: 12345 } },
+        assetSummary: {balancesCny:{1:"8638",2:"5678",3:"777",4:"223"}},
       };
       await route.fulfill({ json: responses[operation] || {} });
     });
@@ -208,12 +209,8 @@ try {
     await expect(rows).toHaveCount(3);
     const singles = rows.filter({ has: button("Sample详情") });
     await expect(singles).toHaveCount(2);
-    if (width === 393) {
-      await expect(singles.locator(".asset-row-balance")).toHaveText(["USD 1.11", "¥ 2.23"]);
-    } else {
-      await expect(singles.getByRole("button", { name: "USD 1.11 ›", exact: true })).toBeVisible();
-      await expect(singles.getByRole("button", { name: "CNY 2.23 ›", exact: true })).toBeVisible();
-    }
+    await expect(singles.locator(".asset-row-balance")).toHaveText(["¥ 7.77", "¥ 2.23"]);
+    await expect(rows.first().locator(".asset-row-balance")).toHaveText("¥ 143.16");
     await expect(rows.first().locator(width === 393 ? ".asset-row-name" : "strong")).toHaveText("Sample");
     await expect(rows.first().locator(".account-badge")).toHaveCount(1);
     await expect(page.locator(width === 393 ? ".asset-group-total" : ".asset-account-group h2 small")).toHaveText(
@@ -222,9 +219,9 @@ try {
     await expect(rows.first().locator(".account-badge img")).toHaveAttribute("src", "/account-logos/art/bank-boc.svg");
     for (const code of ["USD", "CNY"]) {
       const currencyButton = rows.first().getByRole("button", { name: "Sample " + code + "详情" });
-      await expect(currencyButton).toContainText(code === "USD" ? "12.34" : "56.78");
       await currencyButton.click();
       await expect(page.locator(".account-flow .hero")).toContainText("当前余额 · " + code);
+      await expect(page.locator(".account-flow .hero strong")).toHaveText(code === "USD" ? "12.34" : "56.78");
       await expect(page.locator(".account-flow").getByText("调整余额")).toBeVisible();
       if (width === 393) await button("返回资产").click();
     }

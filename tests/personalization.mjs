@@ -113,7 +113,7 @@ globalThis.fetch = async (url, opts) => {
       result = { rows: state.events, days: {}, after: null };
       break;
     case "/api/v1/assetSummary":
-      result = { balances: {}, net: 0, missing: [] };
+      result = { balances: {}, net: 0, missing: [], balancesCny:{3:"-120050",5:"0",6:"-6000"} };
       break;
     case "/api/v1/credit":
     case "/api/v1/fx-quotes":
@@ -717,12 +717,12 @@ await click(
     contents(el).endsWith("资产") &&
     String(el.parent?.props.class).includes("tabs"),
 );
-for (const [name, expected] of [
-  ["测试账户", "-1,200.50000"],
-  ["测试日元", "-1,200.00000"],
+for (const [name, expected, rowAmount] of [
+  ["测试账户", "-1,200.50000", "¥ -1,200.50000"],
+  ["测试日元", "-1,200.00000", "¥ -60.00000"],
 ]) {
   const nameButton = find((e) => e.props["aria-label"] === name + "详情");
-  assert.ok(contents(nameButton.parent.parent).includes(expected + " ›"));
+  assert.ok(contents(nameButton.parent.parent).includes(rowAmount));
   await nameButton.props.onClick();
   await settle();
   const flow = find((e) => String(e.props.class).includes("account-flow"));

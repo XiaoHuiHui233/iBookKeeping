@@ -9,6 +9,7 @@ const props = defineProps<{
   rows: Map<string, { first: Row; members: Row[] }[]>;
   subtotal: (group: string) => string;
   money: (amount: number, currency: string) => string;
+  balance: (members: Row[]) => string;
   credit: Row;
   asOf: string;
 }>();
@@ -74,13 +75,14 @@ const hints = computed(() => {
           </span>
         </button>
         <div class="asset-row-ledger">
+          <span v-if="members.length > 1" class="asset-row-balance">{{ balance(members) }}</span>
           <button v-for="member in members" :key="member.id" type="button" class="asset-row-money"
             :aria-label="members.length > 1 ? `${member.name} ${member.currency}详情` : `调整余额 ${member.name}`"
-            :aria-description="`余额 ${money(member.balance, member.currency)}`"
+            :aria-describedby="members.length === 1 ? `${listId}-balance-${member.id}` : undefined"
             @click="members.length > 1 ? emit('open', member, $event.currentTarget) : emit('adjust', member)">
-            <span class="asset-row-balance" :title="money(member.balance, member.currency)">{{ money(member.balance, member.currency) }}</span>
-            <span class="asset-row-credit" v-if="credit[member.id]?.available != null ||
-                (members.length > 1 && (hints.has(member.id) || (!member.included && members.some(other => other.included))))">
+            <span v-if="members.length === 1" :id="`${listId}-balance-${member.id}`" class="asset-row-balance">{{ balance(members) }}</span>
+            <span class="asset-row-credit" v-if="credit[member.id]?.available != null || members.length > 1">
+              <span v-if="members.length > 1">{{ member.currency }} ›</span>
               <span v-if="credit[member.id]?.available != null">可用额度 {{ money(credit[member.id].available, member.currency) }}</span>
               <span v-if="members.length > 1 && hints.has(member.id)" class="asset-row-hint">{{ hints.get(member.id) }}</span>
               <span v-if="members.length > 1 && !member.included && members.some(other => other.included)" class="asset-row-excluded">不计入</span>

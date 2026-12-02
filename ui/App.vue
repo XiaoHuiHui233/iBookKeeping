@@ -58,7 +58,7 @@ import {
   s,
   profileId,
   timePrefs, billClock,
-  usesBookState, multiBookEnabled, savingsEnabled,
+  usesBookState, hasActiveBookState, multiBookEnabled, savingsEnabled,
   book,
   day,
   month,
@@ -627,22 +627,32 @@ watch([() => s.events, route, book, month, currency, calendar, home, day, () => 
   fetchMonth(),
 );
 const credit = ref<Row>({}),
-  valuation = ref<Row>();
-let valuationRequest = 0;
-watch([() => s.events, month, route, currency, user, book], async () => {
-  const request = ++valuationRequest;
+  valuation = ref<Row>(),
+  valuationFailed = ref(false);
+watch([() => s.events, month, route, currency, user, profileId, book, hasActiveBookState], async (_, __, onCleanup) => {
+  let current = true;
+  onCleanup(() => { current = false; });
   valuation.value = undefined;
   credit.value = {};
+  valuationFailed.value = false;
   if (!user.value || !["assets","books"].includes(route.value) || !book.value) return;
-  await run(async () => {
+  if (route.value === "assets" && !hasActiveBookState.value) return;
+  error.value = "";
+  feedback.value = "";
+  try {
     const [result, limits] = await Promise.all([
       api("assetSummary", { currency: currency.value, book:book.value,owner:profileId.value }),
       api("credit", { month: month.value, book:book.value,owner:profileId.value }),
     ]);
-    if (request !== valuationRequest) return;
+    if (!current) return;
     valuation.value = result;
     credit.value = limits;
-  });
+  } catch (e) {
+    if (current) {
+      valuationFailed.value = true;
+      error.value = String(e);
+    }
+  }
 });
 const prefs = computed(()=>preferences(book.value));
 const accounts = computed(() => bookAccounts(book.value)),
@@ -914,6 +924,25 @@ function loanTotal(kind: string) {
 function assetMoney(amount: number, code: string) {
   const formatted = display(amount, code);
   return hidden.value ? formatted : `${code === "CNY" ? describe(code).symbol : code} ${formatted}`;
+}
+const yuanSymbol = computed(() => describe("CNY").symbol);
+function assetRowBalance(members: Row[]) {
+  if (hidden.value) return "••••";
+  if (!valuation.value || !hasActiveBookState.value) return valuationFailed.value ? "余额不可用" : "读取中";
+  let cents = 0n;
+  for (const member of members) {
+    const value = valuation.value.balancesCny?.[member.id];
+    if (value === null) return "缺少汇率";
+    if (typeof value !== "string" || !/^-?\d+$/.test(value)) return "余额不可用";
+    cents += BigInt(value);
+  }
+  // Apply the display preference to the exact sum of individually valued cents.
+  const digits = personal.value.minimumDecimals;
+  const step = 10n ** BigInt(Math.max(0, 2 - digits));
+  const rounded = ((cents < 0n ? -cents : cents) + step / 2n) / step * step;
+  const whole = (rounded / 100n).toLocaleString("zh-CN", {useGrouping: personal.value.groupThousands});
+  const fraction = String(rounded % 100n).padStart(2, "0").slice(0, digits).padEnd(digits, "0");
+  return `${yuanSymbol.value} ${cents < 0n && rounded ? "-" : ""}${whole}${digits ? "." + fraction : ""}`;
 }
 const assetValuationText = computed(() => accounts.value.some(a => a.currency !== currency.value)
   ? `全账户估值 · ${currency.value} · ${valuation.value?.missing?.length
@@ -1766,11 +1795,11 @@ window.addEventListener("keydown", (e) => {
         </div>
         <section v-if="prefs.enabled && prefs.loans && loanKind">
           <h2>{{ loanKind }}管理</h2>
-          <button v-for="a in accounts.filter(a=>a.kind===loanKind && (a.visible || showHidden))" @click="open('editAccount',{...a})">{{ a.name }} · {{ a.currency }} {{ display(a.balance,a.currency) }}</button>
+          <button v-for="a in accounts.filter(a=>a.kind===loanKind && (a.visible || showHidden))" @click="open('editAccount',{...a})">{{ a.name }} · {{ assetRowBalance([a]) }}</button>
           <button @click="open('account',{kind:loanKind,loan:true})">新增{{ loanKind }}账户</button>
         </section>
         <MobileAssetGroups v-if="phoneAssetHome" :key="profileId+'/'+book"
-          :names="orderedGroups" :rows="assetRows" :subtotal="sectionSubtotal" :money="assetMoney"
+          :names="orderedGroups" :rows="assetRows" :subtotal="sectionSubtotal" :money="assetMoney" :balance="assetRowBalance"
           :credit="credit" :as-of="today()" @open="openPhoneAssetDetail"
           @adjust="a=>open('adjust',{account:a.id,assetScope:true})" />
         <template v-else><section
@@ -1788,12 +1817,13 @@ window.addEventListener("keydown", (e) => {
             <div v-if="members.length > 1" class="grow">
               <strong>{{ a.name }}</strong>
               <div v-for="member in members" :key="member.id">
-                <button class="account-name" :aria-label="member.name+' '+member.currency+'详情'" :aria-pressed="accountId===member.id" @click="accountId=member.id">{{ member.currency }} {{ display(member.balance, member.currency) }} ›</button>
+                <button class="account-name" :aria-label="member.name+' '+member.currency+'详情'" :aria-pressed="accountId===member.id" @click="accountId=member.id">{{ member.currency }} ›</button>
                 <button class="account-edit" :aria-label="'编辑'+member.name+' '+member.currency" @click="open('editAccount', { ...member })"><Icon name="edit" :size="16" /></button>
                 <small>{{ member.note }} {{ member.included ? "已纳入" : "未纳入" }}</small>
                 <small v-if="credit[member.id]">欠款 {{ display(credit[member.id].debt,member.currency) }} · {{ month }} 账单 {{ display(credit[member.id].statement,member.currency) }} · 可用额度 {{ credit[member.id].available === null ? "未设置" : display(credit[member.id].available,member.currency) }}</small>
               </div>
             </div>
+            <span v-if="members.length > 1" class="asset-row-balance">{{ assetRowBalance(members) }}</span>
             <template v-else>
             <span class="grow"
               ><button :aria-label="a.name+'详情'" class="account-name" :aria-pressed="accountId===a.id" @click="accountId=a.id">{{ a.name }}</button><small
@@ -1814,7 +1844,7 @@ window.addEventListener("keydown", (e) => {
             >
               <Icon name="edit" :size="16" /></button
             ><button @click="tablet ? accountId=a.id : open('adjust', { account: a.id, assetScope:true })">
-              {{ a.importedBadge ? a.currency + " " : "" }}{{ display(a.balance, a.currency) }} ›
+              <span class="asset-row-balance">{{ assetRowBalance(members) }}</span> <span aria-hidden="true">›</span>
             </button>
             </template>
           </div>
@@ -1867,7 +1897,7 @@ window.addEventListener("keydown", (e) => {
             <li v-for="a in hiddenAssetAccounts" :key="a.id">
               <AccountBadge :account="a" />
               <div><strong>{{ a.name }}</strong><small>{{ a.subtype || a.kind }} · {{ a.currency }}</small></div>
-              <span>{{ assetMoney(a.balance, a.currency) }}</span>
+              <span class="asset-row-balance">{{ assetRowBalance([a]) }}</span>
             </li>
           </ul>
         </dialog></template
@@ -2068,6 +2098,7 @@ window.addEventListener("keydown", (e) => {
 </template>
 
 <style scoped>
+.asset-account-group .asset-row-balance { min-width: 0; overflow-wrap: anywhere; text-align: end; font-variant-numeric: tabular-nums; }
 .delete-dialog { inset:0; margin:auto; width:min(80vw,310px); padding:22px 18px 16px; color:white; background:#292929; border:0; border-radius:20px; text-align:center }
 .delete-dialog.receipt-delete {
   width:min(320px,calc(100% - 32px)); min-height:173px; text-align:left; border-radius:33px;

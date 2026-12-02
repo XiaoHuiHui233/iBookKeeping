@@ -79,18 +79,28 @@ def visible_events(s):
 
 def summary(s, book, currency):
     from django.utils import timezone
-    from .valuation import value_accounts
+    from .valuation import converted_balances, valuation_totals
     lookup(s["books"], book)
     day = timezone.localdate().isoformat()
     prefs = settings_for(s, book)
-    balances = {a["id"]: 0 for a in s["accounts"] if a.get("assetBook") in (None, book)}
+    accounts = [a for a in s["accounts"] if a.get("assetBook") in (None, book)]
+    balances = {a["id"]: 0 for a in accounts}
     for event in s["events"]:
         if event["book"] != book or prefs["enabled"] and prefs["throughToday"] and event["date"] > day:
             continue
         for ident, delta in event["postings"]:
             if ident in balances:
                 balances[ident] += delta
-    return {**value_accounts(s, currency, day, balances=balances), "balances": balances}
+    cny = converted_balances(s, accounts, balances, "CNY", day)
+    included = [a for a in accounts if a["included"]]
+    converted = cny if currency == "CNY" else converted_balances(s, included, balances, currency, day)
+    return {
+        **valuation_totals(included, converted, currency, day),
+        "balances": balances,
+        # Decimal integer strings keep exact cents even for large FX results.
+        # Nonzero amounts without a recorded quote are null, never zero.
+        "balancesCny": {ident: None if n is None else str(n) for ident, n in cny.items()},
+    }
 
 
 def book_state(s, book):

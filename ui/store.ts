@@ -3,7 +3,7 @@ import {usePersonalization} from "./personalization";
 import { formatBillTime, type TimePreferences } from "./timePreferences";
 import { appBase } from "./appBase";
 import { randomUUID } from "./uuid";
-import { computed, reactive, ref, watch } from "vue";
+import { computed, reactive, ref, shallowRef, watch } from "vue";
 export type Row = Record<string, any>;
 interface State {
   currencyUnits?: {quoteOnly:string[];whole:string[]};
@@ -136,38 +136,42 @@ export const savingsEnabled = computed(() => s.settings.savingsEnabled ?? true);
 export const selectableBooks = computed(() => multiBookEnabled.value ? s.books : s.books.slice(0, 1));
 let refreshVersion = 0;
 export const usesBookState = (route:string) => ["","books","assets","valuation","calendar","billMap","personalization","settings","bookSettings"].includes(route) || route.startsWith("valuation/");
-let loadedOwner = "", loadedVersion = "", loadedScope = "";
+const loaded = shallowRef<{user: string; profile: number; version: string; scope: string}>();
+export const hasActiveBookState = computed(() => loaded.value?.user === user.value &&
+  loaded.value.profile === profileId.value && loaded.value.scope === String(book.value));
 watch(book, (id) => {
-  if (loadedOwner && loadedOwner === user.value && id)
-    sessionStorage.setItem("active-book:" + loadedOwner, String(id));
+  if (loaded.value?.user && loaded.value.user === user.value && id)
+    sessionStorage.setItem("active-book:" + loaded.value.user, String(id));
 }, { flush: "sync" });
 export async function reload(checkVersion = false, expectedOwner?: number) {
   const request = ++refreshVersion,
-    owner = user.value;
-  let selected = loadedOwner === owner ? book.value : Number(sessionStorage.getItem("active-book:" + owner));
+    owner = user.value, profile = expectedOwner ?? profileId.value;
+  const sameOwner = () => loaded.value?.user === owner && loaded.value.profile === profile;
+  const current = () => owner === user.value && profile === profileId.value && request === refreshVersion;
+  let selected = sameOwner() ? book.value : Number(sessionStorage.getItem("active-book:" + owner));
   const scoped = usesBookState(location.hash.slice(1));
   const scope = scoped ? String(selected || 0) : "";
-  const guard = "?owner=" + (expectedOwner ?? profileId.value);
+  const guard = "?owner=" + profile;
   const { version } = await api("state-version"+guard);
-  if (owner !== user.value || request !== refreshVersion) return;
-  if (checkVersion && loadedOwner === owner && loadedVersion === version && loadedScope === scope) return;
+  if (!current()) return;
+  const previous = loaded.value;
+  if (checkVersion && previous && sameOwner() && previous.version === version && previous.scope === scope) return;
   let state = await api("state"+guard+(scoped ? "&book="+scope+"&fallback=first" : ""));
-  if (owner !== user.value || request !== refreshVersion) return;
+  if (!current()) return;
   const first = state.books[0]?.id;
   if (scoped && selected && first && selected !== first && !state.settings.multiBookEnabled) {
     selected = first;
     state = await api("state"+guard+"&book="+first+"&fallback=first");
-    if (owner !== user.value || request !== refreshVersion) return;
+    if (!current()) return;
   }
   const base = state.currencyPrefs?.base;
-  if (base && (owner !== loadedOwner || base !== fxPrefs.value.base)) {
+  if (base && (!sameOwner() || base !== fxPrefs.value.base)) {
     currency.value = state.currencyUnits?.quoteOnly.includes(base) ? "CNY" : base;
   }
-  loadedOwner = owner;
-  loadedVersion = version;
   Object.assign(s, { accountPresentationGroups: [], mortgages: [], historicalInstallments: undefined, currencyPrefs: undefined }, state);
-  book.value = selectableBooks.value.some((b) => b.id === selected) ? selected : s.books[0]?.id || 0;
-  loadedScope = scoped ? String(book.value) : "";
+  const resolvedBook = selectableBooks.value.some((b) => b.id === selected) ? selected : s.books[0]?.id || 0;
+  loaded.value = {user: owner, profile, version, scope: scoped ? String(resolvedBook) : ""};
+  book.value = resolvedBook;
 }
 export async function write(
   action: string,
