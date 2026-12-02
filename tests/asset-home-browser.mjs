@@ -423,6 +423,7 @@ try {
       await page.waitForTimeout(180);
       await expect(hiddenAssets).toBeHidden();
       await expect(hiddenAssets).toBeVisible(); // Still pressed.
+      await expect(hiddenAssets.getByRole("listitem")).toHaveCount(2);
       await touch("touchEnd");
       await expect(hiddenAssets).toBeVisible();
       await expect(hiddenAssets.getByRole("listitem")).toHaveCount(2);
@@ -453,6 +454,8 @@ try {
 
       await eye.press("Shift+Enter");
       await expect(hiddenAssets).toBeVisible();
+      await page.keyboard.press("Shift+Tab");
+      await expect(hiddenAssets.getByRole("button",{name:/应付账户/})).toBeFocused();
       await page.keyboard.press("Tab");
       await expect(returnButton).toBeFocused();
       await page.keyboard.press("Escape");
@@ -461,7 +464,7 @@ try {
       await eye.press("Space");
       await expect(amount).toHaveText("¥ 2,345.07");
       await eye.press("Shift+Enter");
-      await expect(hiddenAssets.getByText("¥ -124.31", {exact:true})).toBeVisible();
+      await expect(hiddenAssets.getByText("¥-124.31", {exact:true})).toBeVisible();
       await page.goBack();
       await expect(hiddenAssets).toBeHidden();
       await expect(page).toHaveURL(/#assets$/);
@@ -571,7 +574,7 @@ try {
       if (phone) {
         await eye.press("Shift+Enter");
         const hidden = page.getByRole("dialog",{name:"已隐藏资产",exact:true});
-        await expect(hidden.locator(".asset-row-balance")).toHaveText(["HKD 0.01","USD -3.00","GBP 4.00"]);
+        await expect(hidden.locator(".asset-row-balance")).toHaveText(["HK$0.01","£4.00","$-3.00"]);
         await button("返回",hidden).tap();
       }
       await eye.tap();

@@ -544,12 +544,6 @@
 !dist/account-logos/reference-preset-ea67a1b7c3f9067d.png
 !dist/account-logos/reference-preset-ef536bfde409d07b.png
 !dist/account-logos/reference-preset-fc97e90df18bcc95.png
-!dist/assets/BillMap-CZ0NXuGW.css
-!dist/assets/BillMap-CpFDlzWN.js
-!dist/assets/index-BUMvF0xL.js
-!dist/assets/index-XTepGCOv.css
-!dist/assets/maplibre-gl-csp-worker-IWcPH1Lr.js
-!dist/assets/world-land-D8MPixL-.svg
 !dist/category-art/color/三明治.png
 !dist/category-art/color/元宵.png
 !dist/category-art/color/包子.png
@@ -7289,3 +7283,10 @@
 !ui/uuid.ts
 !ui/world-land.svg
 !vite.config.ts
+!ui/HiddenAssetsList.vue
+!dist/assets/BillMap-B7EXgl5B.js
+!dist/assets/BillMap-CZ0NXuGW.css
+!dist/assets/index-9rdbW1Af.js
+!dist/assets/index-BjVj7cga.css
+!dist/assets/maplibre-gl-csp-worker-IWcPH1Lr.js
+!dist/assets/world-land-D8MPixL-.svg
