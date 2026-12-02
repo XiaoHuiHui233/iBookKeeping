@@ -39,6 +39,9 @@ import { savingSymbol, phoneSavingTitles, usePhoneSavingsWidth } from "./savingT
 import { phone, readPreference, tablet, writePreference } from "./appearance";
 import MobileAssetGroups from "./MobileAssetGroups.vue";
 import HiddenAssetsList from "./HiddenAssetsList.vue";
+import LoanManagement from "./LoanManagement.vue";
+import AssetAccountDetail from "./AssetAccountDetail.vue";
+import { loanAccountOnHome, loanHomeReturn, loanKinds, loanRoute, readLoanRoute, type LoanKind } from "./assetLoans";
 import { randomUUID } from "./uuid";
 import CategoryManager from "./CategoryManager.vue";
 import { paramsCategoryLabel, eventCategoryLabel } from "./categoryCatalog";
@@ -46,7 +49,6 @@ import CategorySymbol from "./CategorySymbol.vue";
 import {catalog,categoryOperation} from "./categoryCatalog";
 import SystemSymbol from "./SystemSymbol.vue";
 import { eventSystemIcon } from "./eventSystemIcon";
-import LedgerCategory from "./LedgerCategory.vue";
 import LedgerMenu from "./LedgerMenu.vue";
 import { bounds, includesType, monthAnchor, moveDate, type Range, type DataType } from "./ledgerRange";
 import AppearanceSettings from "./AppearanceSettings.vue";
@@ -153,6 +155,10 @@ function routeFromHash() {
     history.replaceState(history.state, "", "#valuation");
     return "valuation";
   }
+  if (path.startsWith("assets/loans") && !readLoanRoute(path)) {
+    history.replaceState(null, "", "#assets");
+    return "assets";
+  }
   return path === "calendar" ? "books" : path || "books";
 }
 const route = ref(routeFromHash()),
@@ -172,7 +178,10 @@ const route = ref(routeFromHash()),
 provide("categoryBillDetails", (event:Row) => detail.value = event);
 provide("categoryBillAction", rowAction);
 const detailSystemIcon = computed(() => detail.value && eventSystemIcon(detail.value));
-const loanKind=ref("");
+const loanKind = ref<LoanKind>();
+const loanPage = computed(() => readLoanRoute(route.value));
+// Keep the asset home (including expanded groups) mounted under management.
+const assetHomeRoute = computed(() => route.value === "assets" || !!loanPage.value);
 const accountId = ref<number>(), projectId = ref<number>();
 const selectedAccount = computed(() => accounts.value.find(a => a.id === accountId.value && (showHidden.value || a.visible)));
 const visiblePlans = computed(() => s.savings.filter(p => !p.archived));
@@ -238,9 +247,7 @@ async function saveArchive() {
   } catch (e) { error.value = String(e); }
   finally { archiveBusy.value = false; }
 }
-const accountFlows = computed(() => {
-  const account = selectedAccount.value;
-  if (!account) return {};
+function accountFlows(account: Row) {
   let balance = account.balance;
   const groups: Record<string, {event: Row, delta: number, balance: number}[]> = {};
   const events = s.events.filter(e => e.book===book.value && e.postings.some(([id]: number[]) => id === account.id))
@@ -251,7 +258,7 @@ const accountFlows = computed(() => {
     balance -= delta;
   }
   return groups;
-});
+}
 watch([user, currency], () => {
   accountId.value = undefined;
   projectId.value = undefined;
@@ -492,7 +499,7 @@ watch(editor, (current, previous) => {
 watch([()=>usesBookState(route.value),book], ([scoped,id],[previous,oldId]) => {
   if (user.value && ready.value && id && (scoped!==previous || scoped && id!==oldId)) {
     accountId.value=undefined;
-    loanKind.value="";
+    loanKind.value=undefined;
     void reload(true,profileId.value).catch(e=>{error.value=String(e)});
   }
 });
@@ -630,14 +637,15 @@ watch([() => s.events, route, book, month, currency, calendar, home, day, () => 
 const credit = ref<Row>({}),
   valuation = ref<Row>(),
   valuationFailed = ref(false);
-watch([() => s.events, month, route, currency, user, profileId, book, hasActiveBookState], async (_, __, onCleanup) => {
+const assetSummaryRoute = computed(() => assetHomeRoute.value ? "assets" : route.value === "books" ? "books" : "");
+watch([() => s.events, month, assetSummaryRoute, currency, user, profileId, book, hasActiveBookState], async (_, __, onCleanup) => {
   let current = true;
   onCleanup(() => { current = false; });
   valuation.value = undefined;
   credit.value = {};
   valuationFailed.value = false;
-  if (!user.value || !["assets","books"].includes(route.value) || !book.value) return;
-  if (route.value === "assets" && !hasActiveBookState.value) return;
+  if (!user.value || !assetSummaryRoute.value || !book.value) return;
+  if (assetHomeRoute.value && !hasActiveBookState.value) return;
   error.value = "";
   feedback.value = "";
   try {
@@ -725,8 +733,29 @@ function planned(p: Row) {
   );
 }
 const assetPanel = ref<"groups" | "archive" | "">("");
-const phoneAssetHome = computed(() => phone.value && route.value === "assets" && !assetPanel.value);
+const phoneAssetHome = computed(() => phone.value && assetHomeRoute.value && !assetPanel.value);
 const phoneAssetDetail = computed(() => phoneAssetHome.value && !!selectedAccount.value);
+function enterLoanManagement(kind: LoanKind) {
+  if (!phoneAssetHome.value) {
+    loanKind.value = loanKind.value === kind ? undefined : kind;
+    return;
+  }
+  history.replaceState({ ...history.state, loanHome: {
+    kind, scroll: window.scrollY, owner: profileId.value, book: book.value,
+  } }, "");
+  nav(loanRoute(kind));
+}
+function navigateLoan(path: string, replace = false) {
+  if (!replace) nav(path);
+  else {
+    history.replaceState(history.state, "", "#" + path);
+    route.value = path;
+  }
+}
+function saveLoanPreferences(changes: Row) {
+  if (!hasActiveBookState.value) return Promise.reject(new Error("账本尚未就绪"));
+  return write("assetPreferences", { owner: profileId.value, book: book.value, changes });
+}
 const assetEye = ref<HTMLButtonElement>();
 const hiddenAssetsDialog = ref<HTMLDialogElement>();
 const hiddenAssetsOpen = ref(false);
@@ -849,7 +878,7 @@ onBeforeUnmount(() => {
   window.removeEventListener("scroll", cancelAssetEyePress);
 });
 const assetHeader = ref<HTMLElement>();
-const assetDetailTitle = ref<HTMLElement>();
+const assetDetail = ref<InstanceType<typeof AssetAccountDetail>>();
 const assetTitleCompact = ref(false);
 let assetDetailOrigin: { trigger: HTMLElement; scroll: number } | undefined;
 async function openPhoneAssetDetail(account: Row, target: EventTarget | null) {
@@ -857,7 +886,7 @@ async function openPhoneAssetDetail(account: Row, target: EventTarget | null) {
   accountId.value = account.id;
   await nextTick();
   window.scrollTo(0, 0);
-  assetDetailTitle.value?.focus({ preventScroll: true });
+  assetDetail.value?.focusTitle();
 }
 async function closePhoneAssetDetail() {
   const origin = assetDetailOrigin;
@@ -879,7 +908,7 @@ const folderDialog = ref<HTMLDialogElement>();
 const organizing = ref(false);
 const fundsSection = "资金账户";
 const wideFundsCollapsed = ref(false);
-watch([route, book, profileId], () => {
+watch([assetHomeRoute, book, profileId], () => {
   assetPanel.value = "";
   assetDetailOrigin = undefined;
   folderDialog.value?.close();
@@ -919,7 +948,9 @@ function orderedGroupNames(rows: Row[]) {
   const order = prefs.value.enabled ? prefs.value.groups : assetGroups;
   return [...new Set<string>([...order, ...shown])].filter(name => shown.has(name));
 }
-const orderedGroups = computed(() => orderedGroupNames(listedAccounts.value.filter(a => a.visible || showHidden.value)));
+const loansOnAssetHome = computed(() => prefs.value.loansOnAssetHome !== false);
+const orderedGroups = computed(() => orderedGroupNames(listedAccounts.value.filter(a =>
+  loanAccountOnHome(a, !prefs.value.enabled || loansOnAssetHome.value) && (a.visible || showHidden.value))));
 const assetRows = computed(() => {
   const membership = new Map<number, number>();
   for (const group of s.accountPresentationGroups ?? [])
@@ -943,6 +974,11 @@ const assetRows = computed(() => {
     }
   }
   return sections;
+});
+const shownAssetRows = computed(() => {
+  if (!prefs.value.enabled || loansOnAssetHome.value) return assetRows.value;
+  return new Map([...assetRows.value].map(([name, rows]) =>
+    [name, rows.filter(row => loanAccountOnHome(row.first, false))]));
 });
 function sectionSubtotal(section: string) {
   if (section === fundsSection) {
@@ -1288,10 +1324,20 @@ watch([phoneAssetHome, phoneAssetDetail, pageTitle, assetHeader], ([active, deta
     window.removeEventListener("resize", sync);
   });
 }, { flush: "post" });
-watch([route, calendar], async (_, [previous]) => {
+watch([route, calendar], async ([current], [previous]) => {
   manageCategories.value=false;
   focusProfilePassword.value = route.value === "password" || Boolean(history.state?.focusPassword);
   await nextTick();
+  if (route.value !== current || loanPage.value) return;
+  if (current === "assets" && readLoanRoute(previous)) {
+    const origin = loanHomeReturn(history.state, profileId.value, book.value);
+    if (origin) {
+      window.scrollTo(0, origin.scroll);
+      const trigger = assetHeader.value?.closest("main")?.querySelector<HTMLElement>(`[data-loan-entry="${origin.kind}"]`);
+      (trigger ?? pageTitle.value)?.focus({ preventScroll: true });
+      return;
+    }
+  }
   if (route.value === "settings" && previous === "profile") {
     document.querySelector<HTMLButtonElement>(".settings-identity button")?.focus();
     return;
@@ -1350,6 +1396,8 @@ watch(detail, async (value) => {
   if (value && !detailDialog.value?.open) detailDialog.value?.showModal();
 });
 function fallbackParent() {
+  const loan = loanPage.value;
+  if (loan) return loan.panel === "list" ? "assets" : loanRoute(loan.kind);
   if (route.value.startsWith("savings/archive/")) return archiveList.value || !archiveScope.value ? "savings" : archiveEdit.value ? route.value.slice(0,-5) : archiveRoot.value;
   if (route.value === "personalization/tab-order") return "personalization";
   if (route.value === "theme/keyboard") return "theme";
@@ -1365,7 +1413,7 @@ function back() {
   if (editor.value) editor.value = "";
   else if (detail.value) detail.value = undefined;
   else if (menu.value) menu.value = false;
-  else if (phoneAssetDetail.value) void closePhoneAssetDetail();
+  else if (!loanPage.value && phoneAssetDetail.value) void closePhoneAssetDetail();
   else if (!rootTab.value) {
     if (history.state?.from) history.back();
     else {
@@ -1501,7 +1549,7 @@ window.addEventListener("keydown", (e) => {
   <TagManagement v-else-if="route === 'taxonomy'" :key="profileId + '/' + book" :owner="profileId" :book="book" @back="back" />
   <PersonalProfile v-else-if="route === 'profile' || route === 'password'" :key="route + profileId" :focus-password="focusProfilePassword" :display-name="displayName" @rename="rename" :owner="profileId" :avatar-url="avatarUrl" @avatar="setAvatar" @back="back" @logout="user = ''; detail = undefined; editor = ''; nav('books')" />
   <template v-else
-    ><nav v-if="tablet" class="ipad-rail" :aria-label="t('侧栏导航')" :inert="!!editor || !!detail">
+    ><nav v-if="tablet && !loanPage" class="ipad-rail" :aria-label="t('侧栏导航')" :inert="!!editor || !!detail">
       <button class="avatar" :aria-label="t('打开设置')" data-menu-trigger @click="nav('settings')"><img v-if="avatarUrl" :src="avatarUrl" alt=""/><Icon v-else name="user"/></button>
       <button v-for="(label,k) in {...visibleTabs,settings:'设置'}" :aria-current="(route in tabs ? route : 'settings') === k ? 'page' : undefined" @click="nav(k)">
         <Icon :name="({books:'ledgerBook',assets:'assetStack',savings:'savingsDrop',reports:'bars',settings:'settings'})[k]"/>{{ t(label) }}
@@ -1526,7 +1574,16 @@ window.addEventListener("keydown", (e) => {
         <Icon name="plus" :size="25" />
       </button>
     </nav>
-    <main :key="bookReset" :class="['page', route, { 'home-page': rootTab && (route !== 'assets' || !assetPanel), 'phone-asset-home': phoneAssetHome, 'phone-asset-detail': phoneAssetDetail }]" :inert="!!editor || !!detail">
+    <LoanManagement v-if="loanPage && s.books.length" :key="`${profileId}/${book}`" :page="loanPage" :owner-book="book"
+      :accounts="accounts" :archived-ids="archivedIds" :on-home="loansOnAssetHome" :asset-enabled="prefs.enabled"
+      :active="hasActiveBookState" :blocked="!!editor || !!detail" :balance="a => assetRowBalance([a])" :save="saveLoanPreferences"
+      @navigate="navigateLoan" @back="back" @add="data => open('account', data)">
+      <template #detail="{ account }">
+        <AssetAccountDetail :account="account" :flows="accountFlows(account)" :display="display" :show-signs="personal.showSigns" editable
+          @edit="open('editAccount',{...account})" @adjust="open('adjust',{account:account.id,assetScope:true})" />
+      </template>
+    </LoanManagement>
+    <main v-show="!loanPage || !s.books.length" :key="bookReset" :class="['page', assetHomeRoute ? 'assets' : route, { 'home-page': (rootTab || !!loanPage) && (!assetHomeRoute || !assetPanel), 'phone-asset-home': phoneAssetHome, 'phone-asset-detail': phoneAssetDetail }]" :inert="!!editor || !!detail">
       <header v-if="!['theme','theme/keyboard'].includes(route) && !route.startsWith('budget') && !['billImport','billExport','claims','claimSettings'].includes(route)" ref="assetHeader" class="topline" :class="{ 'asset-title-compact': phoneAssetHome && assetTitleCompact }">
         <button v-if="!rootTab" class="round" :aria-label="t('返回')" @click="back">
           <Icon name="back" />
@@ -1539,9 +1596,9 @@ window.addEventListener("keydown", (e) => {
         >
           <Icon name="plus" />
         </button>
-        <div v-if="tablet || !rootTab" class="page-title" :class="{ 'rule-bills-title': ruleBillsPage }">
+        <div v-if="tablet || (!rootTab && (!loanPage || !s.books.length))" class="page-title" :class="{ 'rule-bills-title': ruleBillsPage }">
           <h2 tabindex="-1" ref="pageTitle" :title="ruleBillsPage ? billsRule?.params.name : undefined">
-            {{ ruleBillsPage ? (billsRule?.params.name || paramsCategoryLabel(billsRule?.params) || names[billsRule?.params.operation] || t("周期账单")) : calendar ? t("收支日历") : t(titles[route]) }}
+            {{ ruleBillsPage ? (billsRule?.params.name || paramsCategoryLabel(billsRule?.params) || names[billsRule?.params.operation] || t("周期账单")) : calendar ? t("收支日历") : t(titles[assetHomeRoute ? 'assets' : route]) }}
           </h2>
           <button v-if="route==='accountTemplates'" class="heading-help-target" aria-label="模板帮助" @click="templateHelp?.showModal()">?</button>
           <button v-if="settingsSplit || route==='rules'" class="rule-help" :aria-label="t('周期帮助')" @click="ruleHelp?.showModal()">?</button>
@@ -1596,7 +1653,7 @@ window.addEventListener("keydown", (e) => {
 
         </div>
       </template>
-      <h1 v-if="rootTab && !tablet" v-show="!phoneAssetDetail" tabindex="-1" ref="pageTitle">{{ t(titles[route]) }}</h1>
+      <h1 v-if="(rootTab || (loanPage && s.books.length)) && !tablet" v-show="!phoneAssetDetail" tabindex="-1" ref="pageTitle">{{ t(titles[assetHomeRoute ? 'assets' : route]) }}</h1>
       <p role="status" v-if="feedback && route !== 'billImport' && route !== 'billExport'">{{ feedback }}</p>
       <template
         v-if="
@@ -1809,7 +1866,7 @@ window.addEventListener("keydown", (e) => {
           <p v-else-if="!visibleRows.length && !error">所选日期没有流水</p>
         </template>
       </template>
-      <template v-else-if="route === 'assets'"
+      <template v-else-if="assetHomeRoute"
         ><section v-if="assetPanel" class="asset-organization">
           <header><button @click="assetPanel=''">返回</button><h2>{{ assetPanel === "groups" ? "资产分组" : "归档" }}</h2></header>
           <template v-if="assetPanel === 'groups'">
@@ -1869,20 +1926,21 @@ window.addEventListener("keydown", (e) => {
           </div>
         </article>
         <div v-if="prefs.enabled && prefs.loans" class="loans">
-          <button v-for="k in ['借入', '借出']" :aria-label="k+'管理'" :aria-expanded="loanKind===k" @click="loanKind=loanKind===k?'':k">
+          <button v-for="k in loanKinds" :key="k" type="button" :data-loan-entry="k" :aria-label="k+'管理'"
+            :aria-expanded="phoneAssetHome ? undefined : loanKind===k" @click="enterLoanManagement(k)">
             <span v-if="phoneAssetHome" class="asset-phone-loan-icon"><Icon :name="k==='借入'?'loanIn':'loanOut'" :size="17" /></span>
             <span v-else-if="tablet" class="loan-icon"><Icon :name="k==='借入'?'down':'up'"/></span><small>总{{ k }}</small>
             <b v-if="phoneAssetHome" class="asset-loan-amount">{{ assetMoney(loanTotal(k),currency) }}</b>
             <template v-else>{{ display(loanTotal(k)) }}</template>
           </button>
         </div>
-        <section v-if="prefs.enabled && prefs.loans && loanKind">
+        <section v-if="!phoneAssetHome && prefs.enabled && prefs.loans && loanKind">
           <h2>{{ loanKind }}管理</h2>
-          <button v-for="a in accounts.filter(a=>a.kind===loanKind && (a.visible || showHidden))" @click="open('editAccount',{...a})">{{ a.name }} · {{ assetRowBalance([a]) }}</button>
+          <button v-for="a in listedAccounts.filter(a=>a.kind===loanKind && (a.visible || showHidden))" :key="a.id" @click="open('editAccount',{...a})">{{ a.name }} · {{ assetRowBalance([a]) }}</button>
           <button @click="open('account',{kind:loanKind,loan:true})">新增{{ loanKind }}账户</button>
         </section>
         <MobileAssetGroups v-if="phoneAssetHome" :key="profileId+'/'+book"
-          :names="orderedGroups" :rows="assetRows" :subtotal="sectionSubtotal" :money="assetMoney" :balance="assetRowBalance"
+          :names="orderedGroups" :rows="shownAssetRows" :subtotal="sectionSubtotal" :money="assetMoney" :balance="assetRowBalance"
           :credit="credit" :as-of="today()" @open="openPhoneAssetDetail"
           @adjust="a=>open('adjust',{account:a.id,assetScope:true})" />
         <template v-else><section
@@ -1891,19 +1949,19 @@ window.addEventListener("keydown", (e) => {
           <h2 v-if="k === fundsSection">
             <button type="button" class="asset-wide-funds-toggle" :aria-expanded="!wideFundsCollapsed"
               @click="wideFundsCollapsed = !wideFundsCollapsed">
-              <span>{{ k }} ({{ assetRows.get(k)?.length ?? 0 }})</span>
+              <span>{{ k }} ({{ shownAssetRows.get(k)?.length ?? 0 }})</span>
               <small class="asset-group-total">{{ sectionSubtotal(k) }}</small>
               <Icon name="down" :size="14" />
             </button>
           </h2>
           <h2 v-else>
-            {{ k }} <span v-if="tablet">({{ assetRows.get(k)?.length }})</span>
+            {{ k }} <span v-if="tablet">({{ shownAssetRows.get(k)?.length }})</span>
             <small>纳入小计 {{ sectionSubtotal(k) }}</small>
           </h2>
           <div
             class="row"
             v-show="k !== fundsSection || !wideFundsCollapsed"
-            v-for="{ first: a, members } in assetRows.get(k)" :key="a.id"
+            v-for="{ first: a, members } in shownAssetRows.get(k)" :key="a.id"
           >
             <AccountBadge :account="a" />
             <div v-if="members.length > 1" class="grow">
@@ -1956,26 +2014,12 @@ window.addEventListener("keydown", (e) => {
         </div><div v-if="tablet || selectedAccount" class="ipad-pane account-flow" :key="selectedAccount?.id">
           <template v-if="selectedAccount">
           <div v-if="phoneAssetDetail" class="asset-detail-back"><button type="button" @click="closePhoneAssetDetail"><Icon name="back" :size="18" />返回资产</button></div>
-          <section class="hero"><AccountBadge :account="selectedAccount" /><small :tabindex="phoneAssetDetail ? -1 : undefined" ref="assetDetailTitle">{{ selectedAccount.name }} · 当前余额 · {{ selectedAccount.currency }}</small><strong>{{ display(selectedAccount.balance, selectedAccount.currency) }}</strong>
-          <p v-if="selectedAccount.subtype">{{ selectedAccount.subtype }} {{ selectedAccount.accountDisplay?.bank }}</p>
-          <p v-if="selectedAccount.note">{{ selectedAccount.note }}</p>
-          <p v-if="selectedAccount.accountDisplay?.statementDay">账单日 {{ selectedAccount.accountDisplay.statementDay }}</p>
-          <p v-if="selectedAccount.accountDisplay?.reminderTime">提醒时间（仅记录） {{ selectedAccount.accountDisplay.reminderTime }}</p>
-          <p v-if="selectedAccount.accountDisplay?.repaymentDay">还款日期 {{ selectedAccount.accountDisplay.repaymentDay }}</p>
-          <p v-if="phoneAssetDetail && credit[selectedAccount.id]">欠款 {{ display(credit[selectedAccount.id].debt, selectedAccount.currency) }} · {{ month }} 账单 {{ display(credit[selectedAccount.id].statement, selectedAccount.currency) }}</p>
-          <p v-if="credit[selectedAccount.id]?.available != null">可用额度 {{ display(credit[selectedAccount.id].available, selectedAccount.currency) }}</p>
-          <p v-if="selectedAccount.accountDisplay?.loanRate">利率 {{ selectedAccount.accountDisplay.loanRate }}</p>
-          <p v-if="selectedAccount.accountDisplay?.repaymentMethod">还款方式 {{ selectedAccount.accountDisplay.repaymentMethod }}</p>
-          <p v-if="selectedAccount.accountDisplay?.loanTerm">贷款期 {{ selectedAccount.accountDisplay.loanTerm }}</p>
-          <button v-if="selectedAccount.kind==='信贷' && prefs.enabled && prefs.repayment && (selectedAccount.visible || prefs.chooseHidden)" @click="open('entry',{repayTo:selectedAccount.id})">本期还款</button>
-          <button v-if="phoneAssetDetail" @click="open('editAccount',{...selectedAccount})">编辑账户</button>
-          <button @click="open('adjust',{account:selectedAccount.id,assetScope:true})">调整余额</button></section>
-          <section v-for="(rows,m,index) in accountFlows" :key="m"><details :open="index===0"><summary>{{ m }} · {{ rows.length }} 笔
-            <small>流入 {{ display(rows.reduce((n,row)=>n+Math.max(row.delta,0),0),selectedAccount.currency) }} · 流出 {{ display(rows.reduce((n,row)=>n-Math.min(row.delta,0),0),selectedAccount.currency) }}</small></summary>
-            <template v-for="(row,i) in rows" :key="row.event.id">
-              <h3 v-if="!i || rows[i-1].event.date!==row.event.date">{{ row.event.date }}</h3>
-              <div class="row"><LedgerCategory :event="row.event"><small>{{ billClock(row.event.time) || (timePrefs.billTime ? "—" : "") }}</small></LedgerCategory><b>{{ personal.showSigns && row.delta>0 ? '+' : '' }}{{ display(row.delta, selectedAccount.currency) }}<small>余额 {{ display(row.balance, selectedAccount.currency) }} {{ selectedAccount.currency }}</small></b></div>
-            </template></details></section></template>
+          <AssetAccountDetail ref="assetDetail" :account="selectedAccount" :flows="accountFlows(selectedAccount)"
+            :display="display" :credit="credit[selectedAccount.id]" :compact="phoneAssetDetail" :editable="phoneAssetDetail" :show-signs="personal.showSigns"
+            :repay="selectedAccount.kind==='信贷' && prefs.enabled && prefs.repayment && (selectedAccount.visible || prefs.chooseHidden)"
+            @repayment="open('entry',{repayTo:selectedAccount.id})" @edit="open('editAccount',{...selectedAccount})"
+            @adjust="open('adjust',{account:selectedAccount.id,assetScope:true})" />
+          </template>
           <p v-else class="choose-empty">请选择资产账户</p>
         </div></div>
         <dialog v-if="phoneAssetHome" ref="hiddenAssetsDialog" class="hidden-assets-dialog"

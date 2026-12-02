@@ -1,7 +1,8 @@
 from .service import lookup, replaying, require
 
 DEFAULTS = dict(enabled=True, remind=True, byCategory=True, byLast=False, throughToday=True,
-                chooseHidden=False, hiddenBills=False, repayment=True, loans=True, assignBook=False)
+                chooseHidden=False, hiddenBills=False, repayment=True, loans=True,
+                loansOnAssetHome=True, assignBook=False)
 
 
 def settings_for(s, book):
