@@ -7161,6 +7161,7 @@
 !ui/AmountCalculator.vue
 !ui/App.vue
 !ui/AppearanceSettings.vue
+!ui/AssetAccountActions.vue
 !ui/AssetAccountDetail.vue
 !ui/AssetSettings.vue
 !ui/Attachments.vue
@@ -7289,8 +7290,8 @@
 !ui/HiddenAssetsList.vue
 !ui/useRowSwipe.ts
 !dist/assets/BillMap-CZ0NXuGW.css
-!dist/assets/BillMap--MtnUsmd.js
-!dist/assets/index-CK8aVCvd.css
-!dist/assets/index-Bdodp3Hm.js
+!dist/assets/BillMap--wvVIBAO.js
+!dist/assets/index-C2Hlfa8_.css
+!dist/assets/index-DYIjvsMV.js
 !dist/assets/maplibre-gl-csp-worker-IWcPH1Lr.js
 !dist/assets/world-land-D8MPixL-.svg

@@ -46,6 +46,7 @@ import {
 } from "./store";
 const props = defineProps<{ action: string; seed: Row; owner: number; scopedAsset?: boolean }>(),
   emit = defineEmits(["close", "fresh", "templateSaved"]);
+const scopedAsset = props.scopedAsset;
 const { fixedLoanKind, ...initialSeed } = props.seed;
 const f = reactive<Row>({
   date: day.value,
@@ -322,16 +323,17 @@ function browserBack(event: PopStateEvent) {
   back();
 }
 onMounted(() => {
-  if (!accountEditor || props.scopedAsset) return;
+  if (!accountEditor || scopedAsset) return;
   armHistory();
   window.addEventListener("popstate", browserBack, true);
 });
 onBeforeUnmount(() => {
   window.removeEventListener("popstate", browserBack, true);
-  if (accountEditor && !props.scopedAsset) afterNumericPop(() => {
+  if (accountEditor && !scopedAsset) afterNumericPop(() => {
     if (history.state?.accountEditor === historyToken && location.href === entryUrl) history.back();
   });
-  nextTick(() => origin?.focus());
+  // The hidden-assets dialog restores its specific trigger after reopening.
+  if (!scopedAsset) nextTick(() => origin?.focus());
 });
 async function submit() {
   if (saving.value) return;

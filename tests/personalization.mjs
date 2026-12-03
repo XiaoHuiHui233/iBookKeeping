@@ -19,7 +19,8 @@ globalThis.window = {
   clearTimeout,
   setTimeout,
   setInterval() {},
-  scrollTo() {},
+  scrollY: 0,
+  scrollTo(_x, y) { this.scrollY = y; },
   location,
   addEventListener: windowEvents.addEventListener.bind(windowEvents),
   removeEventListener: windowEvents.removeEventListener.bind(windowEvents),
@@ -121,6 +122,8 @@ globalThis.fetch = async (url, opts) => {
       break;
     case "/api/v1/write":
       writes.push(JSON.parse(opts.body));
+      if (writes.at(-1).data.changes?.organize?.operation === "delete")
+        return {ok: false, status: 400, json: async () => ({error: "已有流水，不能删除账户"})};
       result = { id: 42 };
       break;
     case "/api/v1/state-version":
@@ -139,6 +142,8 @@ const bundle = await build({
     resolveDir: process.cwd(),
     contents: `
  export * from './ui/store';export * from './ui/personalLedger';export * from './ui/personalization';
+ export {phone} from './ui/appearance';
+ export {default as AccountDetail} from './ui/AssetAccountDetail.vue';
  export {useFormSurface} from './ui/surfaces/useFormSurface';
  export {default as FieldSheet} from './ui/surfaces/FieldSheet.vue';
  export {default as App} from './ui/App.vue';
@@ -192,8 +197,10 @@ const {
 Object.assign(s, state);
 book.value = 8;
 profileId.value = 7;
+class TestElement {}
+globalThis.HTMLElement = TestElement;
 function element(type, text = "") {
-  return markRaw({
+  return markRaw(Object.setPrototypeOf({
     type,
     text,
     props: {},
@@ -212,7 +219,9 @@ function element(type, text = "") {
       return null;
     },
     scrollTo() {},
-    focus() {},
+    focus() { document.activeElement = this; },
+    getBoundingClientRect() { return {bottom: 0}; },
+    get isConnected() { return !!this.parent; },
     addEventListener() {},
     removeEventListener() {},
     showModal() {
@@ -224,7 +233,7 @@ function element(type, text = "") {
     querySelector() {
       return null;
     },
-  });
+  }, TestElement.prototype));
 }
 function remove(el) {
   if (el.parent) {
@@ -719,7 +728,7 @@ await click(
 );
 for (const [name, expected, rowAmount] of [
   ["测试账户", "-1,200.50000", "¥ -1,200.50000"],
-  ["测试日元", "-1,200.00000", "¥ -60.00000"],
+  ["测试日元", "-1,200.00000", "JPY -1,200.00000"],
 ]) {
   const nameButton = find((e) => e.props["aria-label"] === name + "详情");
   assert.ok(contents(nameButton.parent.parent).includes(rowAmount));
@@ -782,10 +791,178 @@ for (const hidden of [true, false]) {
     assert.ok(!document.documentElement.classList["personal-masked"]);
   }
 }
+// The same application switches from the wide account detail above to the
+// phone account detail without loading any browser or private fixture.
+mod.exports.phone.value = true;
+await click(tab("资产"));
+location.hash = "#assets";
+const phoneAccount = find(e => e.type === "button" && e.props["aria-label"] === "测试账户详情");
+window.scrollY = 230;
+const writesBeforeDetail = writes.length;
+await phoneAccount.props.onClick({ currentTarget: phoneAccount });
+await settle();
+const isDetailHeader = e => e.type === "header" && e.children.some(child => child.type === "h1" && child.text === "账户详情");
+const detailHeader = () => find(isDetailHeader);
+const buttons = el => el.children.filter(e => e.type === "button");
+assert.deepEqual(buttons(detailHeader()).map(e => e.props["aria-label"]), ["返回", "记一笔"]);
+assert.ok(!application.all().some(e => e.type === "nav" && e.props["aria-label"] === "主导航"));
+const moreInCard = find(e => e.type === "button" && e.props["aria-label"] === "更多" && contents(e.parent).includes("测试账户"));
+assert.ok(contents(moreInCard.parent.parent).includes("账户余额 (CNY)"));
+assert.ok(contents(moreInCard.parent.parent).includes("-¥1,200.50000"));
+assert.ok(!application.all().some(e => e.type === "button" && e.text === "调整余额"));
+await buttons(detailHeader())[1].props.onClick({ currentTarget: buttons(detailHeader())[1] });
+await settle();
+const assetEntrySheet = find(e => e.props["data-mode"] === "expense");
+assert.match(contents(assetEntrySheet), /测试账户/);
+await click(e => e.props.class === "entry-close");
+assert.ok(document.activeElement === buttons(detailHeader())[1], "closing entry returns to the visible detail add button");
+const pencil = find(e => e.type === "button" && e.props["aria-label"] === "调整余额");
+pencil.props.onClick({currentTarget: pencil});
+await settle();
+const adjustTitle = find(e => e.props.id === "editor-title" && contents(e).includes("调整余额"));
+assert.ok(contents(adjustTitle.parent.parent).includes("测试账户"));
+await click(e => e.type === "button" && e.props["aria-label"] === "返回" && e.parent === adjustTitle.parent);
+assert.ok(document.activeElement === pencil, "closing balance adjustment returns to its pencil");
+const textButton = label => e => e.type === "button" && contents(e) === label;
+await moreInCard.props.onClick({currentTarget: moreInCard});
+await settle();
+assert.equal(moreInCard.props["aria-expanded"], true);
+assert.ok(!application.all().some(textButton("删除账户"))); // The existing API only deletes hidden accounts.
+await click(textButton("归档账户"));
+assert.ok(application.all().some(textButton("确认归档")));
+await click(textButton("取消"));
+assert.equal(writes.length, writesBeforeDetail);
+await buttons(detailHeader())[0].props.onClick();
+await settle();
+assert.ok(!application.all().some(isDetailHeader));
+assert.ok(document.activeElement === phoneAccount, "account detail back restores the originating row focus");
+assert.equal(window.scrollY, 230);
+
+// Simulate native dialog/history boundaries; dispatch the real page handlers.
+globalThis.PopStateEvent = class extends Event {
+  constructor(state) { super("popstate"); this.state = state; }
+};
+const historyStack = [null];
+history.pushState = state => { historyStack.push(state); history.state = state; };
+history.back = () => {
+  historyStack.pop();
+  history.state = historyStack.at(-1);
+  windowEvents.dispatchEvent(new PopStateEvent(history.state));
+};
+s.accounts.push({...account, id: 16, name: "样例隐藏", currency: "USD", visible: false});
+const eye = find(e => e.type === "button" && e.props["aria-keyshortcuts"] === "Shift+Enter");
+eye.props.onKeydown({key: "Enter", shiftKey: true, preventDefault() {}});
+await settle();
+const hiddenDialog = find(e => e.type === "dialog" && e.props["aria-labelledby"] === "hidden-assets-title");
+assert.equal(hiddenDialog.open, true);
+hiddenDialog.scrollTop = 120;
+const hiddenButton = find(e => e.type === "button" && e.props["aria-label"] === "样例隐藏详情");
+hiddenButton.props.onClick({currentTarget: hiddenButton});
+await settle();
+const addHidden = buttons(detailHeader())[1];
+assert.match(contents(find(e => e.props.class === "account-balance-card")), /账户余额 \(USD\).*\$0\.00000/);
+assert.equal(addHidden.props.disabled, true);
+addHidden.props.onClick({currentTarget: addHidden});
+await settle();
+assert.ok(!application.all().some(e => e.props["data-mode"] === "expense"));
+s.settings.assetBooks = {8: {chooseHidden: true}};
+await settle();
+assert.equal(addHidden.props.disabled, false);
+addHidden.props.onClick({currentTarget: addHidden});
+await settle();
+assert.equal(hiddenDialog.open, false);
+await click(e => e.props.class === "entry-close");
+assert.equal(hiddenDialog.open, true);
+assert.ok(document.activeElement === addHidden, "closing entry returns focus to the hidden detail add button");
+assert.equal(writes.length, writesBeforeDetail);
+const hiddenPencil = find(e => e.type === "button" && e.props["aria-label"] === "调整余额");
+hiddenPencil.props.onClick({currentTarget: hiddenPencil});
+await settle();
+assert.equal(hiddenDialog.open, false);
+const hiddenAdjust = find(e => e.props.id === "editor-title" && contents(e).includes("调整余额"));
+assert.match(contents(hiddenAdjust.parent.parent), /样例隐藏 · USD/);
+await click(e => e.type === "button" && e.props["aria-label"] === "返回" && e.parent === hiddenAdjust.parent);
+assert.ok(document.activeElement === hiddenPencil);
+assert.equal(writes.length, writesBeforeDetail);
+const hiddenMore = find(e => e.type === "button" && e.props["aria-label"] === "更多" && contents(e.parent).includes("样例隐藏"));
+hiddenMore.props.onClick({currentTarget: hiddenMore});
+await settle();
+await click(textButton("删除账户"));
+assert.equal(writes.length, writesBeforeDetail);
+await click(textButton("确认删除"));
+assert.deepEqual(writes.at(-1).data.changes.organize, {operation: "delete", account: 16});
+assert.ok(application.all().some(e => e.props.role === "alert" && contents(e) === "已有流水，不能删除账户"));
+await click(textButton("取消"));
+assert.ok(document.activeElement === hiddenMore, "cancel restores focus to the card's More button");
+buttons(detailHeader())[0].props.onClick();
+await settle();
+assert.equal(hiddenDialog.open, true);
+assert.equal(hiddenDialog.scrollTop, 120);
+assert.ok(document.activeElement === hiddenButton, "returning to hidden assets restores its originating row focus");
+history.back();
+await settle();
+assert.equal(hiddenDialog.open, false);
+history.pushState = () => {};
+delete s.settings.assetBooks;
 application.unmount();
 console.log(
-  "Application copy, account detail and currency balance checks passed.",
+  "Application copy, wide/phone account detail and currency balance checks passed.",
 );
+
+// The account view uses each posting's native signed delta and running balance,
+// not transaction-level spending/income, even for a cross-currency transfer.
+const native = { id: 300, name: "样例港币", currency: "HKD", balance: 11010 };
+const peer = { id: 301, name: "样例外币", currency: "USD" };
+s.accounts.push(native, peer);
+const transferPosting = {
+  event: {id: 700, kind: "transfer", book: 8, date: "2024-03-03", time: "13:27", postings: [[native.id, 5200], [peer.id, -660]], income: 0, expense: 0},
+  delta: 5200, balance: 11010,
+};
+const repaymentPosting = {
+  event: {id: 699, kind: "repayment", operationLabel: "还款", book: 8, date: "2024-03-03", postings: [[native.id, -1299], [999, 1299]], income: 0, expense: 0},
+  delta: -1299, balance: 5810,
+};
+const previousPosting = {
+  event: {id: 698, kind: "transfer", book: 8, date: "2024-01-22", postings: [[native.id, 7109], [peer.id, -777]]},
+  delta: 7109, balance: 7109,
+};
+s.settings.timePreferences = {monthStart: 15, hour24: false};
+set("minimumDecimals", 2);
+const masked = ref(false), signed = ref(true);
+const historyDetail = mount({ setup: () => () => h(mod.exports.AccountDetail, {
+  account: native, mobile: true, showSigns: signed.value, masked: masked.value,
+  display: amount => masked.value ? "••••" : ledgerFmt(amount, "HKD"),
+  flows: {"2024-02": [transferPosting, repaymentPosting], "2024-01": [previousPosting]},
+}) });
+const periods = () => historyDetail.all().filter(e => e.type === "details");
+assert.deepEqual(periods().map(e => e.props.open), [true, false]);
+const currentMonth = periods()[0];
+const summaryText = () => contents(currentMonth.children.find(e => e.type === "summary"));
+assert.match(summaryText(), /2024年 02月.*02-15.*03-14.*流出.*HK\$12\.99.*流入.*HK\$52\.00/);
+const currentText = () => contents(currentMonth);
+assert.match(currentText(), /03-03 星期日.*流入.*HK\$52\.00.*流出.*HK\$12\.99/);
+assert.match(currentText(), /03-03 下午1:27.*样例外币 → 样例港币.*\+HK\$52\.00.*HK\$110\.10/);
+assert.match(currentText(), /还款.*-HK\$12\.99.*HK\$58\.10/);
+assert.doesNotMatch(currentText(), /未知账户|样例港币 →/);
+assert.ok(historyDetail.all().some(e => e.type === "img" && e.props.src?.endsWith(encodeURIComponent("转账") + ".png")));
+assert.match(contents(periods()[1]), /2024年 01月.*01-15.*02-14.*流入.*HK\$71\.09/);
+currentMonth.open = false;
+currentMonth.props.onToggle({currentTarget: currentMonth});
+await nextTick();
+assert.equal(currentMonth.props.open, false);
+signed.value = false;
+await nextTick();
+assert.doesNotMatch(currentText(), /\+HK\$/);
+assert.match(currentText(), /-HK\$12\.99/);
+masked.value = true;
+s.settings.timePreferences.billTime = false;
+await nextTick();
+assert.doesNotMatch(currentText(), /HK\$|52\.00|13:27|下午1:27/);
+assert.match(currentText(), /••••/);
+assert.equal(currentMonth.props.open, false);
+historyDetail.unmount();
+delete s.settings.timePreferences;
+console.log("Phone account period, per-posting currency, date, masking and collapse checks passed.");
 
 // Two different sort interactions. Only confirming a moved category writes.
 const beforeSort = writes.length;

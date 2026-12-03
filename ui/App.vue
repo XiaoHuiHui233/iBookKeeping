@@ -41,6 +41,7 @@ import MobileAssetGroups from "./MobileAssetGroups.vue";
 import HiddenAssetsList from "./HiddenAssetsList.vue";
 import LoanManagement from "./LoanManagement.vue";
 import AssetAccountDetail from "./AssetAccountDetail.vue";
+import AssetAccountActions from "./AssetAccountActions.vue";
 import { loanAccountOnHome, loanHomeReturn, loanKinds, loanRoute, readLoanRoute, type LoanKind } from "./assetLoans";
 import { randomUUID } from "./uuid";
 import CategoryManager from "./CategoryManager.vue";
@@ -764,8 +765,10 @@ const hiddenAssetsDialog = ref<HTMLDialogElement>();
 const hiddenAssetsOpen = ref(false);
 const hiddenAssetsScrolled = ref(false);
 const hiddenAssetsBack = ref<HTMLButtonElement>();
+const phoneAssetMore = ref<HTMLButtonElement>();
 const hiddenAssetsMore = ref<HTMLButtonElement>();
-const hiddenActionFocus = ref<HTMLButtonElement>();
+const hiddenQuickFocus = ref<HTMLButtonElement>();
+const assetActionPanel = ref<InstanceType<typeof AssetAccountActions>>();
 const hiddenAssetDetail = ref<InstanceType<typeof AssetAccountDetail>>();
 const hiddenAssetId = ref<number>();
 const hiddenScope = computed(() => user.value && hasActiveBookState.value ? `${profileId.value}/${book.value}` : "");
@@ -774,17 +777,21 @@ const hiddenAccount = computed(() => hiddenAssetsOpen.value && hiddenScope.value
 const hiddenFlows = computed(() => hiddenAccount.value ? accountFlows(hiddenAccount.value, true) : {});
 const hiddenCanEnter = computed(() => !!hiddenAccount.value &&
   bookAccounts(book.value, true).some(a => a.id === hiddenAssetId.value));
-type HiddenAssetOperation = "unhide" | "archive" | "delete";
+const phoneCanEnter = computed(() => !!selectedAccount.value &&
+  bookAccounts(book.value, true).some(a => a.id === selectedAccount.value?.id));
+type AssetAccountOperation = "unhide" | "archive" | "delete";
 type HiddenQuickOperation = "edit" | "unhide" | "delete";
 const hiddenQuick = ref<{operation: HiddenQuickOperation; ids: number[]; selected?: number; scroll: number; trigger?: HTMLElement}>();
 const quickMembers = computed(() => hiddenQuick.value && hiddenAssetsOwner === hiddenScope.value
   ? hiddenQuick.value.ids.flatMap(id => hiddenAssetAccounts.value.filter(a => a.id === id)) : []);
 const actionAccount = computed(() => hiddenQuick.value
-  ? quickMembers.value.find(a => a.id === hiddenQuick.value?.selected) : hiddenAccount.value);
-const hiddenAction = ref<"" | "menu" | "archive" | "delete">("");
-const hiddenActionError = ref("");
-const hiddenActionBusy = ref(false);
-let hiddenOperationKey: {operation: HiddenAssetOperation; key: string} | undefined;
+  ? quickMembers.value.find(a => a.id === hiddenQuick.value?.selected)
+  : hiddenAssetsOpen.value ? hiddenAccount.value
+  : phoneAssetDetail.value && hiddenScope.value ? selectedAccount.value : undefined);
+const assetAction = ref<"" | "menu" | "archive" | "delete">("");
+const assetActionError = ref("");
+const assetActionBusy = ref(false);
+let assetOperationKey: {operation: AssetAccountOperation; key: string} | undefined;
 const hiddenEditor = ref<{ key: number; scroll: number; trigger?: HTMLElement }>();
 let hiddenAssetsOwner = "";
 let hiddenListOrigin: { trigger: HTMLElement | null; scroll: number } | undefined;
@@ -818,7 +825,7 @@ function closeHiddenAssets(restore = true) {
   hiddenAssetId.value = undefined;
   hiddenListOrigin = undefined;
   hiddenQuick.value = undefined;
-  resetHiddenAction();
+  resetAssetAction();
   hiddenAssetsOwner = "";
   if (restore && assetEye.value?.isConnected && hiddenAssetsScroll !== undefined) {
     window.scrollTo(0, hiddenAssetsScroll);
@@ -843,9 +850,9 @@ function cancelHiddenAssetsPointer() {
   hiddenAssetsPointerStarted = false;
 }
 function dismissHiddenAssets() {
-  if (hiddenAssetsReturning || hiddenActionBusy.value) return;
+  if (hiddenAssetsReturning || assetActionBusy.value) return;
   if (hiddenQuick.value) { void finishHiddenQuick(); return; }
-  if (hiddenAction.value) { void showHiddenAction(""); return; }
+  if (assetAction.value) { void showAssetAction(""); return; }
   if (history.state?.assetHiddenList === hiddenAssetsOwner) {
     hiddenAssetsReturning = true;
     history.back();
@@ -863,7 +870,7 @@ function openHiddenAccount(account: Row, trigger: EventTarget | null) {
 }
 async function showHiddenAccount(id?: number) {
   if (id === hiddenAssetId.value) return;
-  resetHiddenAction();
+  resetAssetAction();
   if (id !== undefined && hiddenAssetId.value === undefined && hiddenAssetsDialog.value?.open) {
     // Forward can re-enter a detail without another click on the list.
     hiddenListOrigin = {trigger:hiddenListOrigin?.trigger ?? null, scroll:hiddenAssetsDialog.value.scrollTop};
@@ -879,16 +886,16 @@ async function showHiddenAccount(id?: number) {
   } else if (hiddenAccount.value) hiddenAssetDetail.value?.focusTitle();
   else hiddenAssetsBack.value?.focus({ preventScroll: true });
 }
-function resetHiddenAction() {
-  hiddenAction.value = "";
-  hiddenActionError.value = "";
-  hiddenOperationKey = undefined;
+function resetAssetAction() {
+  assetAction.value = "";
+  assetActionError.value = "";
+  assetOperationKey = undefined;
 }
 async function finishHiddenQuick() {
   const quick = hiddenQuick.value;
   if (!quick) return;
   hiddenQuick.value = undefined;
-  resetHiddenAction();
+  resetAssetAction();
   await nextTick();
   const dialog = hiddenAssetsDialog.value;
   if (!dialog?.open || hiddenAssetsOwner !== hiddenScope.value || hiddenQuick.value || hiddenAssetId.value !== undefined) return;
@@ -898,64 +905,83 @@ async function finishHiddenQuick() {
 function quickHiddenAction(operation: HiddenQuickOperation, accounts: Row[], trigger?: HTMLElement) {
   const dialog = hiddenAssetsDialog.value;
   if (!dialog?.open || hiddenAssetsReturning || hiddenAssetId.value !== undefined || hiddenQuick.value ||
-      hiddenActionBusy.value || !hiddenScope.value || hiddenAssetsOwner !== hiddenScope.value) return;
+      assetActionBusy.value || !hiddenScope.value || hiddenAssetsOwner !== hiddenScope.value) return;
   const ids = accounts.map(a => a.id).filter(id => hiddenAssetAccounts.value.some(a => a.id === id));
   if (!ids.length) return;
   hiddenQuick.value = {operation, ids, trigger, scroll:dialog.scrollTop};
   if (ids.length === 1) selectQuickMember(ids[0]);
-  else void nextTick(() => hiddenActionFocus.value?.focus({preventScroll:true}));
+  else void nextTick(() => hiddenQuickFocus.value?.focus({preventScroll:true}));
 }
 function selectQuickMember(id: number) {
   const quick = hiddenQuick.value;
   if (!quick || quick.selected !== undefined || !quickMembers.value.some(a => a.id === id)) return;
   quick.selected = id;
-  if (quick.operation === "delete") void showHiddenAction("delete");
+  if (quick.operation === "delete") void showAssetAction("delete");
   else {
-    hiddenAction.value = "menu";
+    assetAction.value = "menu";
     if (quick.operation === "edit") openHiddenEditor("editAccount");
-    else void changeHiddenAccount("unhide");
+    else void changeAssetAccount("unhide");
   }
 }
-async function showHiddenAction(action: typeof hiddenAction.value) {
-  if ((action && !actionAccount.value) || hiddenActionBusy.value) return;
+async function showAssetAction(action: typeof assetAction.value) {
+  if ((action && !actionAccount.value) || assetActionBusy.value) return;
   if (!action && hiddenQuick.value) { await finishHiddenQuick(); return; }
-  resetHiddenAction();
-  hiddenAction.value = action;
+  resetAssetAction();
+  assetAction.value = action;
   await nextTick();
-  if (hiddenAction.value === action)
-    (action ? hiddenActionFocus.value : hiddenAssetsMore.value)?.focus({ preventScroll: true });
+  if (assetAction.value !== action) return;
+  if (action) assetActionPanel.value?.focusFirst();
+  else (hiddenAssetsOpen.value ? hiddenAssetsMore.value : phoneAssetMore.value)?.focus({ preventScroll: true });
 }
-async function changeHiddenAccount(operation: HiddenAssetOperation) {
+async function changeAssetAccount(operation: AssetAccountOperation) {
   const account = actionAccount.value;
   const quick = hiddenQuick.value;
   const scope = hiddenScope.value;
-  if (!account || hiddenActionBusy.value || hiddenAction.value !== (operation === "unhide" ? "menu" : operation)) return;
-  const current = () => hiddenAssetsOpen.value && hiddenAssetsOwner === scope && hiddenScope.value === scope &&
-    (quick ? hiddenQuick.value === quick : hiddenAssetId.value === account.id);
-  if (hiddenOperationKey?.operation !== operation) hiddenOperationKey = {operation, key: randomUUID()};
-  hiddenActionBusy.value = true;
-  hiddenActionError.value = "";
+  if (!account || !scope || assetActionBusy.value || assetAction.value !== (operation === "unhide" ? "menu" : operation) ||
+      (operation !== "archive" && account.visible !== false)) return;
+  const inHidden = hiddenAssetsOpen.value;
+  const current = () => hiddenScope.value === scope && (inHidden
+    ? hiddenAssetsOpen.value && hiddenAssetsOwner === scope && (quick ? hiddenQuick.value === quick : hiddenAssetId.value === account.id)
+    : !hiddenAssetsOpen.value && phoneAssetHome.value && accountId.value === account.id);
+  if (!current()) return;
+  if (assetOperationKey?.operation !== operation) assetOperationKey = {operation, key: randomUUID()};
+  assetActionBusy.value = true;
+  assetActionError.value = "";
   try {
-    await writeAssetOrganization(operation, account.id, undefined, hiddenOperationKey.key);
+    await writeAssetOrganization(operation, account.id, undefined, assetOperationKey.key);
   } catch (e) {
     if (current()) {
-      hiddenActionError.value = e instanceof Error ? e.message : String(e);
-      if (quick) void nextTick(() => { if (current()) hiddenActionFocus.value?.focus({preventScroll:true}); });
+      assetActionError.value = e instanceof Error ? e.message : String(e);
+      void nextTick(() => {
+        if (!current()) return;
+        if (quick?.operation === "unhide") hiddenQuickFocus.value?.focus({preventScroll:true});
+        else assetActionPanel.value?.focusFirst();
+      });
     }
     return;
-  } finally { hiddenActionBusy.value = false; }
+  } finally { assetActionBusy.value = false; }
   if (current()) {
     if (quick) await finishHiddenQuick();
-    else { resetHiddenAction(); dismissHiddenAssets(); }
+    else if (inHidden) { resetAssetAction(); dismissHiddenAssets(); }
+    else await closePhoneAssetDetail();
   }
 }
+function editAssetAction() {
+  if (hiddenAssetsOpen.value) { openHiddenEditor("editAccount"); return; }
+  const account = actionAccount.value;
+  if (!account || assetAction.value !== "menu" || assetActionBusy.value) return;
+  phoneAssetMore.value?.focus({ preventScroll: true });
+  resetAssetAction();
+  open("editAccount", {...account, book: book.value});
+}
+const accountActionEvents = {change: showAssetAction, confirm: changeAssetAccount, edit: editAssetAction};
 function openHiddenEditor(kind: "editAccount" | "adjust" | "entry" | "repayment", trigger?: EventTarget | null) {
   const account = kind === "editAccount" ? actionAccount.value : hiddenAccount.value;
   const dialog = hiddenAssetsDialog.value;
-  if (!account || !dialog?.open || hiddenEditor.value || hiddenActionBusy.value ||
-      (kind === "editAccount" ? hiddenAction.value !== "menu" : !!hiddenAction.value) ||
+  if (!account || !dialog?.open || hiddenEditor.value || assetActionBusy.value ||
+      (kind === "editAccount" ? assetAction.value !== "menu" : !!assetAction.value) ||
       ((kind === "entry" || kind === "repayment") && !hiddenCanEnter.value)) return;
-  resetHiddenAction();
+  resetAssetAction();
   const fields = {book:book.value, currency:account.currency};
   const data = kind === "editAccount" ? {...account, ...fields} : kind === "adjust"
     ? {...fields, account:account.id, assetScope:true}
@@ -1087,14 +1113,29 @@ async function openPhoneAssetDetail(account: Row, target: EventTarget | null) {
   assetDetail.value?.focusTitle();
 }
 async function closePhoneAssetDetail() {
+  if (assetActionBusy.value) return;
   const origin = assetDetailOrigin;
+  resetAssetAction();
   accountId.value = undefined;
   assetDetailOrigin = undefined;
   await nextTick();
-  if (origin?.trigger.isConnected) {
+  if (origin) {
     window.scrollTo(0, origin.scroll);
-    origin.trigger.focus({ preventScroll: true });
+    (origin.trigger.isConnected ? origin.trigger : pageTitle.value)?.focus({ preventScroll: true });
   }
+}
+function backFromPhoneAssetDetail() {
+  if (assetAction.value) void showAssetAction("");
+  else void closePhoneAssetDetail();
+}
+watch([phoneAssetDetail, accountId, hiddenScope], () => {
+  if (!hiddenAssetsOpen.value) resetAssetAction();
+});
+function addPhoneAssetEntry() {
+  const account = selectedAccount.value;
+  if (!phoneAssetDetail.value || !account || !phoneCanEnter.value || assetAction.value || assetActionBusy.value) return;
+  open("entry", {book: book.value, currency: account.currency, account: account.id,
+    scopedAssetEntry: true, operation: "expense"});
 }
 function showAssetPanel(panel: "groups" | "archive") {
   if (phoneAssetHome.value) window.scrollTo(0, 0);
@@ -1619,7 +1660,7 @@ function back() {
   if (editor.value) closeEditor();
   else if (detail.value) detail.value = undefined;
   else if (menu.value) menu.value = false;
-  else if (!loanPage.value && phoneAssetDetail.value) void closePhoneAssetDetail();
+  else if (!loanPage.value && phoneAssetDetail.value) backFromPhoneAssetDetail();
   else if (!rootTab.value) {
     if (history.state?.from) history.back();
     else {
@@ -1761,7 +1802,7 @@ window.addEventListener("keydown", (e) => {
         <Icon :name="({books:'ledgerBook',assets:'assetStack',savings:'savingsDrop',reports:'bars',settings:'settings'})[k]"/>{{ t(label) }}
       </button>
       <div class="rail-actions"><button :aria-label="t('刷新数据')" @click="refreshVisible">↻</button><button v-if="ledgerPage" :aria-label="t('更多')" data-menu-trigger aria-haspopup="dialog" :aria-expanded="menu === 'ledger'" @click="toggleMenu('ledger', $event)"><Icon name="more"/></button></div>
-    </nav><nav v-else-if="rootTab && !editor && !detail" class="tabs bottom-tabs"
+    </nav><nav v-else-if="rootTab && !editor && !detail && !phoneAssetDetail" class="tabs bottom-tabs"
       :class="{ 'with-dock-entry': bottomEntry, 'asset-mobile-tabs': phoneAssetHome }"
       :style="{ '--tab-index': Object.keys(visibleTabs).indexOf(route), '--tab-count': Object.keys(visibleTabs).length }"
       :aria-label="t('主导航')">
@@ -1790,7 +1831,7 @@ window.addEventListener("keydown", (e) => {
       </template>
     </LoanManagement>
     <main v-show="!loanPage || !s.books.length" :key="bookReset" :class="['page', assetHomeRoute ? 'assets' : route, { 'home-page': (rootTab || !!loanPage) && (!assetHomeRoute || !assetPanel), 'phone-asset-home': phoneAssetHome, 'phone-asset-detail': phoneAssetDetail }]" :inert="!!editor || !!detail">
-      <header v-if="!['theme','theme/keyboard'].includes(route) && !route.startsWith('budget') && !['billImport','billExport','claims','claimSettings'].includes(route)" ref="assetHeader" class="topline" :class="{ 'asset-title-compact': phoneAssetHome && assetTitleCompact }">
+      <header v-if="!phoneAssetDetail && !['theme','theme/keyboard'].includes(route) && !route.startsWith('budget') && !['billImport','billExport','claims','claimSettings'].includes(route)" ref="assetHeader" class="topline" :class="{ 'asset-title-compact': phoneAssetHome && assetTitleCompact }">
         <button v-if="!rootTab" class="round" :aria-label="t('返回')" @click="back">
           <Icon name="back" />
         </button>
@@ -2220,58 +2261,49 @@ window.addEventListener("keydown", (e) => {
         <p v-if="assetValuationText">{{ assetValuationText }}</p></template>
         </div><div v-if="tablet || selectedAccount" class="ipad-pane account-flow" :key="selectedAccount?.id">
           <template v-if="selectedAccount">
-          <div v-if="phoneAssetDetail" class="asset-detail-back"><button type="button" @click="closePhoneAssetDetail"><Icon name="back" :size="18" />返回资产</button></div>
           <AssetAccountDetail ref="assetDetail" :account="selectedAccount" :flows="accountFlows(selectedAccount)"
-            :display="display" :credit="credit[selectedAccount.id]" :compact="phoneAssetDetail" :editable="phoneAssetDetail" :show-signs="personal.showSigns"
+            :display="display" :credit="credit[selectedAccount.id]" :mobile="phoneAssetDetail" :show-signs="personal.showSigns"
+            :masked="hidden" :can-enter="phoneAssetDetail && phoneCanEnter" :blocked="assetActionBusy || !!assetAction"
+            @back="backFromPhoneAssetDetail" @entry="addPhoneAssetEntry"
             :repay="selectedAccount.kind==='信贷' && prefs.enabled && prefs.repayment && (selectedAccount.visible || prefs.chooseHidden)"
-            @repayment="open('entry',{repayTo:selectedAccount.id})" @edit="open('editAccount',{...selectedAccount})"
-            @adjust="open('adjust',{account:selectedAccount.id,assetScope:true})" />
+            @repayment="open('entry',{repayTo:selectedAccount.id})" @adjust="open('adjust',{account:selectedAccount.id,assetScope:true})">
+            <template #more>
+              <button ref="phoneAssetMore" type="button" class="account-detail-more" aria-label="更多" :aria-expanded="!!assetAction"
+                :disabled="assetActionBusy || !actionAccount" @click="showAssetAction(assetAction ? '' : 'menu')">更多</button>
+            </template>
+            <template #actions>
+              <AssetAccountActions v-if="actionAccount && assetAction" ref="assetActionPanel" :account="actionAccount"
+                :mode="assetAction" :busy="assetActionBusy" :error="assetActionError" v-on="accountActionEvents" />
+            </template>
+          </AssetAccountDetail>
           </template>
           <p v-else class="choose-empty">请选择资产账户</p>
         </div></div>
         <dialog v-if="phoneAssetHome" ref="hiddenAssetsDialog" class="hidden-assets-dialog"
-          :class="{'hidden-assets-scrolled':hiddenAssetsScrolled}" aria-labelledby="hidden-assets-title"
+          :class="{'hidden-assets-scrolled':hiddenAssetsScrolled, 'hidden-detail-open':hiddenAssetId !== undefined}" aria-labelledby="hidden-assets-title"
           @scroll.passive="hiddenAssetsScrolled = ($event.currentTarget as HTMLElement).scrollTop > 0"
           @pointerdown.capture="beginHiddenAssetsPointer" @pointercancel.capture="cancelHiddenAssetsPointer"
           @cancel.prevent="dismissHiddenAssets" @keydown="cycleFocus($event, hiddenAssetsDialog)">
-          <header>
+          <header v-if="!hiddenAccount">
             <button ref="hiddenAssetsBack" type="button" autofocus aria-label="返回" @click="dismissHiddenAssets"><Icon name="back" :size="23" /></button>
             <h2 id="hidden-assets-title">{{ hiddenAssetId === undefined ? '已隐藏资产' : '账户详情' }}</h2>
-            <div v-if="hiddenAccount" class="hidden-asset-toolbar">
-              <button ref="hiddenAssetsMore" type="button" aria-label="更多" :aria-expanded="hiddenAction !== ''"
-                :disabled="hiddenActionBusy" @click="showHiddenAction(hiddenAction ? '' : 'menu')">⋯</button>
-              <button type="button" aria-label="记一笔" :disabled="!hiddenCanEnter || hiddenActionBusy || !!hiddenAction"
-                :title="hiddenCanEnter ? '记一笔' : '此账户当前不可用于记账'"
-                @click="openHiddenEditor('entry', $event.currentTarget)"><Icon name="plus" :size="21" /></button>
-            </div>
           </header>
-          <section v-if="hiddenQuick || (actionAccount && hiddenAction)" class="hidden-asset-actions"
-            :class="{'hidden-asset-quick-actions':hiddenQuick}" aria-label="账户操作">
-            <template v-if="hiddenQuick && hiddenQuick.selected === undefined">
+          <section v-if="hiddenQuick && (hiddenQuick.selected === undefined || assetAction === 'menu' || !actionAccount)"
+            class="hidden-asset-actions hidden-asset-quick-actions" aria-label="账户操作">
+            <template v-if="hiddenQuick.selected === undefined">
               <h3>选择账户币种</h3>
               <button v-for="a in quickMembers" :key="a.id" type="button" @click="selectQuickMember(a.id)">{{ a.currency }}</button>
-              <button ref="hiddenActionFocus" type="button" @click="finishHiddenQuick()">取消</button>
+              <button ref="hiddenQuickFocus" type="button" @click="finishHiddenQuick()">取消</button>
             </template>
-            <template v-else-if="hiddenQuick && (hiddenAction === 'menu' || !actionAccount)">
-              <p v-if="hiddenActionBusy" role="status">正在保存…</p>
-              <p v-else-if="!actionAccount && !hiddenActionError" role="status">账户不可用</p>
-              <button ref="hiddenActionFocus" type="button" :disabled="hiddenActionBusy" @click="finishHiddenQuick()">返回列表</button>
+            <template v-else>
+              <p v-if="assetActionBusy" role="status">正在保存…</p>
+              <p v-else-if="!actionAccount && !assetActionError" role="status">账户不可用</p>
+              <button ref="hiddenQuickFocus" type="button" :disabled="assetActionBusy" @click="finishHiddenQuick()">返回列表</button>
             </template>
-            <template v-else-if="hiddenAction === 'menu'">
-              <button ref="hiddenActionFocus" type="button" :disabled="hiddenActionBusy" @click="openHiddenEditor('editAccount')">修改</button>
-              <button type="button" :disabled="hiddenActionBusy" @click="changeHiddenAccount('unhide')">取消隐藏</button>
-              <button type="button" :disabled="hiddenActionBusy" @click="showHiddenAction('archive')">归档账户</button>
-              <button type="button" :disabled="hiddenActionBusy" @click="showHiddenAction('delete')">删除账户</button>
-            </template>
-            <template v-else-if="actionAccount && (hiddenAction === 'archive' || hiddenAction === 'delete')">
-              <h3>{{ hiddenAction === 'archive' ? '确认归档' : '确认删除' }}：{{ actionAccount.name }} · {{ actionAccount.currency }}</h3>
-              <p v-if="hiddenAction === 'archive'">归档后可在资产设置中恢复，不会删除该账户的流水。</p>
-              <p v-else>删除不可撤销。已有交易或其他引用的账户不能删除；共享账户会从所有账本移除。</p>
-              <button ref="hiddenActionFocus" type="button" :disabled="hiddenActionBusy" @click="showHiddenAction('')">取消</button>
-              <button type="button" :disabled="hiddenActionBusy" @click="changeHiddenAccount(hiddenAction)">{{ hiddenAction === 'archive' ? '确认归档' : '确认删除' }}</button>
-            </template>
-            <p v-if="hiddenActionError" role="alert">{{ hiddenActionError }}</p>
+            <p v-if="assetActionError" role="alert">{{ assetActionError }}</p>
           </section>
+          <AssetAccountActions v-else-if="hiddenQuick && actionAccount && assetAction" ref="assetActionPanel" class="hidden-asset-quick-actions"
+            :account="actionAccount" :mode="assetAction" :busy="assetActionBusy" :error="assetActionError" v-on="accountActionEvents" />
           <HiddenAssetsList v-if="hiddenAssetsOpen" v-show="hiddenAssetId === undefined"
             :key="profileId+'/'+book" :accounts="hiddenAssetAccounts" :groups="s.accountPresentationGroups ?? []"
             :order="prefs.enabled ? prefs.groups : assetGroups" :group-for="groupFor" :type-for="accountType" :subtotal="hiddenAssetSubtotal"
@@ -2279,13 +2311,24 @@ window.addEventListener("keydown", (e) => {
             :mortgages="(s.mortgages ?? []).filter(m => m.book === book)" :inactive="!!hiddenQuick || hiddenAssetId !== undefined"
             :inert="!!hiddenQuick" @open="openHiddenAccount" @action="quickHiddenAction" />
           <div v-if="hiddenAssetId !== undefined" class="account-flow hidden-account-flow">
-            <div v-if="hiddenAccount" :inert="!!hiddenAction || !!hiddenEditor">
+            <template v-if="hiddenAccount">
               <AssetAccountDetail :key="hiddenAssetId" ref="hiddenAssetDetail"
                 :account="hiddenAccount" :flows="hiddenFlows" :display="display" :credit="credit[hiddenAccount.id]"
                 :repay="hiddenCanEnter && hiddenAccount.kind === '信贷' && prefs.enabled && prefs.repayment"
-                compact daily :show-signs="personal.showSigns" @repayment="openHiddenEditor('repayment', $event)"
-                @adjust="openHiddenEditor('adjust', $event)" />
-            </div>
+                mobile daily title-id="hidden-assets-title" :show-signs="personal.showSigns" :masked="hidden"
+                :can-enter="hiddenCanEnter" :blocked="assetActionBusy || !!assetAction || !!hiddenEditor"
+                @back="dismissHiddenAssets" @entry="openHiddenEditor('entry', $event)" @repayment="openHiddenEditor('repayment', $event)"
+                @adjust="openHiddenEditor('adjust', $event)">
+                <template #more>
+                  <button ref="hiddenAssetsMore" type="button" class="account-detail-more" aria-label="更多" :aria-expanded="assetAction !== ''"
+                    :disabled="assetActionBusy" @click="showAssetAction(assetAction ? '' : 'menu')">更多</button>
+                </template>
+                <template #actions>
+                  <AssetAccountActions v-if="actionAccount && assetAction" ref="assetActionPanel" :account="actionAccount"
+                    :mode="assetAction" :busy="assetActionBusy" :error="assetActionError" v-on="accountActionEvents" />
+                </template>
+              </AssetAccountDetail>
+            </template>
             <p v-else role="status">账户不可用</p>
           </div>
         </dialog></template

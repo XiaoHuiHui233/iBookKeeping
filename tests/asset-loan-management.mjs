@@ -535,10 +535,10 @@ test('hidden detail scopes transactions and returns to the mounted list', async 
     v.dialog().scrollTop = 137;
     const row = v.click('[原名]合并样本 CNY详情',v.inside());
     await v.settle();
-    assert.ok(v.find('h2','账户详情',v.inside()));
-    assert.match(text(v.dialog()), /样本 · 当前余额 · CNY7(?:\.00)?/);
-    assert.match(text(v.dialog()), /2025-05 · 2 笔\s*流入 3(?:\.00)? · 流出 1(?:\.00)?/);
-    assert.match(text(v.dialog()), /2025-05-05\s*流入 3\.00 · 流出 1\.00.*样本转入.*样本转出/s);
+    assert.ok(v.find('h1','账户详情',v.inside()));
+    assert.match(text(v.dialog()), /样本更多账户余额 \(CNY\)¥7\.00/);
+    assert.match(text(v.dialog()), /2025年 05月05-01 — 05-31流出 ¥1\.00流入 ¥3\.00/);
+    assert.match(text(v.dialog()), /05-05 星期一流入 ¥3\.00流出 ¥1\.00.*样本转入.*样本转出/s);
     assert.doesNotMatch(text(v.dialog()), /美元流水|其他账本流水/);
     assert.deepEqual(v.inside().filter(el => el.tag==='details').map(el => el.props.open),[true,false]);
     history.back();
@@ -557,7 +557,7 @@ test('hidden detail scopes transactions and returns to the mounted list', async 
     assert.strictEqual(document.activeElement,row);
     v.click('[原名]合并样本 USD详情',v.inside());
     await v.settle();
-    assert.match(text(v.dialog()), /当前余额 · USD2\.50.*美元流水/s);
+    assert.match(text(v.dialog()), /账户余额 \(USD\)\$2\.50.*美元流水/s);
     assert.doesNotMatch(text(v.dialog()), /样本转出/);
     v.click('返回',v.inside());
     await v.settle();
@@ -612,7 +612,8 @@ test('hidden detail actions use the chosen native account and only write on conf
     assert.equal(v.find('input','名称').props['onUpdate:modelValue'] instanceof Function,true);
     history.back();
     await v.settle();
-    assert.ok(v.find('h2','账户详情',v.inside()));
+    assert.ok(v.find('h1','账户详情',v.inside()));
+    assert.ok(document.activeElement === v.find('button','更多',v.inside()));
     assert.deepEqual(v.writes,[]);
     await choose('调整余额');
     assert.ok(v.find('h2','调整余额'));
@@ -623,7 +624,7 @@ test('hidden detail actions use the chosen native account and only write on conf
     const form = v.all().find(el=>el.props.id==='ledger-editor-form');
     await form.props.onSubmit({preventDefault(){}});
     await v.settle();
-    assert.ok(v.find('h2','账户详情',v.inside()));
+    assert.ok(v.find('h1','账户详情',v.inside()));
     await more(); await choose('删除账户');
     assert.equal(v.writes.length,1);
     await choose('取消');
@@ -677,7 +678,7 @@ test('eligible hidden account prefills native currency and a changed book cannot
     assert.ok(v.all().some(el=>text(el)==='$'));
     history.back();
     await v.settle();
-    assert.ok(v.find('h2','账户详情',v.inside()));
+    assert.ok(v.find('h1','账户详情',v.inside()));
     assert.deepEqual(v.writes,[]);
     v.click('记一笔',v.inside());
     await v.settle();
@@ -686,7 +687,7 @@ test('eligible hidden account prefills native currency and a changed book cannot
     v.click('完成');
     await v.settle();
     assert.equal(v.writes.length,1);
-    assert.ok(v.find('h2','账户详情',v.inside()));
+    assert.ok(v.find('h1','账户详情',v.inside()));
     v.click('记一笔',v.inside());
     await v.settle();
     book.value=8;
@@ -726,9 +727,9 @@ test('eye tap masks amounts and a hold opens the list without toggling them', as
     assert.ok(v.dialog());
     v.click('[原名]合并样本 USD详情',v.inside());
     await v.settle();
-    assert.match(text(v.dialog()), /当前余额 · USD••••/);
-    assert.match(text(v.dialog()), /流入 •••• · 流出 ••••/);
-    assert.doesNotMatch(text(v.dialog()), /2\.50/);
+    assert.match(text(v.dialog()), /账户余额 \(USD\)••••/);
+    assert.match(text(v.dialog()), /流出 ••••流入 ••••/);
+    assert.doesNotMatch(text(v.dialog()), /\$|2\.50/);
     history.back();
     await v.settle();
     history.back();
