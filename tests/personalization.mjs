@@ -12,9 +12,26 @@ globalThis.localStorage = {
 };
 globalThis.sessionStorage = globalThis.localStorage;
 globalThis.location = { pathname: "/", hash: "#books" };
-globalThis.history = { state: null, pushState() {} };
 const windowEvents = new EventTarget();
 const documentEvents = new EventTarget();
+globalThis.PopStateEvent = class extends Event {
+  constructor(state) { super("popstate"); this.state = state; }
+};
+const historyStack = [];
+globalThis.history = {
+  state: null,
+  pushState(state, _, hash = location.hash) {
+    historyStack.push({state: this.state, hash: location.hash});
+    this.replaceState(state, "", hash);
+  },
+  replaceState(state, _, hash = location.hash) { this.state = state; location.hash = hash; },
+  back() {
+    const from = historyStack.pop();
+    assert.ok(from, "back has an underlying history entry");
+    this.replaceState(from.state, "", from.hash);
+    windowEvents.dispatchEvent(new PopStateEvent(this.state));
+  },
+};
 globalThis.window = {
   clearTimeout,
   setTimeout,
@@ -115,6 +132,10 @@ globalThis.fetch = async (url, opts) => {
     case "/api/v1/books/8/month":
       result = { rows: state.events, days: {}, after: null };
       break;
+    case "/api/v1/books/8/reimbursements":
+      result = {rows:[{id:1, event:123, receiptEvents:[128,9999], date:"2023-01-01", category:"样例报销",
+        sourceAccounts:[], destinationAccounts:[], original:100, expense:100, remaining:100}]};
+      break;
     case "/api/v1/assetSummary":
       result = { balances: {}, net: 0, missing: [], balancesCny:{3:"-120050",5:"0",6:"-6000"} };
       break;
@@ -123,6 +144,15 @@ globalThis.fetch = async (url, opts) => {
       break;
     case "/api/v1/fx-quotes":
       result = {};
+      break;
+    case "/api/v1/receipts/123":
+    case "/api/v1/receipts/124":
+    case "/api/v1/receipts/125":
+    case "/api/v1/receipts/126":
+    case "/api/v1/receipts/127":
+    case "/api/v1/receipts/128":
+      assert.equal(opts.method, "GET");
+      result = {items: []};
       break;
     case "/api/v1/write":
       writes.push(JSON.parse(opts.body));
@@ -203,6 +233,8 @@ book.value = 8;
 profileId.value = 7;
 class TestElement {}
 globalThis.HTMLElement = TestElement;
+const topLayer = [];
+const descendants = el => [el, ...el.children.flatMap(descendants)];
 function element(type, text = "") {
   return markRaw(Object.setPrototypeOf({
     type,
@@ -231,9 +263,13 @@ function element(type, text = "") {
     removeEventListener() {},
     showModal() {
       this.open = true;
+      topLayer.push(this);
+      descendants(this).find(el => "autofocus" in el.props)?.focus();
     },
     close() {
       this.open = false;
+      const index = topLayer.lastIndexOf(this);
+      if (index !== -1) topLayer.splice(index, 1);
     },
     querySelector() {
       return null;
@@ -694,6 +730,20 @@ const click = async (pred) => {
 };
 const contents = (el) =>
   [String(el.text || ""), ...el.children.map(contents)].join("");
+const isTransaction = el => el.type === "dialog" && el.props["aria-label"] === "流水详情";
+const isPosting = id => el => el.type === "button" && el.props["aria-haspopup"] === "dialog" && el.props["data-event-id"] === id;
+const transactionClose = el => contents(el) === "关闭" && isTransaction(el.parent?.parent ?? {});
+async function openPosting(posting, id) {
+  posting.props.onClick({currentTarget: posting});
+  await settle();
+  const transaction = find(isTransaction);
+  assert.ok(topLayer.at(-1) === transaction, "the transaction dialog is the top modal");
+  assert.equal(transaction.open, true);
+  assert.ok(document.activeElement === find(transactionClose), "the modal close button receives focus");
+  assert.ok(descendants(transaction).some(el => el.type === "h2" && contents(el) === `流水详情 #${id}`));
+  assert.ok(!application.all().some(el => el.props.class === "entry-close"));
+  return transaction;
+}
 const homeExpense = find((e) => e.type === "strong" && e.props["data-flow"] === "expense");
 assert.match(homeExpense.text, /1,200\.50000$/);
 set("minimumDecimals", 0);
@@ -747,6 +797,16 @@ for (const [name, expected, rowAmount] of [
       .children.find((e) => e.type === "strong").text,
     expected,
   );
+  const fixture = name === "测试账户" ? {id: 124, note: "fraction"} : {id: 125, note: "whole"};
+  const posting = find(isPosting(fixture.id));
+  const beforeView = writes.length;
+  const transaction = await openPosting(posting, fixture.id);
+  assert.ok(contents(transaction).includes(fixture.note));
+  await click(transactionClose);
+  assert.ok(!application.all().includes(transaction));
+  assert.ok(document.activeElement === posting, "close returns to posting");
+  assert.ok(application.all().includes(flow));
+  assert.equal(writes.length, beforeView);
 }
 const tab = (label) => (el) =>
   el.type === "button" &&
@@ -815,6 +875,14 @@ const moreInCard = find(e => e.type === "button" && e.props["aria-label"] === "�
 assert.ok(contents(moreInCard.parent.parent).includes("账户余额 (CNY)"));
 assert.ok(contents(moreInCard.parent.parent).includes("-¥1,200.50000"));
 assert.ok(!application.all().some(e => e.type === "button" && e.text === "调整余额"));
+const mobilePosting = find(isPosting(124));
+window.scrollY = 72;
+await openPosting(mobilePosting, 124);
+history.back();
+await settle();
+assert.ok(!application.all().some(isTransaction));
+assert.ok(document.activeElement === mobilePosting, "Back returns to the phone posting");
+assert.equal(window.scrollY, 72);
 await buttons(detailHeader())[1].props.onClick({ currentTarget: buttons(detailHeader())[1] });
 await settle();
 const assetEntrySheet = find(e => e.props["data-mode"] === "expense");
@@ -845,6 +913,11 @@ async function openActionsMenu(trigger, visibility) {
   return dialog;
 }
 const visibleMenu = await openActionsMenu(moreInCard, "隐藏");
+assert.equal(mobilePosting.props.disabled, true, "the account menu blocks underlying posting buttons");
+mobilePosting.props.onClick({currentTarget: mobilePosting});
+await settle();
+assert.ok(!application.all().some(isTransaction));
+assert.equal(visibleMenu.open, true);
 window.innerWidth = 240;
 moreInCard.rect = {left: 186, right: 224, top: 46, bottom: 90};
 windowEvents.dispatchEvent(new Event("resize"));
@@ -876,16 +949,6 @@ assert.ok(document.activeElement === phoneAccount, "account detail back restores
 assert.equal(window.scrollY, 230);
 
 // Simulate native dialog/history boundaries; dispatch the real page handlers.
-globalThis.PopStateEvent = class extends Event {
-  constructor(state) { super("popstate"); this.state = state; }
-};
-const historyStack = [null];
-history.pushState = state => { historyStack.push(state); history.state = state; };
-history.back = () => {
-  historyStack.pop();
-  history.state = historyStack.at(-1);
-  windowEvents.dispatchEvent(new PopStateEvent(history.state));
-};
 s.accounts.push({...account, id: 16, name: "样例隐藏", currency: "USD", visible: false});
 const eye = find(e => e.type === "button" && e.props["aria-keyshortcuts"] === "Shift+Enter");
 const hiddenDialog = find(e => e.type === "dialog" && e.props["aria-labelledby"] === "hidden-assets-title");
@@ -986,14 +1049,15 @@ assert.equal(writes.length, writesBeforeMask);
 console.log("Phone asset home: short/long press, amount redaction and exact restoration passed.");
 delete document.elementFromPoint;
 s.accounts.splice(s.accounts.findIndex(a => a.id === creditAccount.id), 2);
-delete s.accountPresentationGroups;
+s.accounts.push({...account, id: 17, name: "样例隐藏", currency: "JPY", visible: false});
+s.accountPresentationGroups = [[16, 17]];
 await settle();
 
 eye.props.onKeydown({key: "Enter", shiftKey: true, preventDefault() {}});
 await settle();
 assert.equal(hiddenDialog.open, true);
 hiddenDialog.scrollTop = 120;
-const hiddenButton = find(e => e.type === "button" && e.props["aria-label"] === "样例隐藏详情");
+const hiddenButton = find(e => e.type === "button" && e.props["aria-label"] === "样例隐藏 USD详情");
 hiddenButton.props.onClick({currentTarget: hiddenButton});
 await settle();
 const addHidden = buttons(detailHeader())[1];
@@ -1021,6 +1085,71 @@ assert.match(contents(hiddenAdjust.parent.parent), /样例隐藏 · USD/);
 await click(e => e.type === "button" && e.props["aria-label"] === "返回" && e.parent === hiddenAdjust.parent);
 assert.ok(document.activeElement === hiddenPencil);
 assert.equal(writes.length, writesBeforeDetail);
+const hiddenTransfer = {...source, id:126, date:"2023-06-01", kind:"transfer", note:"合成换汇", confirmedRate:"0.146341",
+  rateTarget:"USD", postings:[[3,-8200],[16,1200]], income:0, expense:0};
+const hiddenHistorical = {...source, id:128, date:"2022-01-01", note:"合成历史支出", canEdit:false,
+  canDelete:false, canRefund:false, postings:[[16,-390]], currency:"USD"};
+const loan = {...account, id:18, kind:"借出", name:"合成借出", visible:false};
+const repayment = {...source, id:127, date:"2023-06-03", kind:"repayment", note:"合成还款", canEdit:false,
+  postings:[[18,-1000],[16,1000]], income:0, expense:0};
+s.accounts.push(loan);
+s.events.push(hiddenTransfer, hiddenHistorical, repayment);
+await settle();
+const hiddenPeriod = descendants(hiddenDialog).filter(el => el.type === "details").at(-1);
+assert.equal(hiddenPeriod.props.open, false);
+hiddenPeriod.open = true;
+hiddenPeriod.props.onToggle({currentTarget:hiddenPeriod});
+await settle();
+const oldPosting = find(isPosting(128));
+hiddenDialog.scrollTop = 173;
+const oldDetail = await openPosting(oldPosting, 128);
+assert.ok(topLayer.at(-2) === hiddenDialog, "the account dialog remains underneath the transaction");
+assert.equal(hiddenDialog.open, true);
+assert.match(contents(oldDetail), /合成历史支出/);
+assert.doesNotMatch(contents(oldDetail), /更正流水|删除流水|登记退款|复制账单/);
+const detailEscape = {key:"Escape", stopPropagation() { this.stopped = true; }};
+oldDetail.props.onKeydown(detailEscape);
+assert.equal(detailEscape.stopped, true, "Escape is not sent to the app or the lower dialog");
+const cancel = {preventDefault() { this.defaultPrevented = true; }};
+oldDetail.props.onCancel(cancel);
+await settle();
+assert.ok(cancel.defaultPrevented, "Escape prevents the modal's default close before app history is consumed");
+assert.ok(topLayer.at(-1) === hiddenDialog, "Escape returns to the account dialog");
+assert.equal(hiddenDialog.scrollTop, 173);
+assert.equal(hiddenPeriod.props.open, true);
+assert.ok(document.activeElement === oldPosting, "Escape restores the old posting's focus");
+assert.ok(!application.all().some(isTransaction));
+assert.equal(s.accounts.find(a => a.id === 16).visible, false);
+
+const hiddenPosting = find(isPosting(126));
+const hiddenTransaction = await openPosting(hiddenPosting, 126);
+assert.match(contents(hiddenTransaction), /测试账户.*CNY.*样例隐藏.*USD.*合成换汇/);
+await click(textButton("更正流水"));
+assert.equal(hiddenDialog.open, false, "an explicitly chosen editor is not left behind the native modal");
+await click(e => e.props.class === "entry-close");
+assert.ok(topLayer.at(-1) === hiddenDialog, "closing the editor returns to its account");
+assert.ok(document.activeElement === hiddenPosting, "closing the editor restores the transaction row focus");
+assert.equal(hiddenDialog.scrollTop, 173);
+assert.equal(hiddenPeriod.props.open, true);
+assert.equal(writes.length, writesBeforeDetail);
+
+// A refresh removes access while the old posting is open; do not leave a duplicate Back step.
+const historyBeforeWithdrawal = historyStack.length;
+const openedBeforeWithdrawal = await openPosting(find(isPosting(128)), 128);
+const wrongIndex = s.events.findIndex(e => e.id === 128);
+s.events[wrongIndex] = {...hiddenHistorical, book:9, note:"其他账本交易"};
+await settle();
+assert.equal(openedBeforeWithdrawal.open, false);
+assert.ok(!application.all().some(isTransaction));
+assert.equal(historyStack.length, historyBeforeWithdrawal, "the unavailable transaction releases its history layer");
+assert.ok(topLayer.at(-1) === hiddenDialog);
+assert.equal(hiddenDialog.scrollTop, 173);
+assert.ok(descendants(hiddenDialog).some(el => el.props.role === "alert" && contents(el) === "流水不存在或当前不可查看"));
+// The same handler must also reject the prior stale row when clicked.
+oldPosting.props.onClick({currentTarget: oldPosting});
+await settle();
+assert.ok(!application.all().some(isTransaction));
+assert.equal(writes.length, writesBeforeDetail);
 const hiddenMore = find(e => e.type === "button" && e.props["aria-label"] === "更多" && contents(e.parent).includes("样例隐藏"));
 const hiddenMenu = await openActionsMenu(hiddenMore, "取消隐藏");
 assert.ok(hiddenMenu.parent.closest("dialog") === hiddenDialog, "menu opens within the hidden detail's native modal");
@@ -1045,14 +1174,63 @@ await settle();
 assert.equal(hiddenDialog.open, true);
 assert.equal(hiddenDialog.scrollTop, 120);
 assert.ok(document.activeElement === hiddenButton, "returning to hidden assets restores its originating row focus");
+const otherCurrency = find(el => el.props["aria-label"] === "样例隐藏 JPY详情");
+otherCurrency.props.onClick({currentTarget: otherCurrency});
+await settle();
+assert.match(contents(hiddenDialog), /账户余额 \(JPY\)/);
+assert.ok(!descendants(hiddenDialog).some(isPosting(126)), "a grouped account may not borrow another currency's posting");
+buttons(detailHeader())[0].props.onClick();
+await settle();
 history.back();
 await settle();
 assert.equal(hiddenDialog.open, false);
+
+assert.equal(writes.length, writesBeforeDetail + 1); // Earlier explicit synthetic delete confirmation.
+const beforeLoans = writes.length;
+s.settings.assetBooks[8].hiddenBills = true;
+await settle();
+await phoneAccount.props.onClick({currentTarget:phoneAccount});
+await settle();
+const visibleLeg = await openPosting(find(isPosting(126)), 126);
+assert.equal(contents(visibleLeg), contents(hiddenTransaction), "both currencies use the same event, not separate postings");
+await click(transactionClose);
+await buttons(detailHeader())[0].props.onClick();
+await settle();
+s.settings.assetBooks[8].hiddenBills = false;
+eye.props.onClick({detail:0});
+await settle();
+await click(el => el.props["aria-label"] === "借出管理");
+await click(el => el.props["aria-label"] === "合成借出详情" && String(el.props.class).includes("loan-row-content"));
+const loanPosting = find(isPosting(127));
+const loanTransaction = await openPosting(loanPosting, 127);
+assert.match(contents(loanTransaction), /合成借出.*••••.*样例隐藏.*••••.*合成还款/);
+assert.doesNotMatch(contents(loanTransaction), /更正流水/);
+history.back();
+await settle();
+assert.ok(!application.all().some(isTransaction));
+assert.ok(location.hash.endsWith("/account/18"));
+assert.ok(document.activeElement === loanPosting, "Back returns to the loan posting");
+assert.equal(writes.length, beforeLoans);
+
+location.hash = "#claims";
+windowEvents.dispatchEvent(new Event("hashchange"));
+await settle();
+await click(el => el.type === "button" && el.props.class === "bill" && contents(el).includes("样例报销"));
+for (const id of [128, 9999]) {
+  await click(textButton(`到账流水 #${id}`));
+  assert.ok(!application.all().some(isTransaction));
+  assert.ok(application.all().some(el => el.props.role === "alert" && contents(el).includes("流水不存在或当前不可查看")));
+}
+await click(textButton("原账单"));
+const originalBill = find(isTransaction);
+assert.match(contents(originalBill), /流水详情 #123/);
+await click(transactionClose);
+assert.equal(writes.length, beforeLoans);
 history.pushState = () => {};
 delete s.settings.assetBooks;
 application.unmount();
 console.log(
-  "Application copy, wide/phone account detail and currency balance checks passed.",
+  "Wide, phone, hidden/currency and loan postings open the canonical detail; close, Escape, Back, masking, scoped errors and no-write viewing passed.",
 );
 
 // The account view uses each posting's native signed delta and running balance,

@@ -249,14 +249,18 @@ async function saveArchive() {
   } catch (e) { error.value = String(e); }
   finally { archiveBusy.value = false; }
 }
-function accountFlows(account: Row, fromHiddenAssets = false) {
+function accountReceiptVisible(account: Row, event: Row) {
+  // Opening a hidden account explicitly shows its own postings, not other ledger lists.
+  return (account.visible === false || billVisible(event)) && receiptTypeVisible(event);
+}
+function accountFlows(account: Row) {
   let balance = account.balance;
   const groups: Record<string, {event: Row, delta: number, balance: number}[]> = {};
   const events = s.events.filter(e => e.book===book.value && e.postings.some(([id]: number[]) => id === account.id))
     .sort((a,b) => b.date.localeCompare(a.date) || (b.time || "00:00").localeCompare(a.time || "00:00") || b.id-a.id);
   for (const event of events) {
     const delta = event.postings.reduce((sum: number, [id, amount]: number[]) => sum + (id === account.id ? amount : 0), 0);
-    if ((fromHiddenAssets || billVisible(event)) && receiptTypeVisible(event))
+    if (accountReceiptVisible(account, event))
       (groups[bounds(event.date,"按月查看",timePrefs.value)[0].slice(0,7)] ||= []).push({event,delta,balance});
     balance -= delta;
   }
@@ -341,6 +345,7 @@ function openCalendar() {
 function syncLocation(event?: Event) {
   if (event instanceof PopStateEvent && popNumericSheet(event)) return;
   if (isCurrencyReturn(event)) return;
+  if (event instanceof PopStateEvent && syncAccountTransactionHistory(event)) return;
   if (event instanceof PopStateEvent && syncHiddenAssetsHistory(event)) return;
   if (event?.type === "popstate" && ["account", "editAccount"].includes(editor.value)
       && route.value === routeFromHash()) return;
@@ -412,12 +417,16 @@ function draftFor(row:Row){
   return copyDraft(row,book.value,bookAccounts(book.value,true),personal.value);
 }
 function copyDetail(){
-  const draft=detail.value && draftFor(detail.value);
-  if(!draft) return;
-  detail.value=undefined;
-  open("entry",draft);
+  dismissTransactionDetail(row => {
+    const draft = draftFor(row);
+    if (draft) open("entry", draft);
+  });
 }
 function rowAction(action: "refund" | "correct" | "deleteEntry", row: Row) {
+  if (accountTransaction.value && detail.value === row) {
+    dismissTransactionDetail(current => rowAction(action, current));
+    return;
+  }
   if (openRow.value === row.id)
     document.querySelector<HTMLButtonElement>(`.swipe-row[data-event-id="${row.id}"] .row`)?.focus();
   openRow.value = undefined;
@@ -775,7 +784,7 @@ const hiddenAssetId = ref<number>();
 const hiddenScope = computed(() => user.value && hasActiveBookState.value ? `${profileId.value}/${book.value}` : "");
 const hiddenAccount = computed(() => hiddenAssetsOpen.value && hiddenScope.value &&
   hiddenAssetsOwner === hiddenScope.value ? hiddenAssetAccounts.value.find(a => a.id === hiddenAssetId.value) : undefined);
-const hiddenFlows = computed(() => hiddenAccount.value ? accountFlows(hiddenAccount.value, true) : {});
+const hiddenFlows = computed(() => hiddenAccount.value ? accountFlows(hiddenAccount.value) : {});
 const hiddenCanEnter = computed(() => !!hiddenAccount.value &&
   bookAccounts(book.value, true).some(a => a.id === hiddenAssetId.value));
 const phoneCanEnter = computed(() => !!selectedAccount.value &&
@@ -997,12 +1006,15 @@ function openHiddenEditor(kind: "editAccount" | "adjust" | "entry" | "repayment"
     ? {...fields, account:account.id, assetScope:true}
     : kind === "repayment" ? {...fields, repayTo:account.id}
     : {...fields, account:account.id, scopedAssetEntry:true, operation:"expense"};
-  // The body-teleported editor must not be inert behind the native modal.
-  hiddenEditor.value = {key:editorGeneration.value + 1, scroll:dialog.scrollTop,
-    trigger:kind === "editAccount" ? hiddenQuick.value?.trigger ?? hiddenAssetsMore.value : (trigger as HTMLElement | null) ?? undefined};
-  history.pushState({...history.state, hiddenAssetEditor:hiddenEditor.value.key}, "");
-  dialog.close();
+  suspendHiddenAssets(dialog, editorGeneration.value + 1, kind === "editAccount"
+    ? hiddenQuick.value?.trigger ?? hiddenAssetsMore.value : (trigger as HTMLElement | null) ?? undefined);
   open(kind === "repayment" ? "entry" : kind, data);
+}
+function suspendHiddenAssets(dialog: HTMLDialogElement, key: number, trigger?: HTMLElement) {
+  // The body-teleported editor must not be inert behind the native modal.
+  hiddenEditor.value = {key, scroll:dialog.scrollTop, trigger};
+  history.pushState({...history.state, hiddenAssetEditor:key}, "");
+  dialog.close();
 }
 function closeEditor() {
   const overlay = hiddenEditor.value;
@@ -1738,9 +1750,122 @@ document.addEventListener("click", event => {
 }, true);
 window.addEventListener("resize", () => { if (menu.value) dismissMenu(); });
 const detailDialog = ref<HTMLDialogElement>();
+type AccountTransactionOrigin = {
+  key: string; id: number; account: number; scope: string; path: string;
+  inHidden: boolean; trigger: HTMLElement; returning?: boolean; after?: (row: Row) => void;
+};
+const accountTransaction = shallowRef<AccountTransactionOrigin>();
+const accountTransactionError = ref("");
+const transactionUnavailable = "流水不存在或当前不可查看";
+function currentBookTransaction(id: number) {
+  return user.value && book.value ? s.events.find(e => e.id === id && e.book === book.value) : undefined;
+}
+function openReimbursementTransaction(id: number) {
+  const event = currentBookTransaction(id);
+  if (!event) { error.value = transactionUnavailable; return; }
+  if (error.value === transactionUnavailable) error.value = "";
+  detail.value = event;
+}
+function markDetailClaim() {
+  dismissTransactionDetail(row => {
+    if (row.kind === "expense" && s.settings.claims && !s.claims.some(c => c.event === row.id))
+      void act("claim", {event:row.id, owner:profileId.value});
+  });
+}
+function sameAccountTransactionOrigin(origin: AccountTransactionOrigin) {
+  return origin.scope === hiddenScope.value && origin.path === route.value && (origin.inHidden
+    ? hiddenAccount.value?.id === origin.account && !!hiddenAssetsDialog.value?.open
+    : !hiddenAssetsOpen.value && (loanPage.value?.panel === "detail"
+      ? loanPage.value.accountId === origin.account : selectedAccount.value?.id === origin.account));
+}
+function accountTransactionEvent(id: number, accountId: number) {
+  const event = currentBookTransaction(id);
+  const account = accounts.value.find(a => a.id === accountId);
+  if (account && event?.postings.some(([id]: number[]) => id === accountId) && accountReceiptVisible(account, event)) return event;
+}
+function openAccountTransaction(id: number, trigger: HTMLButtonElement, account?: number, inHidden = false) {
+  if (account === undefined || detail.value || accountTransaction.value || editor.value || assetAction.value || assetActionBusy.value || hiddenAssetsReturning || !hiddenScope.value) return;
+  const origin = {key:randomUUID(), id, account, trigger, inHidden, scope:hiddenScope.value, path:route.value};
+  if (!sameAccountTransactionOrigin(origin)) return;
+  const event = accountTransactionEvent(id, account);
+  accountTransactionError.value = event ? "" : transactionUnavailable;
+  if (!event) return;
+  trigger.focus({preventScroll:true});
+  history.pushState({...history.state, accountTransaction:origin.key}, "");
+  accountTransaction.value = origin;
+  detail.value = event;
+}
+watch([route, hiddenScope, accountId, hiddenAssetId], () => { accountTransactionError.value = ""; });
+watch(() => {
+  const origin = accountTransaction.value;
+  return origin && sameAccountTransactionOrigin(origin) && accountTransactionEvent(origin.id, origin.account);
+}, event => {
+  if (!accountTransaction.value) return;
+  // A refresh may remove the posting or update its permitted actions.
+  if (event) detail.value = event;
+  else {
+    const origin = accountTransaction.value;
+    origin.after = undefined;
+    if (sameAccountTransactionOrigin(origin)) {
+      accountTransactionError.value = transactionUnavailable;
+      // Hide stale content now; Back consumes only this detail's history entry.
+      detailDialog.value?.close();
+      dismissTransactionDetail();
+    } else finishTransactionDetail(false);
+  }
+});
+function finishTransactionDetail(restore = true) {
+  const origin = accountTransaction.value;
+  if (origin && history.state?.accountTransaction === origin.key) {
+    const {accountTransaction: _marker, ...state} = history.state;
+    history.replaceState(state, "");
+  }
+  detailDialog.value?.close();
+  accountTransaction.value = undefined;
+  detail.value = undefined;
+  if (!origin || !restore) return;
+  void nextTick(() => {
+    if (!sameAccountTransactionOrigin(origin) || detail.value || editor.value) return;
+    if (origin.trigger.isConnected) origin.trigger.focus({preventScroll:true});
+    else (origin.inHidden ? hiddenAssetDetail.value : assetDetail.value)?.focusTitle();
+    const current = origin.after && accountTransactionEvent(origin.id, origin.account);
+    if (current) origin.after?.(current);
+    const dialog = hiddenAssetsDialog.value;
+    if (origin.inHidden && editor.value && dialog?.open) suspendHiddenAssets(dialog, editorGeneration.value, origin.trigger);
+  });
+}
+function dismissTransactionDetail(after?: (row: Row) => void) {
+  const origin = accountTransaction.value;
+  if (!origin) {
+    const row = detail.value;
+    finishTransactionDetail();
+    if (row) after?.(row);
+    return;
+  }
+  if (origin.returning) return;
+  origin.after = after;
+  if (history.state?.accountTransaction === origin.key) {
+    origin.returning = true;
+    history.back();
+  } else finishTransactionDetail();
+}
+function syncAccountTransactionHistory(event: PopStateEvent) {
+  const origin = accountTransaction.value;
+  if (!origin || event.state?.accountTransaction === origin.key) return false;
+  const sameLayer = origin.path === routeFromHash() && sameAccountTransactionOrigin(origin) && (origin.inHidden
+    ? event.state?.assetHiddenList === origin.scope && event.state?.hiddenAssetId === origin.account
+    : !event.state?.assetHiddenList);
+  finishTransactionDetail(sameLayer);
+  return sameLayer;
+}
+function detailAmount(n: number, code?: string) {
+  return accountTransaction.value ? display(n, code) : fmt(n, code);
+}
 watch(detail, async (value) => {
+  if (!value) { finishTransactionDetail(false); return; }
   await nextTick();
-  if (value && !detailDialog.value?.open) detailDialog.value?.showModal();
+  // showModal places this later dialog above any existing native account dialog.
+  if (detail.value && !detailDialog.value?.open) detailDialog.value?.showModal();
 });
 function fallbackParent() {
   const loan = loanPage.value;
@@ -1758,7 +1883,7 @@ function fallbackParent() {
 }
 function back() {
   if (editor.value) closeEditor();
-  else if (detail.value) detail.value = undefined;
+  else if (detail.value) dismissTransactionDetail();
   else if (menu.value) menu.value = false;
   else if (!loanPage.value && phoneAssetDetail.value) backFromPhoneAssetDetail();
   else if (!rootTab.value) {
@@ -1926,7 +2051,8 @@ window.addEventListener("keydown", (e) => {
       :active="hasActiveBookState" :blocked="!!editor || !!detail" :balance="a => assetRowBalance([a])" :save="saveLoanPreferences"
       @navigate="navigateLoan" @back="back" @add="data => open('account', data)">
       <template #detail="{ account }">
-        <AssetAccountDetail :account="account" :flows="accountFlows(account)" :display="display" :show-signs="personal.showSigns" editable
+        <AssetAccountDetail ref="assetDetail" :account="account" :flows="accountFlows(account)" :display="display" :show-signs="personal.showSigns" editable
+          :transaction-error="accountTransactionError" @transaction="(id, trigger) => openAccountTransaction(id, trigger, account.id)"
           @edit="open('editAccount',{...account})" @adjust="open('adjust',{account:account.id,assetScope:true})" />
       </template>
     </LoanManagement>
@@ -2367,6 +2493,7 @@ window.addEventListener("keydown", (e) => {
           <AssetAccountDetail ref="assetDetail" :account="selectedAccount" :flows="accountFlows(selectedAccount)"
             :display="display" :credit="credit[selectedAccount.id]" :mobile="phoneAssetDetail" :show-signs="personal.showSigns"
             :masked="hidden" :can-enter="phoneAssetDetail && phoneCanEnter" :blocked="assetActionBusy || !!assetAction"
+            :transaction-error="accountTransactionError" @transaction="(id, trigger) => openAccountTransaction(id, trigger, selectedAccount?.id)"
             @back="backFromPhoneAssetDetail" @entry="addPhoneAssetEntry"
             :repay="selectedAccount.kind==='信贷' && prefs.enabled && prefs.repayment && (selectedAccount.visible || prefs.chooseHidden)"
             @repayment="open('entry',{repayTo:selectedAccount.id})" @adjust="open('adjust',{account:selectedAccount.id,assetScope:true})">
@@ -2444,6 +2571,7 @@ window.addEventListener("keydown", (e) => {
                 :repay="hiddenCanEnter && hiddenAccount.kind === '信贷' && prefs.enabled && prefs.repayment"
                 mobile daily title-id="hidden-assets-title" :show-signs="personal.showSigns" :masked="hidden"
                 :can-enter="hiddenCanEnter" :blocked="assetActionBusy || !!assetAction || !!hiddenEditor"
+                :transaction-error="accountTransactionError" @transaction="(id, trigger) => openAccountTransaction(id, trigger, hiddenAccount?.id, true)"
                 @back="dismissHiddenAssets" @entry="openHiddenEditor('entry', $event)" @repayment="openHiddenEditor('repayment', $event)"
                 @adjust="openHiddenEditor('adjust', $event)">
                 <template #more>
@@ -2566,7 +2694,7 @@ window.addEventListener("keydown", (e) => {
       <TransactionTemplates v-else-if="route==='templateList'" :key="profileId+'/'+book" :owner="profileId" @open="open"/>
       <ClaimSettings v-else-if="route === 'claimSettings'" :owner="profileId" @back="back" @manage="nav('claims')" />
       <RefundSettings v-else-if="['refundSettings', 'billImageSettings'].includes(route)" :key="profileId + route" :owner="profileId" :bill-images="route === 'billImageSettings'" />
-      <Reimbursements v-else-if="route === 'claims'" @back="back" :owner="profileId" @detail="id => detail = s.events.find(e => e.id === id)" />
+      <Reimbursements v-else-if="route === 'claims'" @back="back" :owner="profileId" @detail="openReimbursementTransaction" />
       <AppearanceSettings v-else-if="route==='theme'||route==='theme/keyboard'" :key="route+profileId" :keyboard="route==='theme/keyboard'" @keyboard="nav('theme/keyboard')" @back="back"/>
 
       <section v-else-if="route === 'bookSettings'">
@@ -2582,11 +2710,11 @@ window.addEventListener("keydown", (e) => {
       ref="detailDialog"
       class="sheet detail-sheet"
       aria-label="流水详情"
-      @cancel.prevent="detail = undefined"
+      @keydown.esc.stop @cancel.prevent="dismissTransactionDetail()"
     >
       <header>
         <h2>流水详情 #{{ detail.id }}</h2>
-        <button @click="detail = undefined">关闭</button>
+        <button type="button" autofocus @click="dismissTransactionDetail()">关闭</button>
       </header>
       <p>
         <SystemSymbol v-if="detailSystemIcon" :name="detailSystemIcon" />
@@ -2600,9 +2728,9 @@ window.addEventListener("keydown", (e) => {
       <p v-if="detail.executedAt">
         服务器实际执行 {{ new Date(detail.executedAt).toLocaleString() }}
       </p>
-      <p v-if="detail.confirmedRate">本笔确认汇率 · 1 {{detail.currency}} = {{detail.confirmedRate}} {{detail.rateTarget}}</p>
+      <p v-if="detail.confirmedRate && !(accountTransaction && hidden)">本笔确认汇率 · 1 {{detail.currency}} = {{detail.confirmedRate}} {{detail.rateTarget}}</p>
       <p v-for="[id, n] in detail.postings">
-        {{ acct(id) }}　<span class="bookkeeping-number" :data-flow="billFlow(detail,devicePrefs.bills)">{{ fmt(n,s.accounts.find(a=>a.id===id)?.currency) }}</span>
+        {{ acct(id) }}　<span class="bookkeeping-number" :data-flow="billFlow(detail,devicePrefs.bills)">{{ detailAmount(n,s.accounts.find(a=>a.id===id)?.currency) }}</span>
         {{ s.accounts.find((a) => a.id === id)?.currency }}
       </p>
       <p>{{ detail.note }} {{ detail.tags.join("、") }}</p>
@@ -2620,7 +2748,7 @@ window.addEventListener("keydown", (e) => {
       <p v-if="detail.deleteBlockReason">无法删除：{{ detail.deleteBlockReason }}</p>
       <button v-if="detail.canRefund" @click="rowAction('refund', detail)">登记退款</button>
       <p>
-        计入支出 {{ fmt(detail.excludeStats ? 0 : detail.expense,detail.currency) }}　计入收入 {{ fmt(detail.excludeStats ? 0 : detail.income,detail.currency) }}
+        计入支出 {{ detailAmount(detail.excludeStats ? 0 : detail.expense,detail.currency) }}　计入收入 {{ detailAmount(detail.excludeStats ? 0 : detail.income,detail.currency) }}
         <small v-if="detail.excludeBudget">不计入预算</small><small v-if="detail.excludeStats">不计入收支</small>
       </p>
       <Attachments :key="detail.id" :event="detail.id" /><button
@@ -2629,15 +2757,12 @@ window.addEventListener("keydown", (e) => {
           s.settings.claims &&
           !s.claims.some((c) => c.event === detail?.id)
         "
-        @click="
-          act('claim', { event: detail.id, owner: profileId });
-          detail = undefined;
-        "
+        @click="markDetailClaim"
       >
         标为待报销</button
       ><button
         v-if="detail.claim || s.claims.some((c) => c.event === detail?.id)"
-        @click="nav('claims')"
+        @click="dismissTransactionDetail(() => nav('claims'))"
       >
         查看报销事项
       </button>

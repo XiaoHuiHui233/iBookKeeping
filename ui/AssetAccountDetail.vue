@@ -23,10 +23,17 @@ const props = defineProps<{
   canEnter?: boolean;
   blocked?: boolean;
   masked?: boolean;
+  transactionError?: string;
 }>();
-const emit = defineEmits<{ edit: []; adjust: [trigger: EventTarget | null]; repayment: [trigger: EventTarget | null]; back: []; entry: [trigger: EventTarget | null] }>();
+const emit = defineEmits<{
+  edit: []; adjust: [trigger: EventTarget | null]; repayment: [trigger: EventTarget | null];
+  back: []; entry: [trigger: EventTarget | null]; transaction: [id: number, trigger: HTMLButtonElement];
+}>();
 const summary = ref<HTMLElement>();
 defineExpose({ focusTitle: () => summary.value?.focus({ preventScroll: true }) });
+function viewTransaction(id: number, event: MouseEvent) {
+  if (!props.blocked) emit("transaction", id, event.currentTarget as HTMLButtonElement);
+}
 function openEditor(action: "adjust" | "entry" | "repayment", event: MouseEvent) {
   if (props.blocked || (action === "entry" && !props.canEnter)) return;
   const button = event.currentTarget as HTMLButtonElement;
@@ -112,6 +119,7 @@ function transferRoute(event: Row) {
       </div>
     </section>
     <slot name="actions" />
+    <p v-if="transactionError" class="account-flow-error" role="alert">{{ transactionError }}</p>
     <p v-if="!months.length" class="account-flow-empty" role="status">暂无交易</p>
     <details v-for="({month: period, rows, days}, index) in months" :key="period" class="account-period"
       :open="isOpen(period, index)" @toggle="saveToggle(period, index, $event)">
@@ -134,7 +142,8 @@ function transferRoute(event: Row) {
             <span>流出 {{ money(outgoing(postings)) }}</span>
           </div>
         </div>
-        <div v-for="row in postings" :key="row.event.id" class="account-posting">
+        <button v-for="row in postings" :key="row.event.id" type="button" class="account-posting account-transaction"
+          :data-event-id="row.event.id" aria-haspopup="dialog" :disabled="blocked" @click="viewTransaction(row.event.id, $event)">
           <LedgerCategory :event="row.event" v-slot="{ title }">
             <small>{{ date.slice(5) }} {{ billClock(row.event.time) }}</small>
             <small v-if="transferRoute(row.event)">{{ transferRoute(row.event) }}</small>
@@ -144,13 +153,13 @@ function transferRoute(event: Row) {
             <b>{{ money(row.delta, showSigns) }}</b>
             <small>余额 {{ money(row.balance) }}</small>
           </span>
-        </div>
+        </button>
       </div>
     </details>
   </div>
   <template v-else>
   <section class="hero"><AccountBadge :account="account" />
-    <small :tabindex="compact ? -1 : undefined" ref="summary">{{ account.name }} · 当前余额 · {{ account.currency }}</small>
+    <small tabindex="-1" ref="summary">{{ account.name }} · 当前余额 · {{ account.currency }}</small>
     <strong>{{ display(account.balance, account.currency) }}</strong>
     <p v-if="account.subtype">{{ account.subtype }} {{ account.accountDisplay?.bank }}</p>
     <p v-if="account.note">{{ account.note }}</p>
@@ -166,15 +175,17 @@ function transferRoute(event: Row) {
     <button v-if="editable" @click="emit('edit')">编辑账户</button>
     <button @click="emit('adjust', $event.currentTarget)">调整余额</button>
   </section>
+  <p v-if="transactionError" class="account-flow-error" role="alert">{{ transactionError }}</p>
   <p v-if="!months.length" class="empty" role="status">暂无交易</p>
-  <section v-for="({month: period, rows, days}, index) in months" :key="period"><details :open="index===0"><summary>{{ period }} · {{ rows.length }} 笔
+  <section v-for="({month: period, rows, days}, index) in months" :key="period"><details :open="isOpen(period, index)" @toggle="saveToggle(period, index, $event)"><summary>{{ period }} · {{ rows.length }} 笔
     <small>流入 {{ flowIn(rows) }} · 流出 {{ flowOut(rows) }}</small></summary>
     <template v-for="[date, postings] in days" :key="date">
       <h3>{{ date }} <small v-if="daily">流入 {{ flowIn(postings) }} · 流出 {{ flowOut(postings) }}</small></h3>
-      <div v-for="row in postings" :key="row.event.id" class="row">
+      <button v-for="row in postings" :key="row.event.id" type="button" class="row account-transaction"
+        :data-event-id="row.event.id" aria-haspopup="dialog" :disabled="blocked" @click="viewTransaction(row.event.id, $event)">
         <LedgerCategory :event="row.event"><small>{{ billClock(row.event.time) || (timePrefs.billTime ? "—" : "") }}</small><small v-if="daily && row.event.note">{{ row.event.note }}</small></LedgerCategory>
         <b>{{ showSigns && row.delta>0 ? '+' : '' }}{{ display(row.delta, account.currency) }}<small>余额 {{ display(row.balance, account.currency) }} {{ account.currency }}</small></b>
-      </div>
+      </button>
     </template>
   </details></section></template>
 </template>
@@ -281,4 +292,7 @@ function transferRoute(event: Row) {
 .account-posting small { color: var(--detail-quiet); font-size: 11px; }
 .account-posting-amount { text-align: right; font-family: var(--amount-font); }
 .account-posting-amount small { margin-top: 2px; }
+.account-transaction { width: 100%; border-radius: 0; background: transparent; color: inherit; text-align: start; }
+.account-transaction:focus-visible { outline: 2px solid var(--blue); outline-offset: -2px; }
+.account-flow-error { color: var(--coral); }
 </style>
