@@ -1,5 +1,5 @@
 import { computed } from "vue";
-import { accountClassification, accountGroups } from "./accountTemplates";
+import { accountClassification, accountGroups, isPersonalLoanType } from "./accountTemplates";
 import { iconForAccount } from "./iconTokens";
 import { s, type Row } from "./store";
 
@@ -15,7 +15,7 @@ export function accountType(account: Row) {
   return classification(account).type;
 }
 export function isPersonalLoan(account: Row) {
-  return account.kind === "借出" || (account.kind === "借入" && accountGroup(account) !== "信用账户");
+  return isPersonalLoanType(account, mortgageLiabilities.value.has(account.id));
 }
 export const switches: Record<string, string> = {
   enabled: "开启资产",

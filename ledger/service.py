@@ -457,8 +457,9 @@ def load_books(user):
 
 def amendment_handlers():
     from . import account_presentation, import_note_amendment, manual_root_amendment, root_amendment
-    return {module.ACTION: module.record for module in
-            (account_presentation, import_note_amendment, manual_root_amendment, root_amendment)}
+    return {account_presentation.CREDIT_ACTION: account_presentation.record,
+            **{module.ACTION: module.record for module in
+               (account_presentation, import_note_amendment, manual_root_amendment, root_amendment)}}
 
 
 @transaction.atomic

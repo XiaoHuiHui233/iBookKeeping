@@ -155,10 +155,11 @@ type AccountType = {
   kind?: string;
   subtype?: string;
   importedBadge?: { type: string; label: string };
+  legacyCredit?: unknown;
 };
 
 export function accountClassification(account: AccountType, mortgage = false) {
-  const { kind = "", subtype, importedBadge } = account;
+  const { kind = "", subtype, importedBadge, legacyCredit } = account;
   // A native mortgage plan identifies its liability even when the persisted
   // kind is the older 借入. Never rewrite the kind or its accounting rules.
   if (mortgage || kind === "房贷") return { group: "信用账户", type: "房贷" };
@@ -169,13 +170,22 @@ export function accountClassification(account: AccountType, mortgage = false) {
   const imported = !subtype && importedBadge?.type === "preset" ? importedBadge.label : "";
   const type = subtype || (presetGroup(imported) ? imported : kind);
   const typedGroup = presetGroup(type);
+  if (kind === "借入" || kind === "借出") {
+    if (typedGroup === "信用账户") return { group: typedGroup, type };
+    // An approved import correction still retains its original accounting kind.
+    if (!subtype && legacyCredit === true) return { group: "信用账户", type: "其他信用" };
+    return { group: defaultGroup, type: typedGroup === defaultGroup ? type : subtype || kind };
+  }
   if (typedGroup === defaultGroup) return { group: defaultGroup, type };
-  if (kind === "借入" && typedGroup === "信用账户") return { group: typedGroup, type };
   // Import metadata can refine broad kinds, but cannot turn credit into an
   // asset or make an account part of the personal borrowing/lending feature.
   if (typedGroup && typedGroup !== "应收账户" && typedGroup !== "应付账户" &&
-    kind !== "借入" && kind !== "借出" && defaultGroup !== "信用账户" &&
-    (imported || kind === "其他" || kind === "日常账户"))
+    defaultGroup !== "信用账户" && (imported || kind === "其他" || kind === "日常账户"))
     return { group: typedGroup, type };
   return { group: defaultGroup, type: subtype || kind };
+}
+
+export function isPersonalLoanType(account: AccountType, mortgage = false) {
+  return (account.kind === "借入" || account.kind === "借出") &&
+    accountClassification(account, mortgage).group !== "信用账户";
 }

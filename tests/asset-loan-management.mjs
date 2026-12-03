@@ -145,6 +145,9 @@ const classificationCases = [
   ['信用账户', '借入', { importedBadge: badge('其他信用') }],
   ['信用账户', '房贷', {}],
   ['信用账户', '借入', { subtype: '公积金房贷' }],
+  ['信用账户', '借入', { legacyCredit: true, importedBadge: badge('借入'), included: true }],
+  ['信用账户', '借出', { legacyCredit: true, included: true }],
+  ['信用账户', '借出', { subtype: '贷款' }],
   ['充值账户', '交通卡', { subtype: '公交卡' }],
   ['充值账户', '其他', { importedBadge: badge('话费') }],
   ['充值账户', '其他', { subtype: '商城储值卡' }],
@@ -174,6 +177,7 @@ test('creation presets agree with the default list and unknown imports are not c
   assert.equal(accountGroup({ kind: '银行', subtype: '未识别', importedBadge: badge('贷款') }), '资金账户');
   assert.equal(accountGroup({ kind: '信贷', importedBadge: badge('公积金') }), '信用账户');
   assert.equal(accountGroup({ kind: '其他', importedBadge: badge('其他应付') }), '其他');
+  assert.equal(accountGroup({ kind: '借入', legacyCredit: 'true' }), '应付账户');
 });
 function mount(path, overrides = {}) {
   const writes = [], add = [], nav = [];
@@ -247,6 +251,23 @@ test('sorting swaps active loan accounts without moving other rows in the persis
   await view.click('下移甲');
   assert.deepEqual(view.writes, [{accountOrder:[4, 2, 3]}]);
   view.unmount();
+});
+
+test('only genuine loans appear in the two archive lists', () => {
+  const options = {
+    archivedIds: new Set([1, 2, 3, 4, 5, 6, 7, 8]),
+    accounts: [a(1, '借入', '个人借款', {balance: 0}), a(2, '借出', '个人出借', {visible: false}),
+      a(3, '借入', '旧信用甲', {legacyCredit: true, importedBadge: badge('借入')}),
+      a(4, '借出', '旧信用乙', {legacyCredit: true}),
+      a(5, '借出', '贷款样本', {subtype: '贷款'}), a(6, '房贷', '房贷样本'),
+      a(7, '借入', '别的账本', {assetBook: 8}), a(8, '信贷', '消费样本')],
+  };
+  for (const [segment, name] of [['in', '个人借款'], ['out', '个人出借']]) {
+    const view = mount(`assets/loans/${segment}/archive`, options);
+    try {
+      assert.deepEqual(view.buttons().map(n => n.props['aria-label']).filter(label => label?.startsWith('恢复')), [`恢复${name}`]);
+    } finally { view.unmount(); }
+  }
 });
 
 test('phone asset entries navigate independently and back restores the actual home state', async () => {
@@ -446,6 +467,7 @@ test('assets and hidden assets share classification and keep the book’s explic
     // Other books, a placeholder, signs, labels and names cannot fill it.
     history.back();
     s.accounts = [linkedMortgage, a(6, '信贷', '借入', {subtype:'信用卡', included:true, tags:['借入']}),
+      ...active.filter(row => row.legacyCredit), ...hidden.filter(row => row.legacyCredit),
       a(8, '房贷', '借出', {included:true}), a(41, '借出', '其他账本', {assetBook:8, included:true}),
       a(42, '借入', '占位', {placeholder:true, included:true})];
     await settle();

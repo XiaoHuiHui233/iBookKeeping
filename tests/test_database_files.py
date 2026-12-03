@@ -170,7 +170,8 @@ def run():
 
     # Exercise the real amendment dispatcher, substituting only private adapters.
     from ledger import account_presentation as presentation
-    from ledger.service import initial, locked_ledger
+    from ledger.asset_preferences import scoped_bootstrap
+    from ledger.service import amendment_handlers, initial, locked_ledger
     from ledger.valuation import value_accounts
     from django.contrib.auth.models import AnonymousUser
 
@@ -186,7 +187,11 @@ def run():
              name="Sample [" + code + "]", note=presentation.GENERATED_NOTE, balance=i*100)
         for i, code in enumerate(("CNY", "USD"), 1)
     ]
-    baseline["events"] = [dict(id=4, book=1, date="2020-01-01", postings=[[1, 100], [2, 200]])]
+    baseline["accounts"] += [dict(id=i, source_id=f"sample-{i}", kind=kind,
+                                  currency="CNY", included=True, visible=i != 4,
+                                  name=f"Legacy {i}", note="", balance=0)
+                             for i, kind in [(3, "借入"), (4, "借出"), (5, "借入")]]
+    baseline["events"] = [dict(id=6, book=1, date="2020-01-01", postings=[[1, 100], [2, 200], [3, -900]])]
     baseline["settings"]["rates"] = {"USD/CNY": {"2020-01-01": "7"}}
 
     def replay_fixture(row, entry):
@@ -202,7 +207,7 @@ def run():
         command = dict(action=presentation.ACTION, key=presentation.ACTION, payload=dict(
             version=1, groups=[[1, 2]], changes=[
                 dict(id=a["id"], before=dict(name=a["name"], note=a["note"]),
-                     after=dict(name="Sample", note="")) for a in baseline["accounts"]
+                     after=dict(name="Sample", note="")) for a in baseline["accounts"][:2]
             ]))
         with TestCase().assertRaises(ValueError):
             presentation.record(row, command)
@@ -223,8 +228,39 @@ def run():
         row.refresh_from_db()
         assert row.state["events"] == baseline["events"]
         assert value_accounts(row.state, "CNY", "2020-01-01") == value_accounts(baseline, "CNY", "2020-01-01")
+        legacy_credit = "legacy-credit-class-v1"
+        targets = [dict(id=i, kind=kind, sourceId=f"sample-{i}") for i, kind in [(3, "借入"), (4, "借出")]]
+        credit_payload = dict(version=1, book=1, accounts=targets)
+        correction = dict(action=legacy_credit, key=legacy_credit, payload=credit_payload)
+        before = deepcopy(row.state)
+        for action, key, data in [(legacy_credit, "ordinary-key", credit_payload),
+                                  ("book", legacy_credit, {"name": "不得创建"})]:
+            result = call(owner, "write", dict(action=action, key=key, data=data), status=400)
+            assert result["error"] == "Reserved amendment command"
+        row.refresh_from_db()
+        assert row.state == before and row.command_set.count() == 2
+        handler = amendment_handlers()[legacy_credit]
+        for wrong in ({"book": 999}, {"version": True}, {"accounts": [targets[0], targets[0]]},
+                      {"accounts": [targets[0], targets[1] | {"sourceId": "different"}]}):
+            with TestCase().assertRaises(ValueError):
+                handler(row, correction | {"payload": credit_payload | wrong})
+        row.refresh_from_db()
+        assert row.state == before and row.command_set.count() == 2
+        assert handler(row, correction) == {"count": 2}
+        assert handler(row, correction) == {"count": 2} and row.command_set.count() == 3
+        with TestCase().assertRaises(ValueError):
+            handler(row, correction | {"payload": credit_payload | {"accounts": targets[:1]}})
+        row.refresh_from_db()
+        expected = deepcopy(before)
+        for account in expected["accounts"]:
+            if account["id"] in (3, 4):
+                account["legacyCredit"] = True
+        assert row.state == expected
+        assert value_accounts(row.state, "CNY", "2020-01-01") == value_accounts(before, "CNY", "2020-01-01")
+        projection = scoped_bootstrap(row.state, 1)
+        assert [a["id"] for a in projection["accounts"] if a.get("legacyCredit")] == [3, 4]
         journal = call(owner, "backup")
-        assert journal["entries"][-1] == command
+        assert journal["entries"][-2:] == [command, correction]
         empty_target = load_books(recipient)
         conflict = command | {"payload": command["payload"] | {"groups": []}}
         call(recipient, "restore", journal | {"entries": [*journal["entries"], conflict]}, status=400)

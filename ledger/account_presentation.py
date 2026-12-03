@@ -2,6 +2,7 @@
 import json
 
 ACTION = "legacy-account-view-v1"
+CREDIT_ACTION = "legacy-credit-class-v1"
 GENERATED_NOTE = "iCost历史流水迁移；期初余额未提供，显示余额不代表实际余额。"
 
 
@@ -66,27 +67,58 @@ def amend(state, payload):
     return result
 
 
+def amend_credit(state, payload):
+    # This is an explicit correction by import identity, not a rule for
+    # interpreting untyped accounts, nor a change to their accounting kind.
+    check(type(payload) is dict and payload.keys() == {"version", "book", "accounts"}
+          and type(payload["version"]) is int and payload["version"] == 1
+          and type(payload["book"]) is int and type(payload["accounts"]) is list and payload["accounts"],
+          "历史信用分类批次无效")
+    book = payload["book"]
+    check(any(row["id"] == book for row in state["books"]), "账本无效")
+    accounts = {row["id"]: row for row in state["accounts"]}
+    mortgages = {row["liability"] for row in state.get("mortgages", [])}
+    corrected = set()
+    for item in payload["accounts"]:
+        check(type(item) is dict and item.keys() == {"id", "sourceId", "kind"}
+              and type(item["id"]) is int and item["id"] not in corrected
+              and type(item["sourceId"]) is str and item["sourceId"].strip()
+              and item["kind"] in ("借入", "借出"), "历史信用账户标识无效")
+        ident = item["id"]
+        row = accounts.get(ident)
+        check(row is not None and row.get("source_id") == item["sourceId"]
+              and sum(a.get("source_id") == item["sourceId"] for a in accounts.values()) == 1
+              and row.get("kind") == item["kind"] and row.get("assetBook") in (None, book)
+              and row.get("subtype") in (None, "") and "legacyCredit" not in row
+              and not row.get("placeholder") and ident not in mortgages, "历史信用账户原值不符")
+        corrected.add(ident)
+    return {**state, "accounts": [dict(a, legacyCredit=True) if a["id"] in corrected else a
+                                  for a in state["accounts"]]}
+
+
 def record(ledger, entry):
     from django.db import transaction
     from .historical import ACTION as baseline
     from .models import Ledger
     from .service import require
 
-    require(entry["action"] == entry["key"] == ACTION, "历史账户命令无效")
+    action = entry["action"]
+    require(action == entry["key"] and action in (ACTION, CREDIT_ACTION), "历史账户命令无效")
     payload = entry["payload"]
     with transaction.atomic():
         locked = Ledger.objects.select_for_update().get(pk=ledger.pk)
         commands = locked.command_set
         require(commands.filter(key=baseline, action=baseline).exists(), "缺少历史账户基线")
-        prior = commands.filter(key=ACTION).first()
+        prior = commands.filter(key=action).first()
         if prior:
-            require(prior.action == ACTION and json.dumps(prior.payload, sort_keys=True)
+            require(prior.action == action and json.dumps(prior.payload, sort_keys=True)
                     == json.dumps(payload, sort_keys=True), "历史账户批次冲突")
             return prior.result
-        state = amend(locked.state, payload)
+        project, entries = ((amend, "changes") if action == ACTION else (amend_credit, "accounts"))
+        state = project(locked.state, payload)
         if state != locked.state:
             locked.state = state
             locked.save(update_fields=["state"])
-        result = {"count": len(payload["changes"])}
-        commands.create(key=ACTION, action=ACTION, payload=payload, result=result)
+        result = {"count": len(payload[entries])}
+        commands.create(key=action, action=action, payload=payload, result=result)
         return result
