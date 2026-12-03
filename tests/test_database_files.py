@@ -259,8 +259,35 @@ def run():
         assert value_accounts(row.state, "CNY", "2020-01-01") == value_accounts(before, "CNY", "2020-01-01")
         projection = scoped_bootstrap(row.state, 1)
         assert [a["id"] for a in projection["accounts"] if a.get("legacyCredit")] == [3, 4]
+        logo_action = "legacy-account-logo-v1"
+        logo_key = logo_action + ":" + "a" * 32
+        logo_change = dict(id=1, sourceId="1", currency="CNY", before=None, after="bank-icbc")
+        logo_payload = dict(version=1, book=1, changes=[logo_change])
+        logo_command = dict(action=logo_action, key=logo_key, payload=logo_payload)
+        before = deepcopy(row.state)
+        for action, key in [(logo_action, "ordinary-key"), ("book", logo_key)]:
+            result = call(owner, "write", dict(action=action, key=key, data={"name": "不可写"}), status=400)
+            assert result["error"] == "Reserved amendment command"
+        set_logo = amendment_handlers()[logo_action]
+        for invalid in (dict(book=99), dict(version=True), dict(changes=[logo_change, logo_change]),
+                        *(dict(changes=[logo_change | change]) for change in
+                          (dict(after="https://unit.invalid/icon"), dict(currency="USD"),
+                           dict(sourceId="another"), dict(before="bank-boc"),
+                           dict(after="bank-unknown"), dict(kind="信贷")))):
+            with TestCase().assertRaises(ValueError):
+                set_logo(row, logo_command | {"payload": logo_payload | invalid})
+        row.refresh_from_db()
+        assert row.state == before and row.command_set.count() == 3
+        assert set_logo(row, logo_command) == {"count": 1}
+        assert set_logo(row, logo_command) == {"count": 1} and row.command_set.count() == 4
+        with TestCase().assertRaises(ValueError):
+            set_logo(row, logo_command | {"payload": logo_payload | {"changes": [logo_change | {"after": "bank-boc"}]}})
+        row.refresh_from_db()
+        before["accounts"][0]["presentationLogo"] = "bank-icbc"
+        assert row.state == before
+        assert scoped_bootstrap(row.state, 1)["accounts"][0]["presentationLogo"] == "bank-icbc"
         journal = call(owner, "backup")
-        assert journal["entries"][-2:] == [command, correction]
+        assert journal["entries"][-3:] == [command, correction, logo_command]
         empty_target = load_books(recipient)
         conflict = command | {"payload": command["payload"] | {"groups": []}}
         call(recipient, "restore", journal | {"entries": [*journal["entries"], conflict]}, status=400)

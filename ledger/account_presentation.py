@@ -1,8 +1,14 @@
 """Journaled presentation changes to explicitly identified imported accounts."""
 import json
+import re
+from collections import Counter
+from functools import cache
+from pathlib import Path
 
 ACTION = "legacy-account-view-v1"
 CREDIT_ACTION = "legacy-credit-class-v1"
+LOGO_ACTION = "legacy-account-logo-v1"
+LOGO_KEY_PREFIX = LOGO_ACTION + ":"
 GENERATED_NOTE = "iCost历史流水迁移；期初余额未提供，显示余额不代表实际余额。"
 
 
@@ -96,29 +102,81 @@ def amend_credit(state, payload):
                                   for a in state["accounts"]]}
 
 
+@cache
+def catalog_logo_ids():
+    ui = Path(__file__).resolve().parents[1] / "ui"
+    banks, presets, crops = (json.loads((ui / f).read_text(encoding="utf-8")) for f in
+                             ("accountLogoSources.json", "presetLogoSources.json", "accountLogoCrops.json"))
+    return frozenset(logo["id"] for logo in [*banks, *presets, *crops["bank"].values(), *crops["preset"].values()])
+
+
+def amend_logo(state, payload):
+    if type(payload) is not dict or payload.keys() != {"version", "book", "changes"}:
+        raise ValueError("历史账户图标批次无效")
+    book, version, changes = payload["book"], payload["version"], payload["changes"]
+    if type(book) is not int or type(version) is not int or version != 1 or type(changes) is not list or not changes:
+        raise ValueError("历史账户图标批次无效")
+    check(any(b["id"] == book for b in state["books"]), "账本无效")
+    rows = state["accounts"]
+    by_id = {row["id"]: row for row in rows}
+    source_counts = Counter(row.get("source_id") for row in rows)
+    updated = {}
+    allowed = catalog_logo_ids()
+    for item in changes:
+        check(type(item) is dict and item.keys() == {"id", "sourceId", "currency", "before", "after"}
+              and type(item["id"]) is int and item["id"] not in updated
+              and type(item["sourceId"]) is str and item["sourceId"].strip()
+              and type(item["currency"]) is str, "历史账户图标标识无效")
+        before, after = item["before"], item["after"]
+        check((before is None or type(before) is str)
+              and (after is None or type(after) is str and after in allowed)
+              and before != after, "历史账户图标无效")
+        row = by_id.get(item["id"])
+        if row is None:
+            raise ValueError("历史账户图标原值不符")
+        check(row.get("source_id") == item["sourceId"]
+              and source_counts[item["sourceId"]] == 1
+              and row["currency"] == item["currency"] and row.get("assetBook") in (None, book)
+              and not row.get("placeholder") and row.get("presentationLogo") == before,
+              "历史账户图标原值不符")
+        new = row.copy()
+        if after is None:
+            new.pop("presentationLogo", None)
+        else:
+            new["presentationLogo"] = after
+        updated[item["id"]] = new
+    return {**state, "accounts": [updated.get(row["id"], row) for row in rows]}
+
+
 def record(ledger, entry):
     from django.db import transaction
     from .historical import ACTION as baseline
     from .models import Ledger
     from .service import require
 
-    action = entry["action"]
-    require(action == entry["key"] and action in (ACTION, CREDIT_ACTION), "历史账户命令无效")
+    action, key = entry["action"], entry["key"]
+    require(isinstance(key, str) and (
+        action in (ACTION, CREDIT_ACTION) and action == key
+        or action == LOGO_ACTION and re.fullmatch(LOGO_KEY_PREFIX + r"[0-9a-f]{32}", key)
+    ), "历史账户命令无效")
     payload = entry["payload"]
     with transaction.atomic():
         locked = Ledger.objects.select_for_update().get(pk=ledger.pk)
         commands = locked.command_set
         require(commands.filter(key=baseline, action=baseline).exists(), "缺少历史账户基线")
-        prior = commands.filter(key=action).first()
+        prior = commands.filter(key=key).first()
         if prior:
             require(prior.action == action and json.dumps(prior.payload, sort_keys=True)
                     == json.dumps(payload, sort_keys=True), "历史账户批次冲突")
             return prior.result
-        project, entries = ((amend, "changes") if action == ACTION else (amend_credit, "accounts"))
+        project, entries = {
+            ACTION: (amend, "changes"), CREDIT_ACTION: (amend_credit, "accounts"),
+            LOGO_ACTION: (amend_logo, "changes"),
+        }[action]
         state = project(locked.state, payload)
         if state != locked.state:
             locked.state = state
             locked.save(update_fields=["state"])
         result = {"count": len(payload[entries])}
-        commands.create(key=action, action=action, payload=payload, result=result)
+        commands.create(key=key, action=action, payload=payload, result=result)
         return result

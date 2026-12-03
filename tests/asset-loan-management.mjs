@@ -64,6 +64,7 @@ const { outputFiles } = await build({
     export {default as LoanManagement} from './ui/LoanManagement.vue';
     export {default as LedgerRow} from './ui/LedgerRow.vue';
     export {default as AssetSettings} from './ui/AssetSettings.vue';
+    export {default as AccountBadge} from './ui/AccountBadge.vue';
     export {default as App} from './ui/App.vue';
     export {phone} from './ui/appearance';
     export {accountGroup, groups, preferences} from './ui/assetPreferences';
@@ -82,7 +83,7 @@ const { outputFiles } = await build({
 });
 const bundle = { exports: {} };
 new Function('module', 'exports', 'require', outputFiles[0].text)(bundle, bundle.exports, createRequire(import.meta.url));
-const { LoanManagement, LedgerRow, App, AssetSettings, phone, accountGroup, groups, preferences, accountGroups, s, book, reload } = bundle.exports;
+const { LoanManagement, LedgerRow, App, AssetSettings, AccountBadge, phone, accountGroup, groups, preferences, accountGroups, s, book, reload } = bundle.exports;
 
 function node(tag, text = '') {
   return markRaw({ tag, text, props: {}, children: [], style: {}, classList: { add() {}, remove() {} },
@@ -135,6 +136,21 @@ const text = el => (typeof el.text === 'string' && el.tag !== 'comment' ? el.tex
 const a = (id, kind, name, extra) => ({ id, kind, name, currency: 'CNY', balance: id * 10, visible: true, ...extra });
 
 const badge = label => ({ type: 'preset', label });
+test('historical account logo uses the catalog art without reclassifying the account', () => {
+  const original = a(1, '其他', 'Fixture', { importedBadge: badge('公积金') });
+  const check = (account, bank) => {
+    const root = node('root');
+    renderer.render(h(AccountBadge, { account, bank }), root);
+    const wrapper = root.children[0];
+    return [wrapper.props['data-logo'], wrapper.children.find(el => el.tag === 'img')?.props.src];
+  };
+  const changed = { ...original, presentationLogo: 'bank-icbc' };
+  assert.deepEqual(check(changed), ['bank-icbc', '/account-logos/art/bank-icbc.svg']);
+  assert.deepEqual(check(changed), check(undefined, '工商银行'));
+  assert.deepEqual(check({ ...original, presentationLogo: 'missing' }), check(original));
+  assert.notEqual(check(original)[0], 'bank-icbc');
+  assert.equal(accountGroup(changed), accountGroup(original));
+});
 const classificationCases = [
   ['资金账户', '银行', { subtype: '借记卡' }],
   ['资金账户', '其他', { importedBadge: badge('公积金') }],
@@ -619,6 +635,7 @@ test('visible merged row selects the native member before editing', async () => 
   const v = await mountHiddenAssets();
   try {
     v.accounts.find(a => a.id===101).visible=true;
+    v.accounts.find(a => a.id===103).presentationLogo='bank-icbc';
     await reload();
     await v.settle();
     const row = v.all().find(n=>n.props['data-account-ids']==='101,103');
@@ -638,9 +655,11 @@ test('visible merged row selects the native member before editing', async () => 
       assert.equal(data.book,7);
       assert.equal(data.currency,'HKD');
       assert.equal(data.visible,true);
+      assert.ok(!Object.hasOwn(data, 'presentationLogo'));
       return {ok:true,json:async()=>({id:103})};
     };
     const form = v.all().find(el=>el.props.id==='ledger-editor-form');
+    assert.ok(flatten(form).some(el=>el.props['data-logo']==='bank-icbc'));
     await form.props.onSubmit({preventDefault(){}});
     await v.settle();
     assert.equal(v.writes.length,1);

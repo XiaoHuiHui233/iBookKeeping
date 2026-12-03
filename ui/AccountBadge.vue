@@ -17,6 +17,10 @@ const presetArt = new Map(
 );
 const bankCrops = new Map(Object.entries(bank));
 const presetCrops = new Map(Object.entries(preset));
+const allCrops = [...bankCrops.values(), ...presetCrops.values()];
+const logoById = new Map([...allCrops, ...presets, ...sources].map(item => [item.id, item]));
+const bankById = new Map(sources.map(item => [item.id, item]));
+const cropIds = new Set(allCrops.map(item => item.id));
 </script>
 <script setup lang="ts">
 import { computed } from "vue";
@@ -56,6 +60,10 @@ const subtype = computed(() => {
     return a.importedBadge.label as string;
 });
 const bankLogo = computed(() => bankName.value && logos.get(bankName.value));
+const presentationLogo = computed(() => {
+  const id = props.account?.presentationLogo;
+  return props.bank === undefined && typeof id === "string" ? logoById.get(id) : undefined;
+});
 const crop = computed(() =>
   bankName.value
     ? bankCrops.get(bankName.value)
@@ -64,19 +72,19 @@ const crop = computed(() =>
 const logo = computed(
   () =>
     !chosen.value &&
-    (bankName.value
+    (presentationLogo.value || (bankName.value
       ? bankLogo.value || crop.value
-      : presetArt.get(subtype.value || "") || crop.value),
+      : presetArt.get(subtype.value || "") || crop.value)),
 );
 const symbol = computed(
   () =>
-    !chosen.value &&
+    !chosen.value && !presentationLogo.value &&
     (bankName.value
       ? bankName.value === "其他银行" && accountSymbols.其他银行
       : accountSymbols[subtype.value || ""]),
 );
 const fit = computed(() => {
-  const item = bankLogo.value;
+  const item = presentationLogo.value ? bankById.get(presentationLogo.value.id) : bankLogo.value;
   const fit = item && item.basis?.comparisonFit104px;
   if (fit)
     return {
@@ -91,7 +99,7 @@ const fit = computed(() => {
     :class="{
       gold: chosen || symbol,
       brand: logo,
-      crop: logo && logo === crop,
+      crop: logo && cropIds.has(logo.id),
     }"
     :data-logo="logo ? logo.id : undefined"
     :data-symbol="symbol ? bankName || subtype : undefined"

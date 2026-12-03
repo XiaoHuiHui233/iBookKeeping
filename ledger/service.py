@@ -7,6 +7,7 @@ from uuid import uuid4
 
 from django.db import transaction
 from django.utils import timezone
+from .account_presentation import LOGO_KEY_PREFIX
 from .models import Ledger, Command
 from .transfers import without_category
 
@@ -458,6 +459,7 @@ def load_books(user):
 def amendment_handlers():
     from . import account_presentation, import_note_amendment, manual_root_amendment, root_amendment
     return {account_presentation.CREDIT_ACTION: account_presentation.record,
+            account_presentation.LOGO_ACTION: account_presentation.record,
             **{module.ACTION: module.record for module in
                (account_presentation, import_note_amendment, manual_root_amendment, root_amendment)}}
 
@@ -480,7 +482,8 @@ def apply(user, action, p, key, *, executed_at=None, replay=False, calendar_vers
     require(action != historical_installments_action and key != historical_installments_action,
             "历史分期仅限内部导入")
     reserved = amendment_handlers()
-    require(action not in reserved and key not in reserved, "Reserved amendment command")
+    require(action not in reserved and key not in reserved and
+            not (isinstance(key, str) and key.startswith(LOGO_KEY_PREFIX)), "Reserved amendment command")
     require(isinstance(key, str) and 0 < len(key) <= 128, "缺少请求编号")
     ledger = locked_ledger(user)
     s = ledger.state or initial()

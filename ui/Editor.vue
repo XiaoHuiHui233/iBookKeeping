@@ -47,7 +47,7 @@ import {
 const props = defineProps<{ action: string; seed: Row; owner: number; scopedAsset?: boolean }>(),
   emit = defineEmits(["close", "fresh", "templateSaved"]);
 const scopedAsset = props.scopedAsset;
-const { fixedLoanKind, ...initialSeed } = props.seed;
+const { fixedLoanKind, presentationLogo, ...initialSeed } = props.seed;
 const f = reactive<Row>({
   date: day.value,
   book: book.value,
@@ -533,7 +533,8 @@ async function submit() {
             class="editor-group"
           >
             <label class="name-row">
-              <AccountBadge v-if="accountEditor" :account="{ kind:f.kind, subtype, accountDisplay:formDisplay }" />
+              <AccountBadge v-if="accountEditor" :account="{ kind:f.kind, subtype, accountDisplay:formDisplay,
+                presentationLogo:action === 'editAccount' ? presentationLogo : undefined }" />
               <span
                 v-else-if="tones[f.kind] && action !== 'book'"
                 class="glyph"

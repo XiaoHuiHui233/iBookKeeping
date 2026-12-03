@@ -21,6 +21,7 @@ COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt && useradd -r -u 10001 ibook
 COPY --chown=ibook:ibook ledger ledger
 COPY --from=frontend /app/ui/*Catalog.json ui/
+COPY --from=frontend /app/ui/accountLogoSources.json /app/ui/presetLogoSources.json /app/ui/accountLogoCrops.json ui/
 COPY --chown=ibook:ibook manage.py .
 COPY --from=frontend --chown=ibook:ibook /app/dist dist
 USER ibook
@@ -35,6 +36,7 @@ WORKDIR /app
 COPY ledger ledger
 COPY manage.py .
 COPY ui/*Catalog.json ui/
+COPY ui/accountLogoSources.json ui/presetLogoSources.json ui/accountLogoCrops.json ui/
 COPY dist dist
 USER 0:0
 RUN chmod -R a+rX /app/ledger /app/manage.py /app/ui /app/dist
