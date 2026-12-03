@@ -15,20 +15,22 @@ import EntryPicker from "./EntryPicker.vue";
 import CategorySymbol from "./CategorySymbol.vue";
 import { available, catalog, categoryLabel } from "./categoryCatalog";
 import { randomUUID } from "./uuid";
+import { bookAccounts } from "./assetPreferences";
 const props = defineProps<{ rule?: Row; owner: number }>();
 const emit = defineEmits<{ close: [] }>();
 const owner = props.owner;
 const r = props.rule,
   p = r?.params || {},
   start = p.date || today();
+const defaultAccount = !r ? bookAccounts(book.value, true)[0] : undefined;
 const f = reactive<Row>({
   name: "",
   book: book.value,
   operation: "expense",
   category: r ? "其他" : available(book.value, "expense")[0]?.[0] || "",
-  account: s.accounts[0]?.id ?? null,
+  account: defaultAccount?.id ?? null,
   amount: "",
-  currency: entryCurrency(s.accounts[0]?.id,book.value),
+  currency: entryCurrency(defaultAccount?.id,book.value),
   note: "",
   tags: [],
   reimbursable: false,
@@ -43,7 +45,7 @@ const f = reactive<Row>({
   weekdays: p.weekdays || [new Date(start + "T12:00").getDay()],
   monthDays: p.monthDays || [Number(start.slice(-2))],
 });
-if (!r && s.accounts[0]?.currency !== f.currency) f.account=null;
+if (!r && defaultAccount?.currency !== f.currency) f.account=null;
 const tagVersion = ref(tagCatalog(f.book).version);
 const createdTags = ref<string[]>([]);
 function catalogChanged(change: TagChange) {

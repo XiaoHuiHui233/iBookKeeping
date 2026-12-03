@@ -49,6 +49,22 @@ export function preferences(book: number): Row {
   };
 }
 
+function accountInBook(book: number, account: Row) {
+  return !account.placeholder && (account.assetBook == null || account.assetBook === book);
+}
+
+// Hiding affects discovery; it does not invalidate an explicitly selected account.
+export function canPostToAccount(book: number, account: Row | undefined) {
+  return !!account && accountInBook(book, account) &&
+    !s.settings.assetBooks?.[book]?.archivedAccounts?.includes(account.id) &&
+    !(account.kind === "银行" && account.subtype === "储蓄卡" && account.accountDisplay?.selectable === false);
+}
+
+export function postingAccount(book: number, id: number | null | undefined) {
+  const account = s.accounts.find(a => a.id === id);
+  return canPostToAccount(book, account) ? account : undefined;
+}
+
 export function bookAccounts(book: number, choose = false) {
   const prefs = preferences(book);
   const balances = new Map<number, number>();
@@ -62,11 +78,9 @@ export function bookAccounts(book: number, choose = false) {
     order.includes(id) ? order.indexOf(id) : order.length;
   return s.accounts
     .filter(
-      (a) =>
-        !a.placeholder &&
-        (a.assetBook == null || a.assetBook === book) &&
-        (!choose || !(a.kind === "银行" && a.subtype === "储蓄卡" && a.accountDisplay?.selectable === false)) &&
-        (!choose || a.visible || (prefs.enabled && prefs.chooseHidden)),
+      (a) => choose
+        ? canPostToAccount(book, a) && (a.visible !== false || (prefs.enabled && prefs.chooseHidden))
+        : accountInBook(book, a),
     )
     .map((a): Row => ({ ...a, balance: balances.get(a.id) || 0 }))
     .sort((a, b) => rank(a.id) - rank(b.id));

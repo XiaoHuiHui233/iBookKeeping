@@ -131,8 +131,14 @@ def add(s, group, **fields):
     return obj
 
 
-def event(s, p, kind, postings, expense=0, income=0, **extra):
+def event(s, p, kind, postings, expense=0, income=0, *, preserve_postings=False, **extra):
     book = lookup(s["books"], p["book"])
+    # This is the common write boundary, including rules, refunds and plans.
+    # apply() locks the ledger before reading its current archive preferences.
+    if postings and not replaying.get() and not preserve_postings:
+        from .asset_preferences import archived_account_ids
+        archived = archived_account_ids(s, book["id"])
+        require(not any(ident in archived for ident, _ in postings), "账户已归档，不可新增记账")
     day = date.fromisoformat(p["date"]).isoformat()
     localtime = time.fromisoformat(p.get("time", "00:00")).isoformat(timespec="minutes")
     zone = p.get("timezone", "Asia/Shanghai")
@@ -240,7 +246,8 @@ def ordinary(s, action, p, *, retained_category=False, previous=None):
             )
         if same_source and same_destination:
             details = {k: previous[k] for k in ("gross", "discount", "fee") if k in previous}
-            return event(s, p, action, legs, previous["expense"], previous["income"], **details, **evidence)
+            return event(s, p, action, legs, previous["expense"], previous["income"],
+                         preserve_postings=True, **details, **evidence)
     require(n != 0 and (n > 0 or signed), "金额须为有效金额")
     if action in ("transfer", "repayment"):
         b = lookup(s["accounts"], p["to"])

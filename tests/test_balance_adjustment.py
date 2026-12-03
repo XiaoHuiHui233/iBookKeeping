@@ -61,6 +61,9 @@ class Adjustment(TestCase):
     def native(self, key, *, action="adjust", status=200, **overrides):
         data = {**self.legacy, "owner": self.user.pk, "adjustVersion": 1, "expectedBalance": 1625,
                 "currency": "USD", "throughToday": True, "asEntry": False, "time": "12:31", **overrides}
+        return self.post(key, action, data, status)
+
+    def post(self, key, action, data, status=200):
         request = RequestFactory().post("/api/v1/write", dict(action=action, data=data, key=key),
                                         content_type="application/json")
         request.user = self.user
@@ -68,6 +71,78 @@ class Adjustment(TestCase):
         body = json.loads(response.content)
         self.assertEqual(response.status_code, status, body)
         return body
+
+    def test_post_hidden_account_independently_of_selector_preference(self):
+        hidden = self.make_account("CNY", "50", visible=False)
+        credit = self.make_account("HKD", "0", kind="信贷", visible=False)
+        prefs = dict(owner=self.user.pk, book=self.book)
+        common = dict(**prefs, date=self.day, amount="2", account=hidden, currency="CNY")
+        control = self.post("control", "income", {**common, "account": self.account, "currency": "USD", "category": "工资"})
+        hidden_ids = []
+        for choose in (False, True, False):
+            index = len(hidden_ids)
+            self.post(f"pref/{index}", "assetPreferences", {**prefs, "changes": {"chooseHidden": choose}})
+            hidden_ids.append(self.post(f"hidden/{index}", "expense", {**common, "category": "餐饮"})["id"])
+        transfer = self.post("transfer", "transfer", {**common, "account": self.account, "to": hidden,
+                             "currency": "USD", "received": "3"})
+        repayment = self.post("repayment", "repayment", {**common, "to": credit, "received": "4"})
+        other = apply(self.user, "book", {"name": "独立样本"}, "other")["id"]
+        self.post("assignment", "assetPreferences", {**prefs, "changes": {"assignBook": True}})
+        self.post("assign", "editAccount", {**prefs, "id": hidden, "assetBook": self.book,
+                  "name": "样本账户", "visible": False, "included": True})
+        before: dict[str, Any] = snapshot(self.user)
+        self.assertIn("不属于", self.post("wrong-book", "income", {**common, "book": other, "category": "工资"}, 400)["error"])
+        self.post("wrong-unit", "expense", {**common, "currency": "USD", "category": "餐饮"}, 400)
+        self.assertEqual(snapshot(self.user), before)
+        rows = {e["id"]: e for e in before["events"]}
+        self.assertEqual(rows[control["id"]]["postings"], [[self.account, 200]])
+        self.assertEqual([rows[i]["postings"] for i in hidden_ids], [[[hidden, -200]]] * 3)
+        self.assertEqual(rows[transfer["id"]]["postings"], [[self.account, -200], [hidden, 300]])
+        self.assertEqual(rows[repayment["id"]]["postings"], [[hidden, -200], [credit, 400]])
+        self.assertFalse(next(a for a in before["accounts"] if a["id"] == hidden)["visible"])
+        self.assertFalse(before["settings"]["assetBooks"][str(self.book)]["chooseHidden"])
+
+    def test_archiving_after_draft_rejects_new_postings_but_keeps_history(self):
+        other = self.make_account("CNY", "50")
+        scope = dict(owner=self.user.pk, book=self.book)
+        fields = dict(operation="expense", account=self.account, currency="USD", amount="2", category="餐饮")
+        entry = {**scope, **{k: v for k, v in fields.items() if k != "operation"}, "date": self.day}
+        history = self.post("prior", "expense", entry)
+        template = self.post("template", "saveTemplate", {**scope, "name": "样本模板", "fields": fields})["id"]
+        rule = self.post("rule", "rule", {**scope, **fields, "date": self.day,
+                         "period": "day", "interval": 1})["id"]
+        self.post("archive", "assetPreferences", {**scope, "changes": {"organize": {
+                  "operation": "archive", "account": self.account}}})
+        before: dict[str, Any] = snapshot(self.user)
+        self.assertEqual(self.post("prior", "expense", entry), history)
+        for index, (op, payload) in enumerate((
+            ("expense", entry),
+            ("income", {**entry, "category": "工资"}),
+            ("transfer", {**entry, "to": other, "received": "1"}),
+            ("transfer", {**entry, "account": other, "currency": "CNY", "to": self.account, "received": "1"}),
+            ("repayment", {**entry, "account": other, "currency": "CNY", "to": self.account, "received": "1"}),
+            ("postTemplate", {**scope, "id": template, "version": 1, "fields": {**fields, "account": other, "currency": "CNY"}, "date": self.day}),
+            ("correct", {**entry, "id": history["id"], "version": 1, "amount": "3"}),
+        )):
+            with self.subTest(op=op, account=payload.get("account")):
+                self.assertIn("已归档", self.post(f"rejected/{index}", op, payload, 400)["error"])
+        self.native("adjust-archived", amount="20", expectedBalance=1425, status=400)
+        self.assertFalse(Command.objects.filter(ledger__owner=self.user, key__startswith="rejected/").exists())
+        call_command("scheduler", once=True)
+        self.assertEqual(snapshot(self.user), before)
+        self.assertEqual(before["rules"][0]["id"], rule)
+        self.assertEqual(before["rules"][0]["next"], self.day)
+        self.assertIn(history["id"], [e["id"] for e in before["events"]])
+        self.assertEqual(before["settings"]["assetBooks"][str(self.book)]["archivedAccounts"], [self.account])
+        self.post("history-note", "correct", {**entry, "id": history["id"], "version": 1, "note": "保留历史"})
+        # Previously accepted journals may contain both manual and scheduled
+        # postings after archive. Restoring those commands isn't a new bill.
+        apply(self.user, "expense", entry, "old-after-archive", replay=True)
+        apply(self.user, "tick", dict(group="rules", id=rule, due=self.day), "old-tick",
+              replay=True, calendar_version=2, executed_at="2024-03-03T00:00:00+00:00")
+        restored = get_user_model().objects.create(username="restored-archive")
+        restore(restored, backup(self.user))
+        self.assertEqual(snapshot(restored), snapshot(self.user))
 
     def test_default_cutoff_and_legacy_replay(self):
         apply(self.user, "income", dict(book=self.book, account=self.account, date="2024-03-03",
@@ -141,15 +216,12 @@ class Adjustment(TestCase):
                     asEntry=True, category="餐饮", status=400)
         self.assertEqual(snapshot(self.user), before)
 
-    def test_currency_category_and_hidden_entry_guards(self):
+    def test_currency_category_and_hidden_balance_adjustment(self):
         yen = self.make_account("JPY", "10", visible=False)
         fields = dict(account=yen, expectedBalance=1000, currency="JPY")
-        for edits in (dict(amount="1.25"), dict(amount="1000000000000"), dict(currency="USD"),
-                      dict(amount="20", asEntry=True, category="工资")):
+        for edits in (dict(amount="1.25"), dict(amount="1000000000000"), dict(currency="USD")):
             self.native("bad", status=400, **(fields | edits))
-        self.native("hidden-default", amount="20", **fields)
-        apply(self.user, "assetPreferences", dict(owner=self.user.pk, book=self.book,
-              changes={"chooseHidden": True}), "allow-hidden")
+        self.native("hidden-default", amount="20", asEntry=True, category="工资", **fields)
         fields["expectedBalance"] = 2000
         for cat in (None, "不存在", "工资", "转账"):
             self.native("bad-category", status=400, asEntry=True, amount="5", category=cat, **fields)

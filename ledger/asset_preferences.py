@@ -15,6 +15,10 @@ def opted_out(account):
             and account.get("accountDisplay", {}).get("selectable") is False)
 
 
+def archived_account_ids(s, book):
+    return s["settings"].get("assetBooks", {}).get(str(book), {}).get("archivedAccounts", ())
+
+
 def remove_unused_account(s, account, native_opening, protected):
     ident = account["id"]
     # A native create always emits a zero opening even when no amount was
@@ -68,16 +72,16 @@ def update(s, p, *, native_opening=None, protected=()):
     changes = p.get("changes")
     require(isinstance(changes, dict) and changes, "设置无效")
     ids = {a["id"] for a in s["accounts"] if a.get("assetBook") in (None, book) and not a.get("placeholder")}
-    select_hidden = changes.get("chooseHidden", settings_for(s, book)["chooseHidden"]) is True
+    prefs = settings_for(s, book)
+    archived_ids = archived_account_ids(s, book)
+    select_hidden = changes.get("chooseHidden", prefs["chooseHidden"]) is True
     selectable = ids if select_hidden else ids.intersection(a["id"] for a in s["accounts"] if a.get("visible", True))
     if not replaying.get():
-        selectable = selectable.difference(a["id"] for a in s["accounts"] if opted_out(a))
+        selectable = selectable.difference(archived_ids, (a["id"] for a in s["accounts"] if opted_out(a)))
     if "organize" in changes:
         command = changes["organize"]
         require(len(changes) == 1 and type(command) is dict, "分组操作无效")
         operation = command.get("operation")
-        prefs = settings_for(s, book)
-        archived_ids = prefs.get("archivedAccounts", [])
         folders = prefs.get("folders", {})
         if operation == "rowOrder":
             view, group, order = (command.get(k) for k in ("view", "group", "ids"))
@@ -202,7 +206,6 @@ def book_state(s, book):
 
 
 def validate_selection(s, action, p):
-    prefs = settings_for(s, p["book"])
     retained = set()
     if action == "correct":
         old = lookup(s["events"], p["id"])
@@ -215,9 +218,8 @@ def validate_selection(s, action, p):
             continue
         account = lookup(s["accounts"], p[key])
         require(account.get("assetBook") in (None, p["book"]), "账户不属于当前账本")
-        require(account["id"] in retained or not opted_out(account), "该账户不可用于记账")
-        require(account.get("visible", True) or account["id"] in retained or
-                prefs["enabled"] and prefs["chooseHidden"], "该账户已隐藏")
+        require(account["id"] in retained or not (account.get("placeholder") or opted_out(account)),
+                "该账户不可用于记账")
 
 
 def edit_assignment(s, account, p):

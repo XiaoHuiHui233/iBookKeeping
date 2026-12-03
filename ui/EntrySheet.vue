@@ -6,7 +6,7 @@ import AmountCalculator from "./AmountCalculator.vue";
 import { catalog as tagCatalog } from "./tagCatalog";
 import { converted, entryCurrency, useQuotes } from "./currencyCatalog";
 import { currencies, fractionDigits, fxPrefs } from "./store";
-import {bookAccounts,preferences,recommended,billVisible} from "./assetPreferences";
+import {bookAccounts,preferences,recommended,billVisible,postingAccount} from "./assetPreferences";
 import NumericKeypad from "./NumericKeypad.vue";
 import { editExpression, numericKey } from "./numericInput";
 import {amount} from "./amount";
@@ -46,7 +46,7 @@ const mode = ref<Mode>(prefilled
   : seed.repayTo ? "transfer" : seed.operation ?? defaultMode);
 const f = reactive({ ...seed, tags: [...seed.tags] } as Row);
 const assetEntry = seed.scopedAssetEntry === true;
-const draftCurrency = (account?: number) => (assetEntry && bookAccounts(f.book, true).find(a => a.id === account)?.currency) || entryCurrency(account, f.book);
+const draftCurrency = (account?: number) => (assetEntry && postingAccount(f.book, account)?.currency) || entryCurrency(account, f.book);
 if (!prefilled) {
   f.currency=draftCurrency(f.account);
   if(s.accounts.find(a=>a.id===f.account)?.currency!==f.currency) f.account=null;
@@ -78,8 +78,7 @@ const categories = reactive({
 const accountManual=ref(prefilled || seed.account!=null);
 function suggest() {
   if (prefilled || assetEntry || mode.value==="transfer") return;
-  if (accountManual.value && (f.account==null || bookAccounts(f.book,true).some(a=>a.id===f.account))) return;
-  accountManual.value=false;
+  if (accountManual.value) return;
   f.account=recommended(f.book,mode.value,categories[mode.value]);
 }
 watch(()=>[f.book,mode.value,categories.expense,categories.income,s.accounts,s.settings],suggest,{immediate:true});
@@ -291,10 +290,9 @@ function payload() {
   if(seed.copied && (owner!==profileId.value || activeBook.value!==seed.book || f.book!==seed.book)) throw Error("账本已切换，请重新复制");
   if (assetEntry && (owner !== profileId.value || activeBook.value !== seed.book || f.book !== seed.book))
     throw Error("账本已切换，请重新打开账户");
-  if (template || seed.copied || assetEntry) {
-    const eligible = bookAccounts(f.book, true);
+  if (!editing) {
     const selected = transfer ? [account, target.value] : [account];
-    if (selected.some(id => id != null && !eligible.some(a => a.id === id)))
+    if (selected.some(id => id != null && !postingAccount(f.book, id)))
       throw Error(template ? "模板账户不可用，请重新选择" : "账户不可用，请重新选择");
   }
   if (transfer && !account) throw Error("请选择转出账户");
@@ -447,7 +445,7 @@ async function save(again: boolean) {
     accountManual.value=seed.account!=null;
     suggest();
     source.value=assetEntry ? seed.account : undefined;
-    target.value=undefined;
+    target.value=seed.repayTo;
     claim.value = false;
     if (!seed.copied) captureDraftLocation();
     panel.value = "";
