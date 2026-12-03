@@ -158,6 +158,17 @@ def visible_events(s):
             all(ident not in hidden for ident, _ in e["postings"]))
 
 
+def book_balances(s, book, accounts, cutoff=None):
+    balances = {a["id"]: 0 for a in accounts}
+    for event in s["events"]:
+        if event["book"] != book or cutoff is not None and event["date"] > cutoff:
+            continue
+        for ident, delta in event["postings"]:
+            if ident in balances:
+                balances[ident] += delta
+    return balances
+
+
 def summary(s, book, currency):
     from django.utils import timezone
     from .valuation import converted_balances, valuation_totals
@@ -165,13 +176,7 @@ def summary(s, book, currency):
     day = timezone.localdate().isoformat()
     prefs = settings_for(s, book)
     accounts = [a for a in s["accounts"] if a.get("assetBook") in (None, book)]
-    balances = {a["id"]: 0 for a in accounts}
-    for event in s["events"]:
-        if event["book"] != book or prefs["enabled"] and prefs["throughToday"] and event["date"] > day:
-            continue
-        for ident, delta in event["postings"]:
-            if ident in balances:
-                balances[ident] += delta
+    balances = book_balances(s, book, accounts, day if prefs["enabled"] and prefs["throughToday"] else None)
     cny = converted_balances(s, accounts, balances, "CNY", day)
     included = [a for a in accounts if a["included"]]
     converted = cny if currency == "CNY" else converted_balances(s, included, balances, currency, day)

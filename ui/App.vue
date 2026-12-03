@@ -43,6 +43,7 @@ import type { AssetRowOperation, AssetRowOrders, AssetRowView } from "./useAsset
 import LoanManagement from "./LoanManagement.vue";
 import AssetAccountDetail from "./AssetAccountDetail.vue";
 import AssetAccountActions from "./AssetAccountActions.vue";
+import BalanceAdjustmentSheet from "./BalanceAdjustmentSheet.vue";
 import { loanAccountOnHome, loanHomeReturn, loanKinds, loanRoute, readLoanRoute, type LoanKind } from "./assetLoans";
 import { randomUUID } from "./uuid";
 import CategoryManager from "./CategoryManager.vue";
@@ -994,7 +995,7 @@ function editAssetAction() {
   open("editAccount", {...account, book: book.value});
 }
 const accountActionEvents = {change: showAssetAction, confirm: changeAssetAccount, edit: editAssetAction};
-function openHiddenEditor(kind: "editAccount" | "adjust" | "entry" | "repayment", trigger?: EventTarget | null) {
+function openHiddenEditor(kind: "editAccount" | "entry" | "repayment", trigger?: EventTarget | null) {
   const account = kind === "editAccount" ? actionAccount.value : hiddenAccount.value;
   const dialog = hiddenAssetsDialog.value;
   if (!account || !dialog?.open || hiddenEditor.value || assetActionBusy.value ||
@@ -1002,8 +1003,7 @@ function openHiddenEditor(kind: "editAccount" | "adjust" | "entry" | "repayment"
       ((kind === "entry" || kind === "repayment") && !hiddenCanEnter.value)) return;
   resetAssetAction();
   const fields = {book:book.value, currency:account.currency};
-  const data = kind === "editAccount" ? {...account, ...fields} : kind === "adjust"
-    ? {...fields, account:account.id, assetScope:true}
+  const data = kind === "editAccount" ? {...account, ...fields}
     : kind === "repayment" ? {...fields, repayTo:account.id}
     : {...fields, account:account.id, scopedAssetEntry:true, operation:"expense"};
   suspendHiddenAssets(dialog, editorGeneration.value + 1, kind === "editAccount"
@@ -1182,14 +1182,76 @@ const listedAccounts = computed(() => accounts.value.filter(a => !archivedIds.va
 const inlineLoanRows = computed(() => listedAccounts.value.filter(a =>
   a.kind === loanKind.value && isPersonalLoan(a) && (a.visible || showHidden.value)));
 const hiddenAssetAccounts = computed(() => listedAccounts.value.filter(a => !a.visible));
-const hiddenAssetNativeBalances = computed(() => {
-  const cutoff = prefs.value.enabled && prefs.value.throughToday ? today() : undefined;
+function nativeAssetBalances(cutoff?: string) {
   const totals = new Map<number, number>();
   for (const e of s.events) {
     if (e.book !== book.value || (cutoff && e.date > cutoff)) continue;
     for (const [id, delta] of e.postings) totals.set(id, (totals.get(id) ?? 0) + delta);
   }
   return totals;
+}
+const hiddenAssetNativeBalances = computed(() =>
+  nativeAssetBalances(prefs.value.enabled && prefs.value.throughToday ? today() : undefined));
+
+type AdjustmentView = "visible" | "hidden" | "loan";
+type AdjustmentConfirmation = Parameters<InstanceType<typeof BalanceAdjustmentSheet>["$props"]["confirm"]>[0];
+const balanceAdjustment = shallowRef<{
+  view: AdjustmentView; route: string; scope: string; owner: number; book: number; account: number; currency: string;
+  initial: {balance: number; date: string; throughToday: boolean}; trigger?: HTMLElement; scroll: number;
+}>();
+function adjustmentAccount(view: AdjustmentView, id: number) {
+  if (view === "hidden") return hiddenAssetsDialog.value?.open ? hiddenAccount.value : undefined;
+  if (archivedIds.value.has(id)) return;
+  if (view === "loan") return loanPage.value?.panel === "detail" && loanPage.value.accountId === id
+    ? listedAccounts.value.find(a => a.id === id && a.kind === loanPage.value?.kind && isPersonalLoan(a)) : undefined;
+  return route.value === "assets" && !hiddenAssetsOpen.value ? selectedAccount.value : undefined;
+}
+const selectedAdjustmentAccount = computed(() => {
+  const draft = balanceAdjustment.value;
+  if (!draft || draft.scope !== hiddenScope.value || draft.route !== route.value || editor.value || detail.value) return;
+  const account = adjustmentAccount(draft.view, draft.account);
+  if (account?.id === draft.account && account.currency === draft.currency) return account;
+});
+const adjustmentCanRecord = computed(() => {
+  const account = selectedAdjustmentAccount.value;
+  return !!account && bookAccounts(book.value, true).some(a => a.id === account.id);
+});
+function openBalanceAdjustment(view: AdjustmentView, account: Row, trigger: EventTarget | null) {
+  if (!hiddenScope.value || balanceAdjustment.value || editor.value || detail.value || assetAction.value || assetActionBusy.value ||
+      adjustmentAccount(view, account.id)?.id !== account.id) return;
+  const date = today();
+  const throughToday = !!(prefs.value.enabled && prefs.value.throughToday);
+  const balance = nativeAssetBalances(throughToday ? date : undefined).get(account.id) ?? 0;
+  if (!Number.isSafeInteger(balance)) {
+    error.value = "当前余额超出可调整范围";
+    return;
+  }
+  balanceAdjustment.value = { view, route: route.value, scope: hiddenScope.value, owner: profileId.value,
+    book: book.value, account: account.id, currency: account.currency, initial: { balance, date, throughToday },
+    trigger: trigger instanceof HTMLElement ? trigger : undefined,
+    scroll: view === "hidden" ? hiddenAssetsDialog.value?.scrollTop ?? 0 : window.scrollY };
+}
+async function confirmBalanceAdjustment(fields: AdjustmentConfirmation, key: string) {
+  const draft = balanceAdjustment.value;
+  if (!draft || !selectedAdjustmentAccount.value) throw Error("账户已切换，请重新打开");
+  await write("adjust", {adjustVersion: 1, assetScope: true, owner: draft.owner, book: draft.book,
+    account: draft.account, currency: draft.currency, ...fields}, key);
+}
+async function closeBalanceAdjustment() {
+  const draft = balanceAdjustment.value;
+  balanceAdjustment.value = undefined;
+  if (!draft) return;
+  await nextTick();
+  if (balanceAdjustment.value || draft.route !== route.value || draft.scope !== hiddenScope.value ||
+      adjustmentAccount(draft.view, draft.account)?.id !== draft.account) return;
+  if (draft.view === "hidden") {
+    const dialog = hiddenAssetsDialog.value;
+    if (dialog?.open) dialog.scrollTop = draft.scroll;
+  } else window.scrollTo(0, draft.scroll);
+  if (draft.trigger?.isConnected) draft.trigger.focus({preventScroll: true});
+}
+watch(selectedAdjustmentAccount, account => {
+  if (!account && balanceAdjustment.value) balanceAdjustment.value = undefined;
 });
 function folderFor(id: number) {
   return Object.entries(folders.value).find(([, ids]) => ids.includes(id))?.[0];
@@ -1784,7 +1846,7 @@ function accountTransactionEvent(id: number, accountId: number) {
   if (account && event?.postings.some(([id]: number[]) => id === accountId) && accountReceiptVisible(account, event)) return event;
 }
 function openAccountTransaction(id: number, trigger: HTMLButtonElement, account?: number, inHidden = false) {
-  if (account === undefined || detail.value || accountTransaction.value || editor.value || assetAction.value || assetActionBusy.value || hiddenAssetsReturning || !hiddenScope.value) return;
+  if (account === undefined || detail.value || accountTransaction.value || balanceAdjustment.value || editor.value || assetAction.value || assetActionBusy.value || hiddenAssetsReturning || !hiddenScope.value) return;
   const origin = {key:randomUUID(), id, account, trigger, inHidden, scope:hiddenScope.value, path:route.value};
   if (!sameAccountTransactionOrigin(origin)) return;
   const event = accountTransactionEvent(id, account);
@@ -2053,7 +2115,7 @@ window.addEventListener("keydown", (e) => {
       <template #detail="{ account }">
         <AssetAccountDetail ref="assetDetail" :account="account" :flows="accountFlows(account)" :display="display" :show-signs="personal.showSigns" editable
           :transaction-error="accountTransactionError" @transaction="(id, trigger) => openAccountTransaction(id, trigger, account.id)"
-          @edit="open('editAccount',{...account})" @adjust="open('adjust',{account:account.id,assetScope:true})" />
+          @edit="open('editAccount',{...account})" @adjust="openBalanceAdjustment('loan', account, $event)" />
       </template>
     </LoanManagement>
     <main v-show="!loanPage || !s.books.length" :key="bookReset" :class="['page', assetHomeRoute ? 'assets' : route, { 'home-page': (rootTab || !!loanPage) && (!assetHomeRoute || !assetPanel), 'phone-asset-home': phoneAssetHome, 'phone-asset-detail': phoneAssetDetail }]" :inert="!!editor || !!detail">
@@ -2496,7 +2558,7 @@ window.addEventListener("keydown", (e) => {
             :transaction-error="accountTransactionError" @transaction="(id, trigger) => openAccountTransaction(id, trigger, selectedAccount?.id)"
             @back="backFromPhoneAssetDetail" @entry="addPhoneAssetEntry"
             :repay="selectedAccount.kind==='信贷' && prefs.enabled && prefs.repayment && (selectedAccount.visible || prefs.chooseHidden)"
-            @repayment="open('entry',{repayTo:selectedAccount.id})" @adjust="open('adjust',{account:selectedAccount.id,assetScope:true})">
+            @repayment="open('entry',{repayTo:selectedAccount.id})" @adjust="openBalanceAdjustment('visible', selectedAccount, $event)">
             <template #more>
               <button ref="phoneAssetMore" type="button" class="account-detail-more" aria-label="更多" aria-haspopup="dialog" :aria-expanded="assetAction === 'menu'"
                 :disabled="assetActionBusy || !actionAccount" @click="showAssetAction(assetAction ? '' : 'menu')">更多</button>
@@ -2573,7 +2635,7 @@ window.addEventListener("keydown", (e) => {
                 :can-enter="hiddenCanEnter" :blocked="assetActionBusy || !!assetAction || !!hiddenEditor"
                 :transaction-error="accountTransactionError" @transaction="(id, trigger) => openAccountTransaction(id, trigger, hiddenAccount?.id, true)"
                 @back="dismissHiddenAssets" @entry="openHiddenEditor('entry', $event)" @repayment="openHiddenEditor('repayment', $event)"
-                @adjust="openHiddenEditor('adjust', $event)">
+                @adjust="openBalanceAdjustment('hidden', hiddenAccount, $event)">
                 <template #more>
                   <button ref="hiddenAssetsMore" type="button" class="account-detail-more" aria-label="更多" aria-haspopup="dialog" :aria-expanded="assetAction === 'menu'"
                     :disabled="assetActionBusy" @click="showAssetAction(assetAction ? '' : 'menu')">更多</button>
@@ -2778,6 +2840,9 @@ window.addEventListener("keydown", (e) => {
   </dialog>
   <RuleEditor v-if="['rule','editRule'].includes(editor)" :rule="editor==='editRule'?seed:undefined" :owner="profileId" @close="editor=''" />
   <Editor v-else-if="editor" :key="profileId + '/' + editorGeneration" @template-saved="editor=''; if ($event && s.settings.templateReturnHome) nav('books')" @fresh="open('entry')" :owner="profileId" :action="editor" :seed="seed" :scoped-asset="!!hiddenEditor" @close="closeEditor" />
+  <BalanceAdjustmentSheet v-if="balanceAdjustment && selectedAdjustmentAccount" :book="balanceAdjustment.book"
+    :currency="balanceAdjustment.currency" :initial="balanceAdjustment.initial" :masked="hidden"
+    :can-record="adjustmentCanRecord" :confirm="confirmBalanceAdjustment" @close="closeBalanceAdjustment" />
 </template>
 
 <style scoped>

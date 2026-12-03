@@ -5,6 +5,7 @@ from django.http import FileResponse, JsonResponse, HttpResponseNotFound
 from django.views.decorators.csrf import ensure_csrf_cookie
 from django.views.decorators.cache import never_cache
 from .attachments import backup, restore
+from .balance_adjustments import BalanceAdjustmentConflict
 from .service import BILL_IMAGE_DEFAULTS, FEATURE_DEFAULTS, TEMPLATE_DEFAULTS, OWNER_SETTING_FLAGS, REFUND_DEFAULTS, apply, snapshot, load_books, mutate, require
 from .reports import report
 from .profile import account_info
@@ -181,5 +182,7 @@ def api(request, path):
 
             return JsonResponse(export_entries(user))
         return JsonResponse(dict(error="路径不存在"), status=404)
+    except BalanceAdjustmentConflict as exc:
+        return JsonResponse(dict(error=str(exc), adjustment=exc.current), status=409)
     except (ValueError, KeyError, TypeError, OverflowError, IndexError) as exc:
         return JsonResponse(dict(error=str(exc) or "输入无效"), status=400)

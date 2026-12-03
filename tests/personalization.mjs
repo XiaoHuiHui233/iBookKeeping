@@ -74,6 +74,7 @@ globalThis.matchMedia = () => ({
   removeEventListener() {},
 });
 const writes = [],
+  adjustResponses = [],
   vibrations = [],
   locations = [];
 Object.defineProperties(navigator, {
@@ -156,6 +157,8 @@ globalThis.fetch = async (url, opts) => {
       break;
     case "/api/v1/write":
       writes.push(JSON.parse(opts.body));
+      if (writes.at(-1).data.adjustVersion === 1 && adjustResponses.length)
+        return adjustResponses.shift()();
       if (["delete", "deleteVisible"].includes(writes.at(-1).data.changes?.organize?.operation))
         return {ok: false, status: 400, json: async () => ({error: "已有流水，不能删除账户"})};
       result = { id: 42 };
@@ -256,6 +259,7 @@ function element(type, text = "") {
     },
     scrollTo() {},
     focus() { document.activeElement = this; },
+    setSelectionRange(start, end) { this.selectionStart = start; this.selectionEnd = end; },
     getBoundingClientRect() { return this.rect ?? {bottom: 0}; },
     get offsetHeight() { return 218; },
     get isConnected() { return !!this.parent; },
@@ -890,12 +894,31 @@ assert.match(contents(assetEntrySheet), /测试账户/);
 await click(e => e.props.class === "entry-close");
 assert.ok(document.activeElement === buttons(detailHeader())[1], "closing entry returns to the visible detail add button");
 const pencil = find(e => e.type === "button" && e.props["aria-label"] === "调整余额");
+const adjustment = () => find(e => e.type === "dialog" && e.props["aria-label"] === "余额调整");
+const adjustmentInput = () => find(e => e.type === "input" && e.props["aria-label"] === "账户当前余额");
+const adjustmentFinish = () => find(e => e.type === "button" && e.props["aria-label"] === "完成余额调整");
+const currentPeriod = find(e => e.type === "details" && e.props.class === "account-period");
+currentPeriod.props.onToggle({currentTarget: {open: false}});
+window.scrollY = 350;
 pencil.props.onClick({currentTarget: pencil});
 await settle();
-const adjustTitle = find(e => e.props.id === "editor-title" && contents(e).includes("调整余额"));
-assert.ok(contents(adjustTitle.parent.parent).includes("测试账户"));
-await click(e => e.type === "button" && e.props["aria-label"] === "返回" && e.parent === adjustTitle.parent);
+assert.equal(adjustment().open, true);
+assert.ok(detailHeader(), "the actual underlying detail stays mounted");
+mobilePosting.props.onClick({currentTarget: mobilePosting});
+await settle();
+assert.ok(!application.all().some(isTransaction), "a covered posting cannot open a second top layer");
+assert.equal(currentPeriod.props.open, false);
+assert.equal(adjustmentInput().props.placeholder, "请输入账户当前余额（-¥1,200.50）");
+assert.equal(adjustmentInput().props.value, "");
+assert.equal(adjustmentInput().props.inputmode, "none");
+assert.equal(find(e => e.props.type === "checkbox" && e.props["aria-label"] === "将增减金额记为收支").props.checked, false);
+await adjustmentFinish().props.onClick();
+assert.equal(writes.length, writesBeforeDetail, "blank is not zero");
+const belongsTo = root => node => { for (; node; node = node.parent) if (node === root) return true; return false; };
+await click(e => e.type === "button" && e.props["aria-label"] === "关闭" && belongsTo(adjustment())(e));
 assert.ok(document.activeElement === pencil, "closing balance adjustment returns to its pencil");
+assert.equal(window.scrollY, 350);
+assert.equal(currentPeriod.props.open, false);
 const textButton = label => e => e.type === "button" && contents(e) === label;
 const isActionsMenu = e => e.type === "dialog" && e.props["aria-label"] === "账户操作";
 async function openActionsMenu(trigger, visibility) {
@@ -948,7 +971,6 @@ assert.ok(!application.all().some(isDetailHeader));
 assert.ok(document.activeElement === phoneAccount, "account detail back restores the originating row focus");
 assert.equal(window.scrollY, 230);
 
-// Simulate native dialog/history boundaries; dispatch the real page handlers.
 s.accounts.push({...account, id: 16, name: "样例隐藏", currency: "USD", visible: false});
 const eye = find(e => e.type === "button" && e.props["aria-keyshortcuts"] === "Shift+Enter");
 const hiddenDialog = find(e => e.type === "dialog" && e.props["aria-labelledby"] === "hidden-assets-title");
@@ -1077,12 +1099,21 @@ assert.equal(hiddenDialog.open, true);
 assert.ok(document.activeElement === addHidden, "closing entry returns focus to the hidden detail add button");
 assert.equal(writes.length, writesBeforeDetail);
 const hiddenPencil = find(e => e.type === "button" && e.props["aria-label"] === "调整余额");
+s.settings.assetBooks = {8: {chooseHidden: false}};
+await settle();
+hiddenDialog.scrollTop = 260;
 hiddenPencil.props.onClick({currentTarget: hiddenPencil});
 await settle();
-assert.equal(hiddenDialog.open, false);
-const hiddenAdjust = find(e => e.props.id === "editor-title" && contents(e).includes("调整余额"));
-assert.match(contents(hiddenAdjust.parent.parent), /样例隐藏 · USD/);
-await click(e => e.type === "button" && e.props["aria-label"] === "返回" && e.parent === hiddenAdjust.parent);
+assert.equal(hiddenDialog.open, true);
+assert.equal(adjustment().open, true);
+assert.ok(topLayer.at(-2) === hiddenDialog && topLayer.at(-1) === adjustment());
+assert.equal(adjustmentInput().props.placeholder, "请输入账户当前余额（$0.00）");
+assert.equal(find(e => e.props.type === "checkbox" && e.props["aria-label"] === "将增减金额记为收支").props.disabled, true);
+history.back();
+await settle();
+assert.equal(hiddenDialog.open, true);
+assert.equal(hiddenDialog.scrollTop, 260);
+assert.equal(history.state.hiddenAssetId, 16);
 assert.ok(document.activeElement === hiddenPencil);
 assert.equal(writes.length, writesBeforeDetail);
 const hiddenTransfer = {...source, id:126, date:"2023-06-01", kind:"transfer", note:"合成换汇", confirmedRate:"0.146341",
@@ -1226,6 +1257,78 @@ const originalBill = find(isTransaction);
 assert.match(contents(originalBill), /流水详情 #123/);
 await click(transactionClose);
 assert.equal(writes.length, beforeLoans);
+
+// An explicitly selected foreign-currency member is the only write target.
+// The aggregate remains just a presentation row (its FX data is unrelated).
+state.accountPresentationGroups = [[3, 5]];
+state.events.push({...source, id: 129, currency: "USD", postings: [[5, 725]]});
+state.catalogs[8].income = {工资: {name: "工资", parent: "", icon: "", order: 0}};
+location.hash = "#assets";
+windowEvents.dispatchEvent(new Event("hashchange"));
+await mod.exports.reload();
+await settle();
+find(e => e.props["aria-label"] === "显示金额").props.onClick({detail:0});
+await settle();
+const groupedAccount = find(e => e.type === "button" && e.props["aria-label"] === "测试账户 账户组详情");
+await groupedAccount.props.onClick({currentTarget: groupedAccount});
+await settle();
+assert.ok(!application.all().some(isDetailHeader), "choosing a group cannot pick a default currency");
+const usdMember = find(e => e.type === "button" && e.props["aria-label"] === "测试账户 USD详情" && belongsTo(groupedAccount.parent.parent)(e));
+await usdMember.props.onClick({currentTarget: usdMember});
+await settle();
+const usdPencil = find(e => e.type === "button" && e.props["aria-label"] === "调整余额");
+await usdPencil.props.onClick({currentTarget: usdPencil});
+await settle();
+assert.equal(adjustmentInput().props.placeholder, "请输入账户当前余额（$7.25）");
+const pressAdjustment = async label => {
+  const within = belongsTo(adjustment());
+  await click(e => e.type === "button" && within(e) &&
+    (label === "完成" ? e.props.class === "equals" : (e.props["aria-label"] ?? contents(e).trim()) === label));
+};
+for (const key of ["1", "+", "1", "×", "6", "÷", "2", "−", "4", ".", "5", "删除", "0"]) {
+  await pressAdjustment(key);
+  assert.ok(application.all().some(e => e.type === "dialog" && e.props["aria-label"] === "余额调整"), `键盘键 ${key} 不应关闭余额调整`);
+}
+const beforeZero = writes.length;
+let completeRequest;
+adjustResponses.push(() => new Promise(resolve => { completeRequest = resolve; }));
+const waitForCommit = adjustmentFinish().props.onClick();
+await pressAdjustment("完成"); // Duplicate keypad click while the header submission is pending.
+assert.equal(writes.length, beforeZero + 1);
+assert.deepEqual({account:writes.at(-1).data.account, amount:writes.at(-1).data.amount, currency:writes.at(-1).data.currency,
+  expectedBalance:writes.at(-1).data.expectedBalance, asEntry:writes.at(-1).data.asEntry},
+  {account:5, amount:"0.00", currency:"USD", expectedBalance:725, asEntry:false});
+completeRequest({ok: false, status: 503, json: async () => ({error: "测试网络失败"})});
+await waitForCommit;
+await settle();
+assert.equal(adjustment().open, true);
+assert.equal(contents(find(e => e.props.role === "alert" && contents(e) === "测试网络失败")), "测试网络失败");
+const originalRequest = writes.at(-1);
+adjustResponses.push(() => ({ok: false, status:409, json:async () => ({error: "测试余额已变化",
+  adjustment: {balance: 925, date: mod.exports.today(), throughToday: true}})}));
+await pressAdjustment("完成");
+assert.deepEqual(writes.at(-1), originalRequest, "a retry of the same draft keeps the original key and payload");
+assert.equal(adjustmentInput().props.placeholder, "请输入账户当前余额（$9.25）");
+assert.ok(adjustment().open);
+await pressAdjustment("清空");
+for (const key of ["1", "0"]) await pressAdjustment(key);
+const asEntry = find(e => e.props["aria-label"] === "将增减金额记为收支");
+asEntry.props.onChange({currentTarget: {checked: true}});
+await settle();
+const beforeCategory = writes.length;
+await pressAdjustment("完成余额调整");
+assert.equal(writes.length, beforeCategory, "the UI never guesses the category");
+find(e => e.type === "select" && e.props["aria-label"] === "收入分类").props.onChange({currentTarget: {value:"工资"}});
+await settle();
+await pressAdjustment("完成");
+assert.equal(writes.at(-1).data.category, "工资");
+assert.equal(writes.at(-1).data.expectedBalance, 925);
+assert.equal(writes.at(-1).data.asEntry, true);
+assert.notEqual(writes.at(-1).key, originalRequest.key);
+assert.ok(!application.all().some(e => e.type === "dialog" && e.props["aria-label"] === "余额调整"));
+assert.equal(document.activeElement, usdPencil);
+delete state.accountPresentationGroups;
+state.events.pop();
 history.pushState = () => {};
 delete s.settings.assetBooks;
 application.unmount();

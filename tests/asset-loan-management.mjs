@@ -87,11 +87,13 @@ const bundle = { exports: {} };
 new Function('module', 'exports', 'require', outputFiles[0].text)(bundle, bundle.exports, createRequire(import.meta.url));
 const { LoanManagement, LedgerRow, App, AssetSettings, AccountBadge, phone, accountGroup, groups, preferences, accountGroups, s, book, reload } = bundle.exports;
 
+globalThis.HTMLElement = class {};
 function node(tag, text = '') {
   return markRaw(Object.setPrototypeOf({ tag, text, props: {}, children: [], style: {}, classList: { add() {}, remove() {} },
     get options() { return this.children.filter(child => child.tag === 'option'); },
     ownerDocument: document, getRootNode() { return document; },
     focus() { document.activeElement = this; }, scrollTo() {}, addEventListener() {}, removeEventListener() {},
+    setSelectionRange(start, end) { this.selectionStart = start; this.selectionEnd = end; },
     get isConnected() { return !!this.parent; },
     get parentElement() { return this.parent; },
     showModal() { this.open = true; }, close() { this.open = false; },
@@ -344,6 +346,15 @@ test('phone asset entries navigate independently and back restores the actual ho
       assert.equal(location.hash, `#assets/loans/${slug}/account/${kind === '借入' ? 2 : 3}`);
       assert.ok(find('h1', `${kind}样本`));
       assert.ok(find('button', '编辑账户'));
+      const adjust = find('button', '调整余额');
+      adjust.props.onClick({currentTarget:adjust});
+      await settle();
+      assert.ok(find('dialog', '余额调整')?.open);
+      assert.equal(find('input', '账户当前余额')?.props.placeholder, '请输入账户当前余额（••••）');
+      history.back();
+      await settle();
+      assert.equal(find('dialog', '余额调整'), undefined);
+      assert.ok(document.activeElement === adjust, 'return to the exact shared loan control');
       find('button', '返回').props.onClick();
       await settle();
       assert.equal(location.hash, `#assets/loans/${slug}`);
@@ -808,6 +819,9 @@ test('hidden detail scopes transactions and returns to the mounted list', async 
     const creditToggle = v.inside().find(el => el.props['aria-expanded'] && text(el).startsWith('信用账户'));
     creditToggle.props.onClick();
     v.dialog().scrollTop = 137;
+    v.click('[原名]合并样本 账户组详情',v.inside());
+    await v.settle();
+    assert.ok(v.find('h2','已隐藏资产',v.inside()), 'the aggregate cannot silently select a member');
     const row = v.click('[原名]合并样本 CNY详情',v.inside());
     await v.settle();
     assert.ok(v.find('h1','账户详情',v.inside()));
@@ -864,6 +878,8 @@ test('hidden detail actions use the chosen native account and only write on conf
       assert.equal(data.currency,'USD');
       assert.equal(data.amount,'12.50');
       assert.equal(data.assetScope,true);
+      assert.equal(data.expectedBalance,250);
+      assert.equal(data.asEntry,false);
       return ok();
     }
     assert.equal(action,'assetPreferences');
@@ -890,15 +906,19 @@ test('hidden detail actions use the chosen native account and only write on conf
     assert.ok(v.find('h1','账户详情',v.inside()));
     assert.ok(document.activeElement === v.find('button','更多',v.inside()));
     assert.deepEqual(v.writes,[]);
-    await choose('调整余额');
-    assert.ok(v.find('h2','调整余额'));
-    assert.ok(v.find('p','[原名]合并样本 · USD'));
-    const amount = v.all().find(el=>el.tag==='input' && el.props.placeholder==='0.00');
-    assert.equal(amount.value,'');
-    amount.props['onUpdate:modelValue']('12.50');
-    const form = v.all().find(el=>el.props.id==='ledger-editor-form');
-    await form.props.onSubmit({preventDefault(){}});
+    const adjust = v.click('调整余额',v.inside());
     await v.settle();
+    const adjustment = v.find('dialog','余额调整');
+    assert.ok(adjustment?.open);
+    assert.ok(v.dialog()?.open, 'the account keeps its native top-layer parent');
+    const amount = v.find('input','账户当前余额');
+    assert.equal(amount.props.placeholder,'请输入账户当前余额（$2.50）');
+    assert.equal(amount.props.value,'');
+    for (const key of ['1','2','.','5']) { v.click(key,flatten(adjustment)); await v.settle(); }
+    v.click('完成余额调整',flatten(adjustment));
+    await v.settle();
+    assert.ok(!v.find('dialog','余额调整'));
+    assert.ok(document.activeElement === adjust, 'successful adjustment returns focus to the hidden pencil');
     assert.ok(v.find('h1','账户详情',v.inside()));
     await more(); await choose('删除账户');
     assert.equal(v.writes.length,1);

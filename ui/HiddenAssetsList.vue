@@ -32,6 +32,7 @@ function action(operation: AssetRowOperation, members: Row[], trigger?: HTMLElem
   if (operation !== "hide") emit("action", operation, members, trigger);
 }
 const collapsed = ref(new Set<string>());
+const currencyPrompt = ref<number>();
 const listId = useId();
 const toggle = (name: string) => {
   gestures.reset();
@@ -105,7 +106,8 @@ function nextHint(a: Row) {
           <div class="hidden-asset-row">
             <button type="button" class="hidden-asset-open" :aria-label="`${members[0].name}${members.length > 1 ? ' 账户组' : ''}详情`"
               data-asset-detail :aria-expanded="opened" aria-keyshortcuts="ArrowLeft ArrowRight Escape"
-              title="左滑或按左方向键显示操作" @click="activate(() => emit('open', members[0], $event.currentTarget))">
+              title="左滑或按左方向键显示操作"
+              @click="activate(() => members.length > 1 ? currencyPrompt = members[0].id : emit('open', members[0], $event.currentTarget))">
               <AccountBadge :account="members[0]" />
               <span class="hidden-asset-identity">
                 <span class="hidden-asset-title">
@@ -114,6 +116,7 @@ function nextHint(a: Row) {
                 </span>
                 <span class="hidden-asset-meta">
                   <span>{{ typeFor(members[0]) }}</span>
+                  <small v-if="currencyPrompt === members[0].id && members.length > 1" role="status">请选择账户币种</small>
                   <span v-if="members.length === 1 && nextHint(members[0])" class="hidden-asset-hint">{{ nextHint(members[0]) }}</span>
                 </span>
               </span>
@@ -122,7 +125,8 @@ function nextHint(a: Row) {
               <span class="asset-row-balance">{{ balance(members) }}</span>
               <template v-for="member in members" :key="member.id">
                 <button v-if="members.length > 1" type="button" class="hidden-asset-member"
-                  :aria-label="`${member.name} ${member.currency}详情`" @click="activate(() => emit('open', member, $event.currentTarget))">
+                  :aria-label="`${member.name} ${member.currency}详情`"
+                  @click="activate(() => { currencyPrompt = undefined; emit('open', member, $event.currentTarget); })">
                   {{ member.currency }} ›
                 </button>
                 <span v-if="credit[member.id]?.available != null" class="hidden-asset-secondary">

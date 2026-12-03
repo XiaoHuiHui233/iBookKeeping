@@ -126,7 +126,7 @@ export async function api(path: string, data?: unknown, method = data === undefi
   if (!r.ok) {
     if (r.status === 401) user.value = "";
     const msg = await r.json().catch(() => ({}));
-    throw Object.assign(Error(msg.error || "请求失败 " + r.status), {status: r.status});
+    throw Object.assign(Error(msg.error || "请求失败 " + r.status), {status: r.status, adjustment: msg.adjustment});
   }
   const result = await r.json();
   if (path === "session" && data === undefined)

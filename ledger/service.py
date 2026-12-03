@@ -407,6 +407,9 @@ def mutate(s, action, p, *, protected=(), native_opening=None, stamp=None, manua
 
         return set_rate(s, p)
     if action == "adjust":
+        if "adjustVersion" in p:
+            from .balance_adjustments import adjust
+            return adjust(s, p)
         if p.get("assetScope") is True:
             from .asset_preferences import book_state
             account = lookup(book_state(s, p["book"])["accounts"], p["account"])
@@ -468,6 +471,10 @@ def amendment_handlers():
 def apply(user, action, p, key, *, executed_at=None, replay=False, calendar_version=None, manual_claim=False, history_proof=None, strict_currency=False, internal_archived_savings=False):
     from .installments import ACTIONS as installment_actions
     from .historical_installments import RESUME
+    if action == "adjust" and "adjustVersion" in p:
+        from .balance_adjustments import validate_payload
+        validate_payload(p)
+        require(replay or p["owner"] == user.pk, "登录账户已切换")
     if action == "importArchivedSavings":
         require(internal_archived_savings is True or replay is True, "历史存钱计划仅限内部导入")
     if action in ("account", "editAccount") and "accountDisplay" in p and not replay:

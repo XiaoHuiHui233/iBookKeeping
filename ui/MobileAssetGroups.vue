@@ -29,6 +29,7 @@ const gestures = useAssetRowGestures(() => !!props.inactive, (group, ids) => emi
 const displayed = computed(() => new Map([...props.rows].map(([group, rows]) =>
   [group, orderedAssetRows(rows, props.rowOrders?.[group], row => row.members.map(a => a.id))])));
 const collapsed = ref(new Set<string>());
+const currencyPrompt = ref<number>();
 const listId = useId();
 const groupId = (i: number) => `${listId}-${i}`;
 function toggle(name: string) {
@@ -79,12 +80,14 @@ const hints = computed(() => {
       <div class="row">
         <button type="button" class="account-name" :aria-label="`${a.name}${members.length > 1 ? ' 账户组' : ''}详情`"
           data-asset-detail :aria-expanded="opened" aria-keyshortcuts="ArrowLeft ArrowRight Escape"
-          :title="a.name" @click="activate(() => emit('open', a, $event.currentTarget))">
+          :title="a.name"
+          @click="activate(() => members.length > 1 ? currencyPrompt = a.id : emit('open', a, $event.currentTarget))">
           <AccountBadge :account="a" />
           <span class="asset-row-identity">
             <span class="asset-row-name">{{ a.name }}</span>
             <span class="asset-row-meta">
               <span class="asset-row-type">{{ typeFor(a) }}</span>
+              <small v-if="currencyPrompt === a.id && members.length > 1" role="status">请选择账户币种</small>
               <span class="asset-row-excluded" v-if="members.every(member => !member.included)">不计入</span>
               <span class="asset-row-hint" v-if="members.length === 1 && hints.has(a.id)">{{ hints.get(a.id) }}</span>
             </span>
@@ -95,7 +98,8 @@ const hints = computed(() => {
           <button v-for="member in members" :key="member.id" type="button" class="asset-row-money"
             :aria-label="members.length > 1 ? `${member.name} ${member.currency}详情` : `调整余额 ${member.name}`"
             :aria-describedby="members.length === 1 ? `${listId}-balance-${member.id}` : undefined"
-            @click="activate(() => members.length > 1 ? emit('open', member, $event.currentTarget) : emit('adjust', member))">
+            @click="activate(() => { currencyPrompt = undefined; members.length > 1
+              ? emit('open', member, $event.currentTarget) : emit('adjust', member); })">
             <span v-if="members.length === 1" :id="`${listId}-balance-${member.id}`" class="asset-row-balance">{{ balance(members) }}</span>
             <span class="asset-row-credit" v-if="members.length > 1 || credit[member.id]?.available != null">
               <span v-if="members.length > 1">{{ member.currency }} ›</span>
