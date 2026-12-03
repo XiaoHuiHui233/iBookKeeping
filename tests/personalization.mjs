@@ -157,7 +157,7 @@ globalThis.fetch = async (url, opts) => {
       break;
     case "/api/v1/write":
       writes.push(JSON.parse(opts.body));
-      if (writes.at(-1).data.adjustVersion === 1 && adjustResponses.length)
+      if ((writes.at(-1).data.adjustVersion === 1 || writes.at(-1).data.balanceAdjustment) && adjustResponses.length)
         return adjustResponses.shift()();
       if (["delete", "deleteVisible"].includes(writes.at(-1).data.changes?.organize?.operation))
         return {ok: false, status: 400, json: async () => ({error: "已有流水，不能删除账户"})};
@@ -182,6 +182,8 @@ const bundle = await build({
  export {recommended} from './ui/assetPreferences';
  export {phone} from './ui/appearance';
  export {default as AccountDetail} from './ui/AssetAccountDetail.vue';
+ export {default as AccountEditor} from './ui/Editor.vue';
+ export {popNumericSheet} from './ui/useRulePicker';
  export {useFormSurface} from './ui/surfaces/useFormSurface';
  export {default as FieldSheet} from './ui/surfaces/FieldSheet.vue';
  export {default as App} from './ui/App.vue';
@@ -239,6 +241,11 @@ class TestElement {}
 globalThis.HTMLElement = TestElement;
 const topLayer = [];
 const descendants = el => [el, ...el.children.flatMap(descendants)];
+document.querySelector = selector => {
+  if (selector === "dialog:modal") return topLayer.at(-1) ?? null;
+  if (selector === "dialog.amount-sheet[open]") return topLayer.find(el => el.open && String(el.props.class).includes("amount-sheet")) ?? null;
+  return null;
+};
 function element(type, text = "") {
   return markRaw(Object.setPrototypeOf({
     type,
@@ -966,6 +973,16 @@ await click(textButton("归档账户"));
 assert.ok(application.all().some(textButton("确认归档")));
 await click(textButton("取消"));
 assert.equal(writes.length, writesBeforeDetail);
+const accountText = el => el.type === "comment" ? "" : [el.text, ...el.children.map(accountText)].join("").trim();
+const accountEditorTitle = e => e.props.id === "editor-title" && accountText(e) === "修改账户";
+const accountEditorBack = e => e.props["aria-label"] === "返回" && e.parent.children.some(accountEditorTitle);
+await openActionsMenu(moreInCard, "隐藏");
+await click(textButton("修改"));
+assert.equal(application.all().filter(e => e.props.id === "editor-title").map(accountText).join("|"), "修改账户");
+await click(accountEditorBack);
+assert.ok(!application.all().some(accountEditorTitle));
+assert.ok(document.activeElement === moreInCard);
+assert.equal(writes.length, writesBeforeDetail);
 await buttons(detailHeader())[0].props.onClick();
 await settle();
 assert.ok(!application.all().some(isDetailHeader));
@@ -1319,6 +1336,16 @@ assert.equal(hiddenDialog.open, true);
 assert.ok(document.activeElement === hiddenMore, 'Escape restores focus to hidden detail More');
 assert.equal(writes.length, writesBeforeDetail);
 await openActionsMenu(hiddenMore, "取消隐藏");
+await click(textButton("修改"));
+assert.ok(application.all().some(accountEditorTitle));
+assert.equal(hiddenDialog.open, false);
+history.back();
+await settle();
+assert.ok(!application.all().some(accountEditorTitle));
+assert.equal(hiddenDialog.open, true);
+assert.equal(document.activeElement === hiddenMore, true);
+assert.equal(writes.length, writesBeforeDetail);
+await openActionsMenu(hiddenMore, "取消隐藏");
 await click(textButton("删除账户"));
 assert.equal(writes.length, writesBeforeDetail);
 await click(textButton("确认删除"));
@@ -1484,12 +1511,139 @@ assert.ok(!application.all().some(e => e.type === "dialog" && e.props["aria-labe
 assert.equal(document.activeElement, usdPencil);
 delete state.accountPresentationGroups;
 state.events.pop();
-history.pushState = () => {};
 delete s.settings.assetBooks;
 application.unmount();
 console.log(
   "Wide, phone, hidden/currency and loan postings open the canonical detail; close, Escape, Back, masking, scoped errors and no-write viewing passed.",
 );
+
+// Mount both real account modes and the real numeric sheet, with only I/O replaced.
+{
+  window.addEventListener("popstate", mod.exports.popNumericSheet);
+  const seed = {id: 71, book: 8, kind: "银行", subtype: "储蓄卡", currency: "USD", name: "样例储蓄卡",
+    note: "保留备注", included: false, visible: false, accountDisplay: {version: 1, bank: "中国银行", selectable: false}};
+  s.events.push({...source, id: 810, postings: [[71, 1625]]},
+    {...source, id: 811, date: "2999-01-01", postings: [[71, 400]]});
+  let done = 0;
+  const mountAccount = (action, seed) => mount(mod.exports.AccountEditor, {action, seed, scopedAsset: true,
+    owner: 7, onClose: () => done++});
+  const formFor = view => view.all().find(e => e.props.id === "ledger-editor-form");
+  const control = (form, label) => descendants(form).find(e => ["button", "label", "div"].includes(e.type) &&
+    contents(e).startsWith(label));
+  const findAccountButton = (view, predicate) => view.all().find(e => e.type === "button" && predicate(e));
+  const writeCount = writes.length;
+  const create = mountAccount("account", {});
+  findAccountButton(create, e => e.props["data-template"] === "储蓄卡").props.onClick();
+  await settle();
+  findAccountButton(create, e => e.props["data-bank"] === "中国银行").props.onClick();
+  await settle();
+  const createForm = formFor(create);
+  const sections = form => form.children.filter(e => e.type === "section").map(e => e.children.filter(c => c.type !== "comment").length);
+  assert.deepEqual(sections(createForm), [3, 3, 1]);
+  assert.match(contents(createForm), /账户名称.*账户备注.*账户余额.*账户币种.*计入总资产.*记账时可被选择/);
+  assert.equal(control(createForm, "账户币种").type, "button");
+  await createForm.props.onSubmit({preventDefault() {}});
+  assert.equal(writes.length, writeCount, "creation rejects an empty name");
+  create.unmount();
+
+  const view = mountAccount("editAccount", seed);
+  const form = formFor(view);
+  assert.ok(view.all().some(accountEditorTitle));
+  assert.equal(form.props.class, createForm.props.class);
+  assert.deepEqual(sections(form), sections(createForm));
+  assert.match(contents(form), /中国银行.*储蓄卡.*保留备注.*16\.25/);
+  const accountName = descendants(form).find(e => e.props["aria-label"] === "名称");
+  assert.equal(accountName.value, seed.name);
+  for (const label of ["账户类型", "账户币种"]) {
+    const item = descendants(form).find(e => e.props["aria-label"] === label);
+    assert.equal(item.type === "button" && !item.props.disabled, false, label + " should not be editable");
+    assert.match(contents(item), /已锁定/);
+  }
+  const total = control(form, "计入总资产").children.find(e => e.props.role === "switch");
+  const selectable = control(form, "记账时可被选择").children.find(e => e.props.role === "switch");
+  assert.equal(total.checked, false);
+  assert.equal(selectable.props.checked, false);
+  const balance = control(form, "账户余额");
+  globalThis.MouseEvent ??= class extends Event {};
+  balance.props.onClick({currentTarget: balance});
+  await settle();
+  const amountPanel = editor => editor.all().find(e => e.type === "dialog" && e.props["aria-label"] === "余额调整");
+  const amountInput = editor => descendants(amountPanel(editor)).find(e => e.props["aria-label"] === "金额算式");
+  assert.equal(amountInput(view).value, "16.25");
+  const chooseTarget = async (editor, value) => {
+    amountInput(editor).props["onUpdate:modelValue"](value);
+    await settle();
+    findAccountButton(editor, e => belongsTo(amountPanel(editor))(e) && contents(e) === "完成").props.onClick();
+    await settle();
+  };
+  await chooseTarget(view, "20");
+  assert.equal(writes.length, writeCount, "confirming the keypad only changes the local draft");
+  findAccountButton(view, accountEditorBack).props.onClick();
+  assert.equal(done, 1);
+  assert.equal(writes.length, writeCount);
+  view.unmount();
+
+  const save = mountAccount("editAccount", seed);
+  findAccountButton(save, e => accountText(e) === "中国银行").props.onClick();
+  await settle();
+  findAccountButton(save, e => e.props["data-bank"] === "农业银行").props.onClick();
+  await settle();
+  const saveForm = formFor(save);
+  assert.equal(descendants(saveForm).find(e => e.props["aria-label"] === "名称").value, seed.name);
+  const amountButton = control(saveForm, "账户余额");
+  amountButton.props.onClick({currentTarget: amountButton});
+  await settle();
+  await chooseTarget(save, "20");
+  assert.equal(writes.length, writeCount);
+  assert.match(contents(saveForm), /20\.00/);
+  const toggle = control(saveForm, "记账时可被选择").children.find(e => e.props.role === "switch");
+  toggle.props.onChange({target: {checked: true}});
+  await settle();
+  adjustResponses.push(() => ({ok: false, status: 409, json: async () => ({error: "测试余额已变化",
+    adjustment: {balance: 1725, date: mod.exports.today(), throughToday: true}})}));
+  const submit = () => saveForm.props.onSubmit({preventDefault() {}});
+  await submit();
+  await settle();
+  const first = writes.at(-1);
+  assert.equal(first.action, "editAccount");
+  assert.equal(first.data.included, false);
+  assert.equal(first.data.note, "保留备注");
+  assert.deepEqual(first.data.accountDisplay, {version: 1, bank: "农业银行"});
+  for (const field of ["visible", "kind", "subtype", "currency", "amount"]) assert.ok(!(field in first.data));
+  assert.equal(first.data.balanceAdjustment.amount, "20.00");
+  assert.equal(first.data.balanceAdjustment.expectedBalance, 1625);
+  assert.match(contents(saveForm), /测试余额已变化/);
+  assert.match(contents(saveForm), /17\.25/);
+  assert.equal(done, 1);
+  await submit();
+  await settle();
+  assert.equal(writes.length, writeCount + 2);
+  assert.equal(writes.at(-1).data.balanceAdjustment.expectedBalance, 1725);
+  assert.notEqual(writes.at(-1).key, first.key);
+  assert.equal(done, 2);
+  save.unmount();
+  const credit = mountAccount("editAccount", {...seed, kind: "信贷", subtype: "信用卡",
+    accountDisplay: {version: 1, bank: "中国银行", statementDay: 12, repaymentDay: 21, reminderTime: "09:30"}});
+  assert.match(contents(formFor(credit)), /账单日.*还款日期.*提醒时间/);
+  credit.unmount();
+  const loanForm = mountAccount("editAccount", {...seed, kind: "借出", subtype: "借出", accountDisplay: {version: 1, icon: "cash"}});
+  assert.ok(descendants(formFor(loanForm)).some(e => e.props["aria-label"] === "图标"));
+  loanForm.unmount();
+  const previousPreferences = s.settings.assetBooks;
+  s.settings.assetBooks = {8: {assignBook: true, archivedAccounts: [seed.id]}};
+  const archive = mountAccount("editAccount", {...seed, assetBook: 8, presentationLogo: "fixture"});
+  const archiveForm = formFor(archive);
+  assert.ok(descendants(archiveForm).some(e => e.props["aria-label"] === "归属账本"));
+  assert.equal(control(archiveForm, "账户余额").type, "div");
+  assert.equal(control(archiveForm, "记账时可被选择").children.find(e => e.props.role === "switch").props.disabled, true);
+  assert.ok(!findAccountButton(archive, e => accountText(e) === "中国银行"));
+  archive.unmount();
+  s.settings.assetBooks = previousPreferences;
+  s.events.splice(s.events.findIndex(e => e.id === 810), 2);
+  window.removeEventListener("popstate", mod.exports.popNumericSheet);
+  console.log("Shared account form: real create/edit modes, retained settings, draft/cancel, protected fields and guarded save passed.");
+}
+history.pushState = () => {};
 
 // The account view uses each posting's native signed delta and running balance,
 // not transaction-level spending/income, even for a cross-currency transfer.

@@ -231,6 +231,70 @@ class Adjustment(TestCase):
         self.native("wrong-user", status=400, owner=self.user.pk + 1)
         self.native("placeholder", status=400, account=True)
 
+    def edit(self, key, status=200, **overrides):
+        data = dict(editVersion=1, owner=self.user.pk, book=self.book, id=self.account,
+                    name="修改后的账户", note="新备注", included=False)
+        data.update(overrides)
+        request = RequestFactory().post("/api/v1/write", dict(action="editAccount", data=data, key=key),
+                                        content_type="application/json")
+        request.user = self.user
+        response = api(request, "write")
+        body = json.loads(response.content)
+        self.assertEqual(response.status_code, status, body)
+        return body
+
+    def test_edit_balance_and_metadata_commit_together(self):
+        self.account = self.make_account("CNY", "16.25", kind="银行", subtype="储蓄卡", visible=False,
+                                         owner=self.user.pk, accountDisplay={"version": 1, "bank": "中国银行"})
+        basis = dict(amount="20.00", expectedBalance=1625, currency="CNY", date=self.day,
+                     time="00:00", throughToday=True)
+        display = {"version": 1, "bank": "农业银行", "selectable": False}
+        before: dict[str, Any] = snapshot(self.user)
+        conflict = self.edit("stale-edit", status=409, accountDisplay=display,
+                             balanceAdjustment={**basis, "expectedBalance": 0})
+        self.assertEqual(conflict["adjustment"], dict(balance=1625, date=self.day, throughToday=True))
+        self.assertEqual(snapshot(self.user), before)
+        self.assertFalse(Command.objects.filter(ledger__owner=self.user, key="stale-edit").exists())
+        self.assertEqual(self.edit("edit", accountDisplay=display, balanceAdjustment=basis), {"id": self.account})
+        self.assertEqual(self.edit("edit", accountDisplay=display, balanceAdjustment=basis), {"id": self.account})
+        state: dict[str, Any] = snapshot(self.user)
+        self.assertEqual(len(state["events"]), len(before["events"]) + 1)
+        added = state["events"][-1]
+        self.assertEqual((added["kind"], added["postings"], added["income"], added["expense"]),
+                         ("adjust", [[self.account, 375]], 0, 0))
+        row = next(a for a in state["accounts"] if a["id"] == self.account)
+        self.assertEqual((row["name"], row["note"], row["included"], row["visible"], row["accountDisplay"],
+                          row["kind"], row["subtype"], row["currency"]),
+                         ("修改后的账户", "新备注", False, False, display, "银行", "储蓄卡", "CNY"))
+        self.edit("re-enable", accountDisplay={"version": 1, "bank": "农业银行"}, included=True, note="", visible=True)
+        state = snapshot(self.user)
+        self.assertEqual(len(state["events"]), len(before["events"]) + 1)
+        row = next(a for a in state["accounts"] if a["id"] == self.account)
+        self.assertEqual((row["visible"], row["included"], row["note"], row["accountDisplay"]),
+                         (True, True, "", {"version": 1, "bank": "农业银行"}))
+        other = get_user_model().objects.create(username="replayed-edit")
+        self.clock.return_value = date(2030, 1, 1)
+        restore(other, backup(self.user))
+        self.assertEqual(snapshot(other), state)
+
+    def test_edit_rejects_scope_and_accounting_changes(self):
+        basis = dict(amount="20", expectedBalance=1625, currency="USD", date=self.day,
+                     time="00:00", throughToday=True)
+        before = snapshot(self.user)
+        for forbidden in (dict(currency="CNY"), dict(kind="信贷"), dict(subtype="储蓄卡"), dict(visible=1),
+                          dict(book=True), dict(book=self.book + 100, balanceAdjustment=basis),
+                          dict(balanceAdjustment={**basis, "asEntry": True}),
+                          dict(balanceAdjustment={**basis, "currency": "CNY"}),
+                          dict(owner=self.user.pk + 1)):
+            self.edit("rejected-edit", status=400, **forbidden)
+        self.assertEqual(snapshot(self.user), before)
+        apply(self.user, "assetPreferences", dict(owner=self.user.pk, book=self.book,
+              changes={"organize": {"operation": "archive", "account": self.account}}), "archive")
+        archived = snapshot(self.user)
+        self.edit("archived-edit", status=400, balanceAdjustment=basis)
+        self.edit("archived-visible", status=400, visible=True)
+        self.assertEqual(snapshot(self.user), archived)
+
 
 if __name__ == "__main__":
     call_command("migrate", verbosity=0)

@@ -304,6 +304,26 @@ def apply_account_display(account, p):
     account["accountDisplay"] = dict(value)
 
 
+def validate_account_edit(p):
+    """A form edit can update metadata and an absolute balance in one receipt."""
+    required = {"editVersion", "owner", "book", "id", "name", "note", "included"}
+    require(required <= p.keys() <= required | {"assetBook", "accountDisplay", "balanceAdjustment", "visible"}
+            and all(type(p[k]) is int for k in ("editVersion", "owner", "book", "id"))
+            and p["editVersion"] == 1 and type(p["included"]) is bool
+            and isinstance(p["name"], str) and 0 < len(p["name"].strip()) <= 120
+            and isinstance(p["note"], str)
+            and ("visible" not in p or type(p["visible"]) is bool), "账户资料格式无效")
+    if "balanceAdjustment" not in p:
+        return None
+    fields = p["balanceAdjustment"]
+    require(type(fields) is dict and fields.keys() == {"currency", "amount", "expectedBalance", "date", "time", "throughToday"},
+            "余额调整格式无效")
+    native = dict(fields, adjustVersion=1, assetScope=True, owner=p["owner"], book=p["book"], account=p["id"], asEntry=False)
+    from .balance_adjustments import validate_payload
+    validate_payload(native)
+    return native
+
+
 def mutate(s, action, p, *, protected=(), native_opening=None, stamp=None, manual_claim=False, strict_currency=False):
     if action == "assetPreferences":
         from .asset_preferences import update
@@ -389,7 +409,26 @@ def mutate(s, action, p, *, protected=(), native_opening=None, stamp=None, manua
         return (correct if action == "correct" else refund)(s, p)
     if action == "editAccount":
         a = lookup(s["accounts"], p["id"])
-        from .asset_preferences import edit_assignment
+        from .asset_preferences import archived_account_ids, edit_assignment
+        if "editVersion" in p:
+            adjustment = validate_account_edit(p)
+            lookup(s["books"], p["book"])
+            require(not a.get("placeholder"), "账户不可用")
+            if a.get("presentationLogo") and "accountDisplay" in p:
+                require(isinstance(p["accountDisplay"], dict) and
+                        p["accountDisplay"].get("bank") == a.get("accountDisplay", {}).get("bank"), "历史机构已锁定")
+            edit_assignment(s, a, p)
+            apply_account_display(a, p)
+            archived = a["id"] in archived_account_ids(s, p["book"])
+            if adjustment is not None:
+                require(not archived, "已归档账户不能调整余额")
+                from .balance_adjustments import adjust
+                adjust(s, adjustment)
+            if "visible" in p:
+                require(not archived, "已归档账户不能切换显示状态")
+                a["visible"] = p["visible"]
+            a.update(name=p["name"].strip(), note=p["note"], included=p["included"])
+            return a
         edit_assignment(s, a, p)
         if "accountDisplay" in p:
             require(type(p.get("book")) is int, "账本无效")
@@ -481,6 +520,9 @@ def apply(user, action, p, key, *, executed_at=None, replay=False, calendar_vers
     if action == "adjust" and "adjustVersion" in p:
         from .balance_adjustments import validate_payload
         validate_payload(p)
+        require(replay or p["owner"] == user.pk, "登录账户已切换")
+    if action == "editAccount" and "editVersion" in p:
+        validate_account_edit(p)
         require(replay or p["owner"] == user.pk, "登录账户已切换")
     if action == "importArchivedSavings":
         require(internal_archived_savings is True or replay is True, "历史存钱计划仅限内部导入")
