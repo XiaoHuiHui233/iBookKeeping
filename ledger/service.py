@@ -577,7 +577,7 @@ def apply(user, action, p, key, *, executed_at=None, replay=False, calendar_vers
     native_opening = None
     changes = data.get("changes") if action == "assetPreferences" else None
     organize = changes.get("organize") if type(changes) is dict else None
-    if type(organize) is dict and organize.get("operation") == "delete" and type(organize.get("account")) is int:
+    if type(organize) is dict and organize.get("operation") in ("delete", "deleteVisible") and type(organize.get("account")) is int:
         ident = organize["account"]
         # An opening is only eligible if that id was created by our native
         # journal. The owner ledger is locked before checking its attachments.

@@ -250,7 +250,7 @@ try {
           near(tile.height, tablet ? 57 : 55, 3);
           if (!tablet) near(tile.width,173.5,2);
         }
-        const divider = main.locator(".asset-account-group .row + .row");
+        const divider = main.locator(width <= 600 ? ".mobile-asset-swipe + .mobile-asset-swipe .row" : ".asset-account-group .row + .row");
         await expect(divider).toHaveCount(1);
         if (width <= 600) {
           await expect(divider).toHaveCSS("border-top-width", "0px");
@@ -262,7 +262,7 @@ try {
           await expect(divider).toHaveCSS("border-top-color",
             colorScheme === "dark" ? "rgb(41, 41, 41)" : "rgb(222, 223, 228)");
         }
-        const firstRows = main.locator(width <= 600 ? ".asset-row-list > .row:first-child" : ".asset-account-group > h2 + .row");
+        const firstRows = main.locator(width <= 600 ? ".asset-row-list > .mobile-asset-swipe:first-child .row" : ".asset-account-group > h2 + .row");
         await expect(firstRows).toHaveCount(3);
         for (const row of await firstRows.all()) await expect(row).toHaveCSS("border-top-width", "0px");
         if (tablet) {

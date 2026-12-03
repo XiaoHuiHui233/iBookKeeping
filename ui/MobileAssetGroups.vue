@@ -3,6 +3,8 @@ import { computed, ref, useId } from "vue";
 import AccountBadge from "./AccountBadge.vue";
 import Icon from "./Icon.vue";
 import type { Row } from "./store";
+import AssetGestureRow from "./AssetGestureRow.vue";
+import { orderedAssetRows, useAssetRowGestures, type AssetRowOperation, type AssetRowOrders } from "./useAssetRowGestures";
 
 const props = defineProps<{
   names: string[];
@@ -13,15 +15,23 @@ const props = defineProps<{
   credit: Row;
   asOf: string;
   typeFor: (account: Row) => string;
+  rowOrders?: AssetRowOrders;
+  inactive?: boolean;
 }>();
 const emit = defineEmits<{
   open: [account: Row, trigger: EventTarget | null];
   adjust: [account: Row];
+  action: [operation: AssetRowOperation, accounts: Row[], trigger?: HTMLElement];
+  reorder: [group: string, ids: number[]];
 }>();
+const gestures = useAssetRowGestures(() => !!props.inactive, (group, ids) => emit("reorder", group, ids));
+const displayed = computed(() => new Map([...props.rows].map(([group, rows]) =>
+  [group, orderedAssetRows(rows, props.rowOrders?.[group], row => row.members.map(a => a.id))])));
 const collapsed = ref(new Set<string>());
 const listId = useId();
 const groupId = (i: number) => `${listId}-${i}`;
 function toggle(name: string) {
+  gestures.reset();
   if (collapsed.value.has(name)) collapsed.value.delete(name);
   else collapsed.value.add(name);
 }
@@ -62,9 +72,13 @@ const hints = computed(() => {
       </button>
     </h2>
     <div v-show="!collapsed.has(name)" class="asset-row-list" :id="groupId(i)">
-      <div class="row" v-for="{ first: a, members } in rows.get(name)" :key="a.id">
+      <AssetGestureRow v-for="{ first: a, members } in displayed.get(name)" :key="a.id" as="div" class="mobile-asset-swipe"
+        :group="name" :members="members" :gestures="gestures" :inactive="inactive"
+        @action="(...args) => emit('action', ...args)" v-slot="{opened, activate}">
+      <div class="row">
         <button type="button" class="account-name" :aria-label="`${a.name}${members.length > 1 ? ' 账户组' : ''}详情`"
-          :title="a.name" @click="emit('open', a, $event.currentTarget)">
+          data-asset-detail :aria-expanded="opened" aria-keyshortcuts="ArrowLeft ArrowRight Escape"
+          :title="a.name" @click="activate(() => emit('open', a, $event.currentTarget))">
           <AccountBadge :account="a" />
           <span class="asset-row-identity">
             <span class="asset-row-name">{{ a.name }}</span>
@@ -80,7 +94,7 @@ const hints = computed(() => {
           <button v-for="member in members" :key="member.id" type="button" class="asset-row-money"
             :aria-label="members.length > 1 ? `${member.name} ${member.currency}详情` : `调整余额 ${member.name}`"
             :aria-describedby="members.length === 1 ? `${listId}-balance-${member.id}` : undefined"
-            @click="members.length > 1 ? emit('open', member, $event.currentTarget) : emit('adjust', member)">
+            @click="activate(() => members.length > 1 ? emit('open', member, $event.currentTarget) : emit('adjust', member))">
             <span v-if="members.length === 1" :id="`${listId}-balance-${member.id}`" class="asset-row-balance">{{ balance(members) }}</span>
             <span class="asset-row-credit" v-if="credit[member.id]?.available != null || members.length > 1">
               <span v-if="members.length > 1">{{ member.currency }} ›</span>
@@ -91,6 +105,7 @@ const hints = computed(() => {
           </button>
         </div>
       </div>
+      </AssetGestureRow>
     </div>
   </section>
 </template>
@@ -137,8 +152,9 @@ const hints = computed(() => {
 .asset-row-list {
   border-radius: 20px;
   background: var(--card);
+  overflow: hidden;
 }
-.asset-account-group.asset-phone-group .asset-row-list > .row {
+.asset-account-group.asset-phone-group .asset-row-list .row {
   position: relative;
   align-items: stretch;
   gap: 6px;
@@ -149,7 +165,7 @@ const hints = computed(() => {
   border-radius: 0;
   background: none;
 }
-.asset-phone-group .asset-row-list .row + .row::before {
+.asset-phone-group .mobile-asset-swipe + .mobile-asset-swipe .row::before {
   position: absolute;
   content: "";
   pointer-events: none;
@@ -209,8 +225,8 @@ const hints = computed(() => {
 .asset-row-credit { justify-content: end; font-size: 11px; }
 .asset-row-hint { color: light-dark(#666872, #b6b6ba); white-space: nowrap; }
 @media (max-width: 360px) {
-  .asset-account-group.asset-phone-group .asset-row-list > .row { padding-inline: 12px; }
-  .asset-phone-group .asset-row-list .row + .row::before { inset-inline-start: 12px; }
+  .asset-account-group.asset-phone-group .asset-row-list .row { padding-inline: 12px; }
+  .asset-phone-group .mobile-asset-swipe + .mobile-asset-swipe .row::before { inset-inline-start: 12px; }
   .account-name { gap: 8px; }
   .asset-row-name { font-size: 16px; }
   .asset-row-balance { font-size: 14px; }

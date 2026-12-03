@@ -7163,6 +7163,7 @@
 !ui/AppearanceSettings.vue
 !ui/AssetAccountActions.vue
 !ui/AssetAccountDetail.vue
+!ui/AssetGestureRow.vue
 !ui/AssetSettings.vue
 !ui/Attachments.vue
 !ui/BillFiles.vue
@@ -7289,9 +7290,10 @@
 !vite.config.ts
 !ui/HiddenAssetsList.vue
 !ui/useRowSwipe.ts
+!ui/useAssetRowGestures.ts
 !dist/assets/BillMap-CZ0NXuGW.css
-!dist/assets/BillMap--wvVIBAO.js
-!dist/assets/index-C2Hlfa8_.css
-!dist/assets/index-DYIjvsMV.js
+!dist/assets/BillMap-BcZP5CSf.js
+!dist/assets/index-Hix3Ck5v.css
+!dist/assets/index-WpDwmVnf.js
 !dist/assets/maplibre-gl-csp-worker-IWcPH1Lr.js
 !dist/assets/world-land-D8MPixL-.svg

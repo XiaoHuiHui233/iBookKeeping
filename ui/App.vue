@@ -39,6 +39,7 @@ import { savingSymbol, phoneSavingTitles, usePhoneSavingsWidth } from "./savingT
 import { phone, readPreference, tablet, writePreference } from "./appearance";
 import MobileAssetGroups from "./MobileAssetGroups.vue";
 import HiddenAssetsList from "./HiddenAssetsList.vue";
+import type { AssetRowOperation, AssetRowOrders, AssetRowView } from "./useAssetRowGestures";
 import LoanManagement from "./LoanManagement.vue";
 import AssetAccountDetail from "./AssetAccountDetail.vue";
 import AssetAccountActions from "./AssetAccountActions.vue";
@@ -57,7 +58,7 @@ import { prefs as devicePrefs } from "./deviceAppearance";
 import { billFlow, heatLevel } from "./appearanceOptions";
 import TimeSettings from "./TimeSettings.vue";
 import LedgerRow from "./LedgerRow.vue";
-import { computed, provide, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { computed, provide, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vue";
 import {
   s,
   profileId,
@@ -1224,6 +1225,93 @@ const shownAssetRows = computed(() => {
   return new Map([...assetRows.value].map(([name, rows]) =>
     [name, rows.filter(row => loanAccountOnHome(row.first, false, isPersonalLoan))]));
 });
+const phoneAssetRows = computed(() => new Map([...shownAssetRows.value].flatMap(([name, rows]) => {
+  const visible = rows.filter(row => row.first.visible);
+  return visible.length ? [[name, visible] as const] : [];
+})));
+const assetRowOrders = computed<Partial<Record<AssetRowView, AssetRowOrders>>>(() => prefs.value.rowOrder ?? {});
+const assetOrderPending = ref(false);
+const assetOrderError = ref<{view: AssetRowView; scope: string; message: string}>();
+async function saveAssetRowOrder(view: AssetRowView, group: string, ids: number[]) {
+  const scope = hiddenScope.value;
+  if (!scope || !phoneAssetHome.value || phoneAssetDetail.value || assetOrderPending.value ||
+      (view === "hidden" ? !hiddenAssetsOpen.value || hiddenAssetsOwner !== scope || !!hiddenQuick.value || hiddenAssetId.value !== undefined
+        : hiddenAssetsOpen.value || !!visibleAssetAction.value || !!editor.value)) return;
+  const available = view === "hidden" ? hiddenAssetAccounts.value.filter(a => groupFor(a) === group)
+    : (phoneAssetRows.value.get(group) ?? []).flatMap(row => row.members);
+  const eligible = new Set(available.map(a => a.id));
+  if (ids.length !== eligible.size || new Set(ids).size !== ids.length || ids.some(id => !eligible.has(id))) return;
+  assetOrderPending.value = true;
+  assetOrderError.value = undefined;
+  try {
+    await write("assetPreferences", { owner:profileId.value, book:book.value,
+      changes:{organize:{operation:"rowOrder", view, group, ids}} });
+  } catch (e) {
+    if (hiddenScope.value === scope)
+      assetOrderError.value = {view, scope, message:e instanceof Error ? e.message : String(e)};
+  } finally { assetOrderPending.value = false; }
+}
+
+type VisibleAssetOperation = Exclude<AssetRowOperation, "unhide">;
+const visibleAssetDialog = ref<HTMLDialogElement>();
+const visibleAssetConfirm = ref<InstanceType<typeof AssetAccountActions>>();
+const visibleAssetAction = shallowRef<{operation: VisibleAssetOperation; ids: number[]; scope: string; key: string; trigger?: HTMLElement}>();
+const visibleSelectedId = ref<number>();
+const visibleActionError = ref("");
+const visibleActionBusy = ref(false);
+const visibleMembers = computed(() => {
+  const action = visibleAssetAction.value;
+  if (!action || action.scope !== hiddenScope.value) return [];
+  const members = [...phoneAssetRows.value.values()].flatMap(rows => rows.flatMap(row => row.members));
+  return action.ids.flatMap(id => members.filter(a => a.id === id));
+});
+const visibleSelected = computed(() => visibleMembers.value.find(a => a.id === visibleSelectedId.value));
+function closeVisibleAssetAction(restoreFocus = true) {
+  const trigger = visibleAssetAction.value?.trigger;
+  visibleAssetDialog.value?.close();
+  visibleAssetAction.value = undefined;
+  visibleSelectedId.value = undefined;
+  visibleActionError.value = "";
+  if (restoreFocus && trigger?.isConnected) trigger.focus({preventScroll:true});
+}
+watch([hiddenScope, phoneAssetHome, phoneAssetDetail], () => {
+  if (visibleAssetAction.value) closeVisibleAssetAction(false);
+  assetOrderError.value = undefined;
+});
+async function quickVisibleAssetAction(operation: AssetRowOperation, members: Row[], trigger?: HTMLElement) {
+  const scope = hiddenScope.value;
+  if (operation === "unhide" || !scope || !phoneAssetHome.value || phoneAssetDetail.value || hiddenAssetsOpen.value ||
+      visibleAssetAction.value || visibleActionBusy.value || assetOrderPending.value || editor.value) return;
+  visibleAssetAction.value = {operation, ids:members.map(a => a.id), scope, key:randomUUID(), trigger};
+  const action = visibleAssetAction.value;
+  if (!visibleMembers.value.length) { closeVisibleAssetAction(); return; }
+  if (visibleMembers.value.length === 1) selectVisibleMember(visibleMembers.value[0].id);
+  await nextTick();
+  if (visibleAssetAction.value === action && !visibleAssetDialog.value?.open) visibleAssetDialog.value?.showModal();
+}
+function selectVisibleMember(id: number) {
+  const action = visibleAssetAction.value;
+  const account = visibleMembers.value.find(a => a.id === id);
+  if (!action || !account || visibleSelectedId.value !== undefined) return;
+  visibleSelectedId.value = id;
+  if (action.operation === "edit") {
+    closeVisibleAssetAction(false);
+    open("editAccount", {...account, book:book.value, currency:account.currency});
+  } else if (action.operation === "hide") void commitVisibleAssetAction();
+  else void nextTick(() => visibleAssetConfirm.value?.focusFirst());
+}
+async function commitVisibleAssetAction() {
+  const action = visibleAssetAction.value, account = visibleSelected.value;
+  if (!action || !account || action.operation === "edit" || visibleActionBusy.value) return;
+  visibleActionBusy.value = true;
+  visibleActionError.value = "";
+  try {
+    await writeAssetOrganization(action.operation === "hide" ? "hide" : "deleteVisible", account.id, undefined, action.key);
+    if (visibleAssetAction.value === action) closeVisibleAssetAction();
+  } catch (e) {
+    if (visibleAssetAction.value === action) visibleActionError.value = e instanceof Error ? e.message : String(e);
+  } finally { visibleActionBusy.value = false; }
+}
 function sectionSubtotal(section: string) {
   if (section === fundsSection) {
     // Use the subtotal's account scope, independent of display currency or
@@ -2187,9 +2275,12 @@ window.addEventListener("keydown", (e) => {
           <button v-for="a in inlineLoanRows" :key="a.id" @click="open('editAccount',{...a})">{{ a.name }} · {{ assetRowBalance([a]) }}</button>
           <button @click="open('account',{kind:loanKind,loan:true})">新增{{ loanKind }}账户</button>
         </section>
+        <p v-if="phoneAssetHome && assetOrderError?.view === 'visible' && assetOrderError.scope === hiddenScope" role="alert" class="asset-order-error">排序未保存：{{ assetOrderError.message }}</p>
         <MobileAssetGroups v-if="phoneAssetHome" :key="profileId+'/'+book"
-          :names="orderedGroups" :rows="shownAssetRows" :subtotal="sectionSubtotal" :money="assetMoney" :balance="assetRowBalance"
-          :credit="credit" :as-of="today()" :type-for="accountType" @open="openPhoneAssetDetail"
+          :names="orderedGroups.filter(name => phoneAssetRows.has(name))" :rows="phoneAssetRows" :subtotal="sectionSubtotal" :money="assetMoney" :balance="assetRowBalance"
+          :credit="credit" :as-of="today()" :type-for="accountType" :row-orders="assetRowOrders.visible"
+          :inactive="!!visibleAssetAction || hiddenAssetsOpen || assetOrderPending || !!editor" @open="openPhoneAssetDetail"
+          @action="quickVisibleAssetAction" @reorder="(group, ids) => saveAssetRowOrder('visible', group, ids)"
           @adjust="a=>open('adjust',{account:a.id,assetScope:true})" />
         <template v-else><section
           class="asset-account-group" :key="k" v-for="k in orderedGroups"
@@ -2279,6 +2370,27 @@ window.addEventListener("keydown", (e) => {
           </template>
           <p v-else class="choose-empty">请选择资产账户</p>
         </div></div>
+        <dialog v-if="visibleAssetAction" ref="visibleAssetDialog" class="delete-dialog visible-asset-dialog"
+          aria-labelledby="visible-asset-action-title" @cancel.prevent="!visibleActionBusy && closeVisibleAssetAction()">
+          <h2 id="visible-asset-action-title">{{ visibleSelectedId === undefined ? '选择账户币种' : visibleAssetAction.operation === 'delete' ? '删除账户' : '隐藏账户' }}</h2>
+          <template v-if="visibleSelected && visibleAssetAction.operation === 'delete'">
+            <AssetAccountActions ref="visibleAssetConfirm" :account="visibleSelected" mode="delete"
+              :busy="visibleActionBusy" :error="visibleActionError"
+              @change="closeVisibleAssetAction()" @confirm="commitVisibleAssetAction" />
+          </template>
+          <template v-else>
+            <template v-if="visibleSelectedId === undefined">
+              <button v-for="a in visibleMembers" :key="a.id" type="button" @click="selectVisibleMember(a.id)">{{ a.currency }}</button>
+            </template>
+            <p v-if="visibleActionBusy" role="status">正在保存…</p>
+            <p v-if="!visibleMembers.length && !visibleActionError && !visibleActionBusy" role="status">账户不可用</p>
+            <p v-if="visibleActionError" role="alert">{{ visibleActionError }}</p>
+            <div class="visible-asset-buttons">
+              <button type="button" autofocus :disabled="visibleActionBusy" @click="closeVisibleAssetAction()">取消</button>
+              <button v-if="visibleSelected && visibleActionError" type="button" :disabled="visibleActionBusy" @click="commitVisibleAssetAction">重试隐藏</button>
+            </div>
+          </template>
+        </dialog>
         <dialog v-if="phoneAssetHome" ref="hiddenAssetsDialog" class="hidden-assets-dialog"
           :class="{'hidden-assets-scrolled':hiddenAssetsScrolled, 'hidden-detail-open':hiddenAssetId !== undefined}" aria-labelledby="hidden-assets-title"
           @scroll.passive="hiddenAssetsScrolled = ($event.currentTarget as HTMLElement).scrollTop > 0"
@@ -2304,12 +2416,15 @@ window.addEventListener("keydown", (e) => {
           </section>
           <AssetAccountActions v-else-if="hiddenQuick && actionAccount && assetAction" ref="assetActionPanel" class="hidden-asset-quick-actions"
             :account="actionAccount" :mode="assetAction" :busy="assetActionBusy" :error="assetActionError" v-on="accountActionEvents" />
+          <p v-if="hiddenAssetId === undefined && assetOrderError?.view === 'hidden' && assetOrderError.scope === hiddenScope" role="alert" class="asset-order-error">排序未保存：{{ assetOrderError.message }}</p>
           <HiddenAssetsList v-if="hiddenAssetsOpen" v-show="hiddenAssetId === undefined"
             :key="profileId+'/'+book" :accounts="hiddenAssetAccounts" :groups="s.accountPresentationGroups ?? []"
             :order="prefs.enabled ? prefs.groups : assetGroups" :group-for="groupFor" :type-for="accountType" :subtotal="hiddenAssetSubtotal"
             :balance="hiddenAssetBalance" :money="hiddenAssetMoney" :credit="credit" :as-of="today()"
-            :mortgages="(s.mortgages ?? []).filter(m => m.book === book)" :inactive="!!hiddenQuick || hiddenAssetId !== undefined"
-            :inert="!!hiddenQuick" @open="openHiddenAccount" @action="quickHiddenAction" />
+            :mortgages="(s.mortgages ?? []).filter(m => m.book === book)" :row-orders="assetRowOrders.hidden"
+            :inactive="!!hiddenQuick || hiddenAssetId !== undefined || assetOrderPending"
+            :inert="!!hiddenQuick" @open="openHiddenAccount" @action="quickHiddenAction"
+            @reorder="(group, ids) => saveAssetRowOrder('hidden', group, ids)" />
           <div v-if="hiddenAssetId !== undefined" class="account-flow hidden-account-flow">
             <template v-if="hiddenAccount">
               <AssetAccountDetail :key="hiddenAssetId" ref="hiddenAssetDetail"
@@ -2531,6 +2646,9 @@ window.addEventListener("keydown", (e) => {
 <style scoped>
 .asset-account-group .asset-row-balance { min-width: 0; overflow-wrap: anywhere; text-align: end; font-variant-numeric: tabular-nums; }
 .delete-dialog { inset:0; margin:auto; width:min(80vw,310px); padding:22px 18px 16px; color:white; background:#292929; border:0; border-radius:20px; text-align:center }
+.visible-asset-dialog { color: var(--text); background: var(--card); }
+.visible-asset-buttons { display: flex; justify-content: center; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+.asset-order-error { margin: 12px 16px; color: var(--coral); }
 .delete-dialog.receipt-delete {
   width:min(320px,calc(100% - 32px)); min-height:173px; text-align:left; border-radius:33px;
   padding:22px; color:var(--text); background:color-mix(in srgb,var(--cell) 89%,transparent); backdrop-filter:blur(22px)

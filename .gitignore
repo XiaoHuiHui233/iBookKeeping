@@ -7237,6 +7237,7 @@
 !/tests/asset-home-browser.mjs
 !/tests/asset-loan-management.mjs
 !/tests/asset-loans.mjs
+!/tests/asset-row-gestures.mjs
 !/tests/asset-settings.mjs
 !/tests/bill-map-browser.mjs
 !/tests/bill-map.mjs
@@ -7258,6 +7259,7 @@
 !/tests/statistics-settings.mjs
 !/tests/template-settings.mjs
 !/tests/test_account_presentation.py
+!/tests/test_asset_row_actions.py
 !/tests/test_currency_controls.py
 !/tests/test_currency_reference.py
 !/tests/test_database_files.py
@@ -7278,6 +7280,7 @@
 !/ui/AppearanceSettings.vue
 !/ui/AssetAccountActions.vue
 !/ui/AssetAccountDetail.vue
+!/ui/AssetGestureRow.vue
 !/ui/AssetSettings.vue
 !/ui/Attachments.vue
 !/ui/BillFiles.vue
@@ -7404,9 +7407,10 @@
 !/vite.config.ts
 !/ui/HiddenAssetsList.vue
 !/ui/useRowSwipe.ts
+!/ui/useAssetRowGestures.ts
 !/dist/assets/BillMap-CZ0NXuGW.css
-!/dist/assets/BillMap--wvVIBAO.js
-!/dist/assets/index-C2Hlfa8_.css
-!/dist/assets/index-DYIjvsMV.js
+!/dist/assets/BillMap-BcZP5CSf.js
+!/dist/assets/index-Hix3Ck5v.css
+!/dist/assets/index-WpDwmVnf.js
 !/dist/assets/maplibre-gl-csp-worker-IWcPH1Lr.js
 !/dist/assets/world-land-D8MPixL-.svg

@@ -3,6 +3,7 @@ from .service import lookup, replaying, require
 DEFAULTS = dict(enabled=True, remind=True, byCategory=True, byLast=False, throughToday=True,
                 chooseHidden=False, hiddenBills=False, repayment=True, loans=True,
                 loansOnAssetHome=True, assignBook=False)
+ASSET_GROUPS = ("资金账户", "信用账户", "充值账户", "理财账户", "应收账户", "应付账户")
 
 
 def settings_for(s, book):
@@ -53,6 +54,9 @@ def remove_unused_account(s, account, native_opening, protected):
                 prefs[key] = [i for i in prefs[key] if i != ident]
         for name, accounts in prefs.get("folders", {}).items():
             prefs["folders"][name] = [i for i in accounts if i != ident]
+        for groups in prefs.get("rowOrder", {}).values():
+            for name, order in groups.items():
+                groups[name] = [i for i in order if i != ident]
     s["accounts"].remove(account)
     if opening is not None:
         s["events"].remove(opening)
@@ -72,15 +76,35 @@ def update(s, p, *, native_opening=None, protected=()):
         command = changes["organize"]
         require(len(changes) == 1 and type(command) is dict, "分组操作无效")
         operation = command.get("operation")
-        if operation in ("unhide", "delete"):
+        prefs = settings_for(s, book)
+        archived_ids = prefs.get("archivedAccounts", [])
+        folders = prefs.get("folders", {})
+        if operation == "rowOrder":
+            view, group, order = (command.get(k) for k in ("view", "group", "ids"))
+            require(command.keys() == {"operation", "view", "group", "ids"}
+                    and view in ("visible", "hidden") and type(group) is str, "排序范围无效")
+            available = {a["id"] for a in s["accounts"] if a["id"] in ids and a["id"] not in archived_ids
+                         and a.get("visible", True) is (view == "visible")}
+            folder_ids = {ident: name for name, members in folders.items() for ident in members}
+            require(type(order) is list and order and all(type(i) is int and i in available
+                    and folder_ids.get(i) == (group if group in folders else None) for i in order)
+                    and len(set(order)) == len(order), "账户排序已变更，请刷新")
+            # Unclassified imports use their literal kind as a section name.
+            if group not in ASSET_GROUPS and group not in folders:
+                require(all(a.get("kind", "") == group for a in s["accounts"] if a["id"] in order), "排序范围无效")
+            settings = s["settings"].setdefault("assetBooks", {}).setdefault(str(book), {})
+            settings.setdefault("rowOrder", {}).setdefault(view, {})[group] = order
+            return {}
+        if operation in ("hide", "unhide", "delete", "deleteVisible"):
             ident = command.get("account")
             require(command.keys() == {"operation", "account"} and type(ident) is int and ident in ids,
                     "账户不属于当前账本或不可用")
             account = lookup(s["accounts"], ident)
-            require(account.get("visible") is False and ident not in settings_for(s, book).get("archivedAccounts", []),
-                    "账户不在已隐藏资产中，请刷新")
-            if operation == "unhide":
-                account["visible"] = True
+            from_visible = operation in ("hide", "deleteVisible")
+            require(account.get("visible", True) is from_visible and ident not in archived_ids,
+                    "账户不在当前资产列表中，请刷新" if from_visible else "账户不在已隐藏资产中，请刷新")
+            if operation in ("hide", "unhide"):
+                account["visible"] = not from_visible
             else:
                 remove_unused_account(s, account, native_opening, protected)
             return account
@@ -89,7 +113,7 @@ def update(s, p, *, native_opening=None, protected=()):
         if operation == "create":
             name = command.get("name")
             require(type(name) is str and name == name.strip() and 0 < len(name) <= 60
-                    and name not in ("资金账户", "信用账户", "充值账户", "理财账户", "应收账户", "应付账户")
+                    and name not in ASSET_GROUPS
                     and name not in folders and all(name != a.get("kind") for a in s["accounts"]), "分组名称无效或已存在")
             settings["folders"] = {**folders, name: []}
         else:
