@@ -15,6 +15,7 @@ const props = defineProps<{
   credit: Row;
   asOf: string;
   typeFor: (account: Row) => string;
+  masked?: boolean;
   rowOrders?: AssetRowOrders;
   inactive?: boolean;
 }>();
@@ -67,7 +68,7 @@ const hints = computed(() => {
       <button type="button" class="asset-group-toggle" :aria-controls="groupId(i)"
         :aria-expanded="!collapsed.has(name)" @click="toggle(name)">
         <span class="asset-group-label">{{ name }} <span class="asset-group-count">({{ rows.get(name)?.length ?? 0 }})</span></span>
-        <span class="asset-group-total" :title="subtotal(name)">{{ subtotal(name) }}</span>
+        <span v-if="!masked" class="asset-group-total" :title="subtotal(name)">{{ subtotal(name) }}</span>
         <Icon name="down" :size="14" />
       </button>
     </h2>
@@ -89,16 +90,16 @@ const hints = computed(() => {
             </span>
           </span>
         </button>
-        <div class="asset-row-ledger">
-          <span v-if="members.length > 1" class="asset-row-balance">{{ balance(members) }}</span>
+        <div v-if="!masked || members.length > 1" class="asset-row-ledger">
+          <span v-if="!masked && members.length > 1" class="asset-row-balance">{{ balance(members) }}</span>
           <button v-for="member in members" :key="member.id" type="button" class="asset-row-money"
             :aria-label="members.length > 1 ? `${member.name} ${member.currency}详情` : `调整余额 ${member.name}`"
             :aria-describedby="members.length === 1 ? `${listId}-balance-${member.id}` : undefined"
             @click="activate(() => members.length > 1 ? emit('open', member, $event.currentTarget) : emit('adjust', member))">
             <span v-if="members.length === 1" :id="`${listId}-balance-${member.id}`" class="asset-row-balance">{{ balance(members) }}</span>
-            <span class="asset-row-credit" v-if="credit[member.id]?.available != null || members.length > 1">
+            <span class="asset-row-credit" v-if="members.length > 1 || credit[member.id]?.available != null">
               <span v-if="members.length > 1">{{ member.currency }} ›</span>
-              <span v-if="credit[member.id]?.available != null">可用额度 {{ money(credit[member.id].available, member.currency) }}</span>
+              <span v-if="!masked && credit[member.id]?.available != null">可用额度 {{ money(credit[member.id].available, member.currency) }}</span>
               <span v-if="members.length > 1 && hints.has(member.id)" class="asset-row-hint">{{ hints.get(member.id) }}</span>
               <span v-if="members.length > 1 && !member.included && members.some(other => other.included)" class="asset-row-excluded">不计入</span>
             </span>

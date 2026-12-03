@@ -1353,6 +1353,9 @@ function assetMoney(amount: number, code: string) {
   const formatted = display(amount, code);
   return hidden.value ? formatted : `${code === "CNY" ? describe(code).symbol : code} ${formatted}`;
 }
+function phoneAssetSummary(amount: number) {
+  return hidden.value ? "* * *" : assetMoney(amount, currency.value);
+}
 const yuanSymbol = computed(() => describe("CNY").symbol);
 function cnyAssetBalance(members: Row[]) {
   if (hidden.value) return "••••";
@@ -2260,12 +2263,12 @@ window.addEventListener("keydown", (e) => {
           </div>
           <small v-else>{{ tablet ? "净资产" : "纳入汇总的净资产" }} · {{ currency }}</small>
           <button v-if="tablet" class="asset-eye" :aria-label="hidden?'显示金额':'遮蔽金额'" @click="hidden=!hidden"><Icon name="eye" :size="19"/></button>
-          <strong>{{ phoneAssetHome ? assetMoney(assets - debt, currency) : display(assets - debt) }}</strong>
+          <strong>{{ phoneAssetHome ? phoneAssetSummary(assets - debt) : display(assets - debt) }}</strong>
           <div class="submetrics">
             <span
-              >总资产<b>{{ phoneAssetHome ? assetMoney(assets,currency) : display(assets) }}</b></span
+              >总资产<b>{{ phoneAssetHome ? phoneAssetSummary(assets) : display(assets) }}</b></span
             ><span
-              >总负债<b>{{ phoneAssetHome ? assetMoney(debt,currency) : display(debt) }}</b></span
+              >总负债<b>{{ phoneAssetHome ? phoneAssetSummary(debt) : display(debt) }}</b></span
             >
           </div>
         </article>
@@ -2274,7 +2277,7 @@ window.addEventListener("keydown", (e) => {
             :aria-expanded="phoneAssetHome ? undefined : loanKind===k" @click="enterLoanManagement(k)">
             <span v-if="phoneAssetHome" class="asset-phone-loan-icon"><Icon :name="k==='借入'?'loanIn':'loanOut'" :size="17" /></span>
             <span v-else-if="tablet" class="loan-icon"><Icon :name="k==='借入'?'down':'up'"/></span><small>总{{ k }}</small>
-            <b v-if="phoneAssetHome" class="asset-loan-amount">{{ assetMoney(loanTotal(k),currency) }}</b>
+            <b v-if="phoneAssetHome" class="asset-loan-amount">{{ phoneAssetSummary(loanTotal(k)) }}</b>
             <template v-else>{{ display(loanTotal(k)) }}</template>
           </button>
         </div>
@@ -2287,7 +2290,7 @@ window.addEventListener("keydown", (e) => {
         <p v-if="phoneAssetHome && assetOrderError?.view === 'visible' && assetOrderError.scope === hiddenScope" role="alert" class="asset-order-error">排序未保存：{{ assetOrderError.message }}</p>
         <MobileAssetGroups v-if="phoneAssetHome" :key="profileId+'/'+book"
           :names="orderedGroups.filter(name => phoneAssetRows.has(name))" :rows="phoneAssetRows" :subtotal="sectionSubtotal" :money="assetMoney" :balance="assetRowBalance"
-          :credit="credit" :as-of="today()" :type-for="accountType" :row-orders="assetRowOrders.visible"
+          :credit="credit" :as-of="today()" :type-for="accountType" :row-orders="assetRowOrders.visible" :masked="hidden"
           :inactive="!!visibleAssetAction || hiddenAssetsOpen || assetOrderPending || !!editor" @open="openPhoneAssetDetail"
           @action="quickVisibleAssetAction" @reorder="(group, ids) => saveAssetRowOrder('visible', group, ids)"
           @adjust="a=>open('adjust',{account:a.id,assetScope:true})" />

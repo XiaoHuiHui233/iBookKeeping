@@ -119,6 +119,8 @@ globalThis.fetch = async (url, opts) => {
       result = { balances: {}, net: 0, missing: [], balancesCny:{3:"-120050",5:"0",6:"-6000"} };
       break;
     case "/api/v1/credit":
+      result = {27: {available: 9876543}, 28: {available: 8765432}};
+      break;
     case "/api/v1/fx-quotes":
       result = {};
       break;
@@ -886,9 +888,109 @@ history.back = () => {
 };
 s.accounts.push({...account, id: 16, name: "样例隐藏", currency: "USD", visible: false});
 const eye = find(e => e.type === "button" && e.props["aria-keyshortcuts"] === "Shift+Enter");
+const hiddenDialog = find(e => e.type === "dialog" && e.props["aria-labelledby"] === "hidden-assets-title");
+
+// Only the summary gets a placeholder; no balance, credit limit or associated
+// tooltip/description survives in the account list. A hold must not unmask it.
+const creditAccount = {...account, id: 27, name: "样例卡 4321", kind: "信贷", included: false,
+  accountDisplay: {repaymentDay: 15}};
+s.accounts.push(creditAccount, {...creditAccount, id: 28, currency: "USD", included: true});
+s.accountPresentationGroups = [[27, 28]];
+await settle();
+const summaries = () => {
+  const card = eye.parent.parent;
+  return [card.children.find(e => e.type === "strong"),
+    ...card.children.find(e => e.props.class === "submetrics").children
+      .flatMap(e => e.children.filter(child => child.type === "b")),
+    ...application.all().filter(e => e.props.class === "asset-loan-amount")];
+};
+const metricsBefore = summaries().map(contents);
+assert.equal(metricsBefore.length, 5);
+assert.ok(metricsBefore.every(text => /^¥ -?\d/.test(text)), metricsBefore.join(" | "));
+const groups = () => application.all().filter(e => e.props.class === "asset-group-toggle");
+const groupLabels = () => groups().map(group => contents(group.children.find(e => e.props.class === "asset-group-label")));
+const labelsBefore = groupLabels();
+const group = groups().find(e => contents(e).includes("信用账户"));
+assert.ok(group);
+group.props.onClick();
+await settle();
+assert.equal(group.props["aria-expanded"], false);
+const amountNodes = () => application.all().filter(e =>
+  ["asset-group-total", "asset-row-balance"].includes(e.props.class));
+const originalAmounts = amountNodes().map(contents);
+assert.ok(originalAmounts.includes("JPY -1,200.00000"));
+const creditRow = find(e => e.props["aria-label"] === "样例卡 4321 账户组详情").parent;
+assert.match(contents(creditRow), /可用额度 USD 87,654\.32000/);
+const eyeStrokeCount = () => eye.children.find(e => e.type === "svg").children.filter(e => e.type === "path").length;
+const openEyePaths = eyeStrokeCount();
+const press = {
+  currentTarget: eye, pointerId: 1, clientX: 50, clientY: 50, button: 0,
+  isPrimary: true, preventDefault() {},
+};
+eye.contains = el => el === eye;
+document.elementFromPoint = () => eye;
+function tapEye() {
+  eye.props.onPointerdown(press);
+  eye.props.onPointerup(press);
+  eye.props.onClick({detail: 1});
+}
+const writesBeforeMask = writes.length;
+tapEye();
+await settle();
+assert.equal(eye.props["aria-label"], "显示金额");
+assert.equal(eyeStrokeCount(), openEyePaths + 1);
+assert.equal(summaries().map(contents).join("|"), "* * *|* * *|* * *|* * *|* * *");
+assert.equal(amountNodes().length, 0);
+assert.equal(groupLabels().join("|"), labelsBefore.join("|"));
+assert.equal(group.props["aria-expanded"], false);
+assert.ok(groups().every(e => e.children.some(child => child.type === "svg")));
+assert.match(contents(creditRow), /样例卡 4321/);
+assert.match(contents(creditRow), /还款/);
+assert.match(contents(creditRow), /不计入/);
+assert.doesNotMatch(contents(creditRow), /可用额度|87,654|98,765|[•*]/);
+assert.ok(!application.all().some(e => String(e.props["aria-describedby"] ?? "").includes("-balance-")));
+assert.ok(!application.all().some(e => ["title", "aria-label", "aria-description"].some(key =>
+  /1,200\.5|87,654|98,765/.test(String(e.props[key] ?? "")))));
+
+const {setTimeout: realTimeout, clearTimeout: realClearTimeout} = window;
+let hold;
+window.setTimeout = (cb, delay) => delay === 550 ? (hold = cb, -1) : realTimeout(cb, delay);
+window.clearTimeout = timer => { if (timer !== -1) realClearTimeout(timer); };
+try {
+  eye.props.onPointerdown(press);
+  assert.equal(typeof hold, "function");
+  hold();
+  eye.props.onPointerup(press);
+  eye.props.onClick({detail: 1});
+  await settle();
+  assert.equal(hiddenDialog.open, true);
+  assert.equal(eye.props["aria-label"], "显示金额");
+  assert.match(contents(hiddenDialog), /••••/);
+} finally {
+  window.setTimeout = realTimeout;
+  window.clearTimeout = realClearTimeout;
+}
+history.back();
+await settle();
+assert.equal(hiddenDialog.open, false);
+assert.equal(document.activeElement === eye, true);
+assert.equal(eye.props["aria-label"], "显示金额");
+tapEye();
+await settle();
+assert.equal(eye.props["aria-label"], "遮蔽金额");
+assert.equal(eyeStrokeCount(), openEyePaths);
+assert.equal(summaries().map(contents).join("|"), metricsBefore.join("|"));
+assert.equal(amountNodes().map(contents).join("|"), originalAmounts.join("|"));
+assert.match(contents(creditRow), /可用额度 USD 87,654\.32000/);
+assert.equal(writes.length, writesBeforeMask);
+console.log("Phone asset home: short/long press, amount redaction and exact restoration passed.");
+delete document.elementFromPoint;
+s.accounts.splice(s.accounts.findIndex(a => a.id === creditAccount.id), 2);
+delete s.accountPresentationGroups;
+await settle();
+
 eye.props.onKeydown({key: "Enter", shiftKey: true, preventDefault() {}});
 await settle();
-const hiddenDialog = find(e => e.type === "dialog" && e.props["aria-labelledby"] === "hidden-assets-title");
 assert.equal(hiddenDialog.open, true);
 hiddenDialog.scrollTop = 120;
 const hiddenButton = find(e => e.type === "button" && e.props["aria-label"] === "样例隐藏详情");
