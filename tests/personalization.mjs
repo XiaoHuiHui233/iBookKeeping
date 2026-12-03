@@ -1456,20 +1456,26 @@ const masked = ref(false), signed = ref(true);
 const historyDetail = mount({ setup: () => () => h(mod.exports.AccountDetail, {
   account: native, mobile: true, showSigns: signed.value, masked: masked.value,
   display: amount => masked.value ? "••••" : ledgerFmt(amount, "HKD"),
-  flows: {"2024-02": [transferPosting, repaymentPosting], "2024-01": [previousPosting]},
+  flows: {"2024-02": [transferPosting, repaymentPosting], "2024-01": [previousPosting],
+    "2023-12": [{ ...previousPosting, event: { ...previousPosting.event, id: 697, date: "2024-01-03" } }]},
 }) });
 const periods = () => historyDetail.all().filter(e => e.type === "details");
-assert.deepEqual(periods().map(e => e.props.open), [true, false]);
+assert.deepEqual(periods().map(e => e.props.open), [true, false, false]);
 const currentMonth = periods()[0];
-const summaryText = () => contents(currentMonth.children.find(e => e.type === "summary"));
-assert.match(summaryText(), /2024年 02月.*02-15.*03-14.*流出.*HK\$12\.99.*流入.*HK\$52\.00/);
+const summary = e => e.children.find(child => child.type === "summary");
+const summaryText = () => contents(summary(currentMonth));
+const rangeText = e => contents(summary(e).children.find(child => child.props.class === "account-period-date")
+  .children.find(child => child.type === "small"));
+assert.equal(rangeText(currentMonth), "2月15日 - 3月14日");
+assert.equal(rangeText(periods()[2]), "12月15日 - 1月14日");
+assert.match(summaryText(), /2024年 02月.*流出.*HK\$12\.99.*流入.*HK\$52\.00/);
 const currentText = () => contents(currentMonth);
 assert.match(currentText(), /03-03 星期日.*流入.*HK\$52\.00.*流出.*HK\$12\.99/);
 assert.match(currentText(), /03-03 下午1:27.*样例外币 → 样例港币.*\+HK\$52\.00.*HK\$110\.10/);
 assert.match(currentText(), /还款.*-HK\$12\.99.*HK\$58\.10/);
 assert.doesNotMatch(currentText(), /未知账户|样例港币 →/);
 assert.ok(historyDetail.all().some(e => e.type === "img" && e.props.src?.endsWith(encodeURIComponent("转账") + ".png")));
-assert.match(contents(periods()[1]), /2024年 01月.*01-15.*02-14.*流入.*HK\$71\.09/);
+assert.match(contents(periods()[1]), /2024年 01月.*1月15日 - 2月14日.*流入.*HK\$71\.09/);
 currentMonth.open = false;
 currentMonth.props.onToggle({currentTarget: currentMonth});
 await nextTick();
@@ -1486,6 +1492,16 @@ assert.match(currentText(), /••••/);
 assert.equal(currentMonth.props.open, false);
 historyDetail.unmount();
 delete s.settings.timePreferences;
+const calendarDetail = mount({ setup: () => () => h(mod.exports.AccountDetail, {
+  account: native, mobile: true, showSigns: true, display: String,
+  flows: {"2024-03": [transferPosting], "2024-02": [
+    { ...previousPosting, event: { ...previousPosting.event, date: "2024-02-05" } },
+  ]},
+}) });
+const calendarPeriods = calendarDetail.all().filter(e => e.type === "details");
+assert.equal(rangeText(calendarPeriods[0]), "3月1日 - 3月31日");
+assert.equal(rangeText(calendarPeriods[1]), "2月1日 - 2月29日");
+calendarDetail.unmount();
 console.log("Phone account period, per-posting currency, date, masking and collapse checks passed.");
 
 // Two different sort interactions. Only confirming a moved category writes.

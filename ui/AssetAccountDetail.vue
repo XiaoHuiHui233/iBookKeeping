@@ -62,7 +62,8 @@ const incoming = (rows: Posting[]) => rows.reduce((sum, row) => sum + Math.max(r
 const outgoing = (rows: Posting[]) => rows.reduce((sum, row) => sum - Math.min(row.delta, 0), 0);
 const flowIn = (rows: Posting[]) => props.display(incoming(rows), props.account.currency);
 const flowOut = (rows: Posting[]) => props.display(outgoing(rows), props.account.currency);
-const monthRange = (date: string) => bounds(date, "按月查看", timePrefs.value).map(d => d.slice(5)).join(" — ");
+const monthRange = (date: string) => bounds(date, "按月查看", timePrefs.value)
+  .map(d => `${Number(d.slice(5, 7))}月${Number(d.slice(8, 10))}日`).join(" - ");
 function dayHeading(date: string) {
   const day = new Date(`${date}T00:00:00Z`).getUTCDay();
   return `${date.slice(5)} 星期${"日一二三四五六"[day]}`;
