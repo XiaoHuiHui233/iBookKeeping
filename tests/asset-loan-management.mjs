@@ -45,11 +45,13 @@ globalThis.history = {
 };
 globalThis.window = {
   location, scrollY: 0, setTimeout, clearTimeout, setInterval() {}, isSecureContext: true,
+  innerWidth: 390, innerHeight: 844,
   scrollTo(_, y) { this.scrollY = y; },
   addEventListener: windowEvents.addEventListener.bind(windowEvents),
   removeEventListener: windowEvents.removeEventListener.bind(windowEvents),
 };
 globalThis.Document = class {};
+globalThis.HTMLElement = class {};
 globalThis.document = Object.assign(new Document(), {
   cookie: '',
   documentElement: { dataset: {}, style: { setProperty() {} }, classList: { toggle() {}, remove() {} } },
@@ -86,14 +88,15 @@ new Function('module', 'exports', 'require', outputFiles[0].text)(bundle, bundle
 const { LoanManagement, LedgerRow, App, AssetSettings, AccountBadge, phone, accountGroup, groups, preferences, accountGroups, s, book, reload } = bundle.exports;
 
 function node(tag, text = '') {
-  return markRaw({ tag, text, props: {}, children: [], style: {}, classList: { add() {}, remove() {} },
+  return markRaw(Object.setPrototypeOf({ tag, text, props: {}, children: [], style: {}, classList: { add() {}, remove() {} },
     get options() { return this.children.filter(child => child.tag === 'option'); },
     ownerDocument: document, getRootNode() { return document; },
     focus() { document.activeElement = this; }, scrollTo() {}, addEventListener() {}, removeEventListener() {},
     get isConnected() { return !!this.parent; },
     get parentElement() { return this.parent; },
     showModal() { this.open = true; }, close() { this.open = false; },
-    getBoundingClientRect() { return { bottom: 0 }; },
+    get offsetHeight() { return 218; },
+    getBoundingClientRect() { return { left: 328, top: 118, bottom: 162 }; },
     getAttribute(name) { return this.props[name] == null ? null : String(this.props[name]); },
     matches(selector) { return selector.startsWith('[') && this.getAttribute(selector.slice(1,-1)) !== null; },
     closest(selector) {
@@ -107,7 +110,7 @@ function node(tag, text = '') {
       if (selector.startsWith('[')) return flatten(this).find(el => selector.slice(1,-1) in el.props);
       if (selector.startsWith('.')) return flatten(this).find(el => (el.props.class || '').split(' ').includes(selector.slice(1)));
     },
-  });
+  }, HTMLElement.prototype));
 }
 function remove(el) {
   if (el.parent) {
@@ -629,6 +632,60 @@ test('visible row deletion requires confirmation; hide failure keeps the row, su
     assert.ok(v.inside().some(n=>n.props['data-asset-row']===107));
     assert.equal(v.writes.length,3);
   } finally {v.app.unmount();}
+});
+
+test('visible detail menu uses the existing delete guard and moves the selected currency between lists', async () => {
+  const v = await mountHiddenAssets([a(107,'钱包','菜单样本',{currency:'USD'})]);
+  const choose = async label => {
+    const scope = label === '更多' ? v.all().filter(el=>el.props.class==='account-detail-more') : undefined;
+    const target = v.click(label,scope);
+    await v.settle();
+    return target;
+  };
+  const payload = operation => ({owner:19,book:7,changes:{organize:{operation,account:107}}});
+  v.handleWrite = ({action,data}) => {
+    assert.equal(action,'assetPreferences');
+    const {operation} = data.changes.organize;
+    assert.deepEqual(data,payload(operation));
+    if (operation === 'deleteVisible')
+      return {ok:false,status:400,json:async()=>({error:'引用保护样本'})};
+    assert.ok(operation === 'hide' || operation === 'unhide');
+    v.accounts.find(row=>row.id===107).visible = operation === 'unhide';
+    return {ok:true,json:async()=>({id:107})};
+  };
+  try {
+    await choose('菜单样本详情');
+    const trigger = await choose('更多');
+    await choose('修改');
+    assert.ok(v.find('p','币种 USD'));
+    const editorTitle = v.find('h2','编辑账户');
+    assert.ok(editorTitle, 'More → 修改 opens the editor');
+    v.click('返回', flatten(editorTitle.parent));
+    await v.settle();
+    assert.ok(!v.find('h2','编辑账户'), 'editor Back closes the editor');
+    assert.ok(document.activeElement === trigger, 'closing account editor restores focus to More');
+    await choose('更多');
+    await choose('删除账户');
+    assert.ok(!v.find('dialog','账户操作'));
+    assert.ok(v.find('h3','确认删除：菜单样本 · USD'));
+    assert.deepEqual(v.writes, []);
+    await choose('确认删除');
+    assert.ok(v.find('p','引用保护样本'));
+    await choose('取消');
+    await choose('更多');
+    await choose('隐藏');
+    assert.ok(!v.find('button','菜单样本详情'));
+    await v.open();
+    await choose('菜单样本详情');
+    await choose('更多');
+    await choose('取消隐藏');
+    assert.ok(v.find('h2','已隐藏资产',v.inside()));
+    assert.ok(!v.find('button','菜单样本详情',v.inside()));
+    history.back();
+    await v.settle();
+    assert.ok(v.find('button','菜单样本详情'));
+    assert.deepEqual(v.writes.map(({data})=>data),['deleteVisible','hide','unhide'].map(payload));
+  } finally { v.app.unmount(); }
 });
 
 test('visible merged row selects the native member before editing', async () => {

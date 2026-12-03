@@ -7394,6 +7394,7 @@
 !/ui/surfaces/ReorderHandle.vue
 !/ui/surfaces/dialog.ts
 !/ui/surfaces/placement.ts
+!/ui/surfaces/AnchoredActionMenu.vue
 !/ui/surfaces/reorder.ts
 !/ui/surfaces/useFormSurface.ts
 !/ui/systemAppearance.ts
@@ -7411,6 +7412,6 @@
 !/dist/assets/BillMap-CZ0NXuGW.css
 !/dist/assets/maplibre-gl-csp-worker-IWcPH1Lr.js
 !/dist/assets/world-land-D8MPixL-.svg
-!/dist/assets/BillMap-JH15zgZf.js
-!/dist/assets/index-C2nF8H7h.js
-!/dist/assets/index-CAPbBNzk.css
+!/dist/assets/BillMap-DSF4STf9.js
+!/dist/assets/index-BBvWnw5h.css
+!/dist/assets/index-CCRw33DR.js

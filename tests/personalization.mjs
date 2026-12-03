@@ -20,6 +20,8 @@ globalThis.window = {
   setTimeout,
   setInterval() {},
   scrollY: 0,
+  innerWidth: 400,
+  innerHeight: 800,
   scrollTo(_x, y) { this.scrollY = y; },
   location,
   addEventListener: windowEvents.addEventListener.bind(windowEvents),
@@ -122,7 +124,7 @@ globalThis.fetch = async (url, opts) => {
       break;
     case "/api/v1/write":
       writes.push(JSON.parse(opts.body));
-      if (writes.at(-1).data.changes?.organize?.operation === "delete")
+      if (["delete", "deleteVisible"].includes(writes.at(-1).data.changes?.organize?.operation))
         return {ok: false, status: 400, json: async () => ({error: "已有流水，不能删除账户"})};
       result = { id: 42 };
       break;
@@ -220,7 +222,8 @@ function element(type, text = "") {
     },
     scrollTo() {},
     focus() { document.activeElement = this; },
-    getBoundingClientRect() { return {bottom: 0}; },
+    getBoundingClientRect() { return this.rect ?? {bottom: 0}; },
+    get offsetHeight() { return 218; },
     get isConnected() { return !!this.parent; },
     addEventListener() {},
     removeEventListener() {},
@@ -824,10 +827,42 @@ assert.ok(contents(adjustTitle.parent.parent).includes("测试账户"));
 await click(e => e.type === "button" && e.props["aria-label"] === "返回" && e.parent === adjustTitle.parent);
 assert.ok(document.activeElement === pencil, "closing balance adjustment returns to its pencil");
 const textButton = label => e => e.type === "button" && contents(e) === label;
-await moreInCard.props.onClick({currentTarget: moreInCard});
+const isActionsMenu = e => e.type === "dialog" && e.props["aria-label"] === "账户操作";
+async function openActionsMenu(trigger, visibility) {
+  trigger.rect = {left: 338, right: 384, top: 124, bottom: 168};
+  await trigger.props.onClick({currentTarget: trigger});
+  await settle();
+  const dialog = find(isActionsMenu);
+  assert.equal(trigger.props["aria-expanded"], true);
+  assert.equal(dialog.open, true);
+  const rows = application.all().filter(e => e.type === "button" && e.closest("dialog") === dialog);
+  assert.deepEqual(rows.map(contents), ["修改", visibility, "归档账户", "删除账户"]);
+  assert.ok(document.activeElement === rows[0], 'opening menu focuses its first action');
+  assert.equal(dialog.props.style.left, "108px");
+  assert.equal(dialog.props.style.top, "37px");
+  return dialog;
+}
+const visibleMenu = await openActionsMenu(moreInCard, "隐藏");
+window.innerWidth = 240;
+moreInCard.rect = {left: 186, right: 224, top: 46, bottom: 90};
+windowEvents.dispatchEvent(new Event("resize"));
 await settle();
-assert.equal(moreInCard.props["aria-expanded"], true);
-assert.ok(!application.all().some(textButton("删除账户"))); // The existing API only deletes hidden accounts.
+assert.equal(visibleMenu.props.style.left, "12px");
+assert.equal(visibleMenu.props.style.width, "164px");
+assert.equal(visibleMenu.props.style.top, "8px");
+assert.equal(visibleMenu.props.style["--tip-y"], "60px");
+moreInCard.rect = {...moreInCard.rect, top: 194, bottom: 238};
+windowEvents.dispatchEvent(new Event("scroll"));
+await settle();
+assert.equal(visibleMenu.props.style.top, "107px");
+window.innerWidth = 400;
+visibleMenu.rect = {left: 12, right: 176, top: 107, bottom: 325};
+visibleMenu.props.onClick({target: visibleMenu, currentTarget: visibleMenu, clientX: 200, clientY: 250});
+await settle();
+assert.ok(!application.all().some(isActionsMenu));
+assert.ok(document.activeElement === moreInCard, 'outside click restores focus to More');
+assert.equal(writes.length, writesBeforeDetail);
+await openActionsMenu(moreInCard, "隐藏");
 await click(textButton("归档账户"));
 assert.ok(application.all().some(textButton("确认归档")));
 await click(textButton("取消"));
@@ -885,8 +920,17 @@ await click(e => e.type === "button" && e.props["aria-label"] === "返回" && e.
 assert.ok(document.activeElement === hiddenPencil);
 assert.equal(writes.length, writesBeforeDetail);
 const hiddenMore = find(e => e.type === "button" && e.props["aria-label"] === "更多" && contents(e.parent).includes("样例隐藏"));
-hiddenMore.props.onClick({currentTarget: hiddenMore});
+const hiddenMenu = await openActionsMenu(hiddenMore, "取消隐藏");
+assert.ok(hiddenMenu.parent.closest("dialog") === hiddenDialog, "menu opens within the hidden detail's native modal");
+const escape = {key:"Escape", preventDefault() { this.prevented = true; }, stopPropagation() { this.stopped = true; }};
+hiddenMenu.props.onKeydown(escape);
 await settle();
+assert.ok(escape.prevented && escape.stopped);
+assert.ok(!application.all().some(isActionsMenu));
+assert.equal(hiddenDialog.open, true);
+assert.ok(document.activeElement === hiddenMore, 'Escape restores focus to hidden detail More');
+assert.equal(writes.length, writesBeforeDetail);
+await openActionsMenu(hiddenMore, "取消隐藏");
 await click(textButton("删除账户"));
 assert.equal(writes.length, writesBeforeDetail);
 await click(textButton("确认删除"));

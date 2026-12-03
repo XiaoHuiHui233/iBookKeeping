@@ -780,7 +780,7 @@ const hiddenCanEnter = computed(() => !!hiddenAccount.value &&
   bookAccounts(book.value, true).some(a => a.id === hiddenAssetId.value));
 const phoneCanEnter = computed(() => !!selectedAccount.value &&
   bookAccounts(book.value, true).some(a => a.id === selectedAccount.value?.id));
-type AssetAccountOperation = "unhide" | "archive" | "delete";
+type AssetAccountOperation = "hide" | "unhide" | "archive" | "delete";
 type HiddenQuickOperation = "edit" | "unhide" | "delete";
 const hiddenQuick = ref<{operation: HiddenQuickOperation; ids: number[]; selected?: number; scroll: number; trigger?: HTMLElement}>();
 const quickMembers = computed(() => hiddenQuick.value && hiddenAssetsOwner === hiddenScope.value
@@ -926,6 +926,7 @@ function selectQuickMember(id: number) {
 }
 async function showAssetAction(action: typeof assetAction.value) {
   if ((action && !actionAccount.value) || assetActionBusy.value) return;
+  if (action === "menu" && (editor.value || detail.value)) return;
   if (!action && hiddenQuick.value) { await finishHiddenQuick(); return; }
   resetAssetAction();
   assetAction.value = action;
@@ -934,13 +935,19 @@ async function showAssetAction(action: typeof assetAction.value) {
   if (action) assetActionPanel.value?.focusFirst();
   else (hiddenAssetsOpen.value ? hiddenAssetsMore.value : phoneAssetMore.value)?.focus({ preventScroll: true });
 }
+watch([editor, detail], ([editing, transaction]) => {
+  if ((editing || transaction) && assetAction.value === "menu" && !hiddenQuick.value) resetAssetAction();
+});
 async function changeAssetAccount(operation: AssetAccountOperation) {
   const account = actionAccount.value;
   const quick = hiddenQuick.value;
   const scope = hiddenScope.value;
-  if (!account || !scope || assetActionBusy.value || assetAction.value !== (operation === "unhide" ? "menu" : operation) ||
-      (operation !== "archive" && account.visible !== false)) return;
   const inHidden = hiddenAssetsOpen.value;
+  const visibility = operation === "hide" || operation === "unhide";
+  if (!account || !scope || assetActionBusy.value || assetAction.value !== (visibility ? "menu" : operation) ||
+      (operation === "unhide" && account.visible !== false) ||
+      (operation === "hide" && (inHidden || account.visible === false)) ||
+      (operation === "delete" && inHidden !== (account.visible === false))) return;
   const current = () => hiddenScope.value === scope && (inHidden
     ? hiddenAssetsOpen.value && hiddenAssetsOwner === scope && (quick ? hiddenQuick.value === quick : hiddenAssetId.value === account.id)
     : !hiddenAssetsOpen.value && phoneAssetHome.value && accountId.value === account.id);
@@ -949,7 +956,8 @@ async function changeAssetAccount(operation: AssetAccountOperation) {
   assetActionBusy.value = true;
   assetActionError.value = "";
   try {
-    await writeAssetOrganization(operation, account.id, undefined, assetOperationKey.key);
+    const command = operation === "delete" && !inHidden ? "deleteVisible" : operation;
+    await writeAssetOrganization(command, account.id, undefined, assetOperationKey.key);
   } catch (e) {
     if (current()) {
       assetActionError.value = e instanceof Error ? e.message : String(e);
@@ -968,9 +976,10 @@ async function changeAssetAccount(operation: AssetAccountOperation) {
   }
 }
 function editAssetAction() {
-  if (hiddenAssetsOpen.value) { openHiddenEditor("editAccount"); return; }
   const account = actionAccount.value;
   if (!account || assetAction.value !== "menu" || assetActionBusy.value) return;
+  assetActionPanel.value?.closeMenu();
+  if (hiddenAssetsOpen.value) { openHiddenEditor("editAccount"); return; }
   phoneAssetMore.value?.focus({ preventScroll: true });
   resetAssetAction();
   open("editAccount", {...account, book: book.value});
@@ -2359,12 +2368,12 @@ window.addEventListener("keydown", (e) => {
             :repay="selectedAccount.kind==='信贷' && prefs.enabled && prefs.repayment && (selectedAccount.visible || prefs.chooseHidden)"
             @repayment="open('entry',{repayTo:selectedAccount.id})" @adjust="open('adjust',{account:selectedAccount.id,assetScope:true})">
             <template #more>
-              <button ref="phoneAssetMore" type="button" class="account-detail-more" aria-label="更多" :aria-expanded="!!assetAction"
+              <button ref="phoneAssetMore" type="button" class="account-detail-more" aria-label="更多" aria-haspopup="dialog" :aria-expanded="assetAction === 'menu'"
                 :disabled="assetActionBusy || !actionAccount" @click="showAssetAction(assetAction ? '' : 'menu')">更多</button>
             </template>
             <template #actions>
               <AssetAccountActions v-if="actionAccount && assetAction" ref="assetActionPanel" :account="actionAccount"
-                :mode="assetAction" :busy="assetActionBusy" :error="assetActionError" v-on="accountActionEvents" />
+                :anchor="phoneAssetMore" :mode="assetAction" :busy="assetActionBusy" :error="assetActionError" v-on="accountActionEvents" />
             </template>
           </AssetAccountDetail>
           </template>
@@ -2435,12 +2444,12 @@ window.addEventListener("keydown", (e) => {
                 @back="dismissHiddenAssets" @entry="openHiddenEditor('entry', $event)" @repayment="openHiddenEditor('repayment', $event)"
                 @adjust="openHiddenEditor('adjust', $event)">
                 <template #more>
-                  <button ref="hiddenAssetsMore" type="button" class="account-detail-more" aria-label="更多" :aria-expanded="assetAction !== ''"
+                  <button ref="hiddenAssetsMore" type="button" class="account-detail-more" aria-label="更多" aria-haspopup="dialog" :aria-expanded="assetAction === 'menu'"
                     :disabled="assetActionBusy" @click="showAssetAction(assetAction ? '' : 'menu')">更多</button>
                 </template>
                 <template #actions>
                   <AssetAccountActions v-if="actionAccount && assetAction" ref="assetActionPanel" :account="actionAccount"
-                    :mode="assetAction" :busy="assetActionBusy" :error="assetActionError" v-on="accountActionEvents" />
+                    :anchor="hiddenAssetsMore" :mode="assetAction" :busy="assetActionBusy" :error="assetActionError" v-on="accountActionEvents" />
                 </template>
               </AssetAccountDetail>
             </template>
