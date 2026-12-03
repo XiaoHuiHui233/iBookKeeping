@@ -3,7 +3,7 @@ import { onBeforeUnmount, onMounted, ref } from "vue";
 import { cycleFocus, outsideDialog } from "./dialog";
 import { useSurfacePlacement } from "./placement";
 
-const props = defineProps<{ anchor: HTMLElement; label: string }>();
+const props = defineProps<{ anchor: HTMLElement; label: string; placement?: "below" }>();
 const emit = defineEmits<{ dismiss: [] }>();
 const panel = ref<HTMLDialogElement>();
 const position = ref<Record<string, string>>({});
@@ -11,7 +11,14 @@ let observer: ResizeObserver | undefined;
 
 function place() {
   if (!panel.value?.open) return;
-  const {left, top, bottom} = props.anchor.getBoundingClientRect();
+  const {left, right, top, bottom} = props.anchor.getBoundingClientRect();
+  if (props.placement === "below") {
+    const width = Math.min(248, Math.max(0, window.innerWidth - 16));
+    const x = Math.max(8, Math.min(right - width, window.innerWidth - width - 8));
+    const y = Math.max(8, Math.min(bottom + 5, window.innerHeight - panel.value.offsetHeight - 8));
+    position.value = {left: `${x}px`, top: `${y}px`, width: `${width}px`};
+    return;
+  }
   const edge = Math.max(13, Math.min(window.innerWidth - 12, left - 10));
   const width = Math.min(220, edge - 12);
   const height = panel.value.offsetHeight;
@@ -56,7 +63,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <dialog ref="panel" class="anchored-action-menu" :aria-label="label" :style="position"
+  <dialog ref="panel" class="anchored-action-menu" :class="{ 'anchored-action-below': placement === 'below' }" :aria-label="label" :style="position"
     @click="outside" @cancel.stop.prevent="dismiss" @keydown="keydown">
     <div class="anchored-action-rows"><slot /></div>
   </dialog>
@@ -104,6 +111,8 @@ onBeforeUnmount(() => {
   clip-path: polygon(0 0, 100% 50%, 0 100%);
   pointer-events: none;
 }
+.anchored-action-below::after { content: none; }
+.anchored-action-below > .anchored-action-rows { gap: 0; padding: 4px 12px; }
 @supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
   .anchored-action-menu {
     --action-menu-glass: light-dark(rgb(245 245 248 / 78%), rgb(52 52 55 / 80%));

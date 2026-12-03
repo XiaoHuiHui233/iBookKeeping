@@ -230,10 +230,25 @@
   .phone-asset-home .loans small { color: light-dark(var(--muted), #bebebf); font-size: 13px; line-height: 17px; }
   .asset-loan-amount { font-size: 16px; font-weight: 600; line-height: 20px; overflow-wrap: anywhere; }
 
-  .asset-valuation-text { padding-block: 8px; overflow-wrap: anywhere; }
-  .page .asset-mobile-menu .asset-currency-control { border-bottom: 1px solid var(--line); padding-block: 8px; margin: 0; }
-  .asset-currency-control > span { font-weight: 600; }
-  .page .asset-mobile-menu .asset-currency-control button { border-bottom: 0; min-height: 36px; padding-block: 5px; }
+  .asset-mobile-menu::backdrop { touch-action: none; }
+  .asset-mobile-menu button {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    width: 100%;
+    min-height: 48px;
+    margin: 0;
+    padding: 8px 5px;
+    color: inherit;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+    overflow-wrap: anywhere;
+    text-align: left;
+  }
+  .asset-mobile-menu button + button { border-top: 1px solid light-dark(rgb(0 0 0 / 10%), rgb(255 255 255 / 13%)); }
+  .asset-mobile-menu button:active { background: light-dark(rgb(0 0 0 / 6%), rgb(255 255 255 / 10%)); }
+  .asset-mobile-menu button:focus-visible { outline-offset: -2px; }
 
   :root .tabs.bottom-tabs.asset-mobile-tabs {
     bottom: max(8px, calc(env(safe-area-inset-bottom) - 13px));

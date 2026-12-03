@@ -188,6 +188,9 @@ function drop(e: PointerEvent, from: number) {
         <h1>资产设置</h1>
       </header>
       <div class="cards">
+        <div v-if="$slots.display" class="card">
+          <div class="setting"><slot name="display" /></div>
+        </div>
         <div class="card" v-for="card in cards" :key="card[0]">
           <component
             v-for="key in card"
