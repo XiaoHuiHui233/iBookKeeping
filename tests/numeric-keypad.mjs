@@ -19,10 +19,15 @@ assert.deepEqual(
   ["NumericKeypad.vue"],
   "自绘按键只能由 NumericKeypad 渲染",
 );
-for (const consumer of ["EntrySheet", "RuleAmountSheet"]) {
+for (const consumer of ["EntrySheet", "AmountExpressionField"]) {
   const source = await readFile("ui/" + consumer + ".vue", "utf8");
   assert.match(source, /<NumericKeypad\b/);
   assert.match(source, /editExpression\(/);
+}
+for (const consumer of ["RuleAmountSheet", "BalanceAdjustmentSheet"]) {
+  const source = await readFile("ui/" + consumer + ".vue", "utf8");
+  assert.match(source, /<AmountExpressionField\b/);
+  assert.doesNotMatch(source, /<NumericKeypad\b|editExpression\(/);
 }
 const { editExpression, numericKey } = await import("../ui/numericInput.ts");
 for (const [value, key, start, end, result, caret] of [
@@ -49,4 +54,5 @@ for (const [key, expected] of [
 for (const flag of ["metaKey", "ctrlKey", "altKey", "isComposing"]) {
   assert.equal(numericKey({ key: "1", [flag]: true }), undefined);
 }
+assert.equal(numericKey({ key: "1", keyCode: 229 }), undefined);
 console.log("PASS shared keypad ownership and selection editing");

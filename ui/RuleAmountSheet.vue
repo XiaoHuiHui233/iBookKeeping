@@ -1,7 +1,6 @@
 <script setup lang="ts">
-import { nextTick, onMounted, ref } from "vue";
-import NumericKeypad from "./NumericKeypad.vue";
-import { editExpression, numericKey } from "./numericInput";
+import { ref } from "vue";
+import AmountExpressionField from "./AmountExpressionField.vue";
 import { amount, rateResult, type RateKind } from "./amount";
 import FieldSheet from "./surfaces/FieldSheet.vue";
 defineOptions({ inheritAttrs: false });
@@ -20,58 +19,13 @@ const props = defineProps<{
 }>();
 const emit = defineEmits<{ confirm: [value: string]; close: [] }>();
 const sheet = ref<InstanceType<typeof FieldSheet>>();
+const field = ref<InstanceType<typeof AmountExpressionField>>();
 const expression = ref(String(props.value)),
   error = ref("");
-const input = ref<HTMLInputElement>();
 const saving = ref(false);
-onMounted(() =>
-  input.value?.setSelectionRange(
-    expression.value.length,
-    expression.value.length,
-  ),
-);
-async function press(key: string) {
-  const field = input.value;
-  if (!field || saving.value) return;
-  error.value = "";
-  const start = field.selectionStart ?? expression.value.length;
-  const end = field.selectionEnd ?? start;
-  const next = editExpression(expression.value, key, start, end);
-  expression.value = next.value;
-  await nextTick();
-  field.focus({ preventScroll: true });
-  field.setSelectionRange(next.caret, next.caret);
-}
-function physicalKey(event: KeyboardEvent) {
-  if (
-    event.isComposing ||
-    event.keyCode === 229 ||
-    event.ctrlKey ||
-    event.metaKey ||
-    event.altKey
-  )
-    return;
-  if (event.key === "Enter" && event.target === input.value) {
-    event.preventDefault();
-    finish();
-    return;
-  }
-  const key = numericKey(event);
-  if (
-    !key ||
-    (event.key === "Delete" && event.target === input.value && !props.commit)
-  )
-    return;
-  event.preventDefault();
-  press(key);
-}
-function clear() {
-  expression.value = "";
-  error.value = "";
-  input.value?.focus();
-}
+const unavailable = () => saving.value || (sheet.value?.closing() ?? false);
 async function finish() {
-  if (saving.value || sheet.value?.closing()) return;
+  if (unavailable()) return;
   try {
     const text = expression.value
       .replace(/^\+/, "")
@@ -115,7 +69,7 @@ async function finish() {
       class="amount-sheet"
       numeric
       :title="title || '请输入金额'"
-      @keydown="physicalKey"
+      @keydown="field?.keydown($event)"
       @keydown.esc.stop
       @close="emit('close')"
     >
@@ -124,34 +78,11 @@ async function finish() {
           完成
         </button></template
       >
-      <div class="amount-display">
-        <input
-          autofocus
-          ref="input"
-          v-model="expression"
-          :aria-label="inputLabel || '金额算式'"
-          :placeholder="hint"
-          inputmode="none"
-          :readonly="Boolean(commit)"
-          maxlength="96"
-          @input="error = ''"
-        />
-        <button
-          type="button"
-          aria-label="清空"
-          :disabled="saving"
-          @click="clear"
-        >
-          ×
-        </button>
-      </div>
-      <small v-if="error" role="alert">{{ error }}</small>
-      <NumericKeypad
-        :disabled="saving"
-        :finish-disabled="saving"
-        @press="press"
-        :finish="finish"
-      />
+      <AmountExpressionField ref="field" v-model="expression" :label="inputLabel || '金额算式'"
+        :hint="hint" :readonly="Boolean(commit)" :disabled="saving" :unavailable="unavailable"
+        panel-shortcuts :finish="finish" @edit="error = ''">
+        <small v-if="error" role="alert">{{ error }}</small>
+      </AmountExpressionField>
     </FieldSheet>
   </Teleport>
 </template>

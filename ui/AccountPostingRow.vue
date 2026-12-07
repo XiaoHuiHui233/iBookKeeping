@@ -1,0 +1,55 @@
+<script setup lang="ts">
+import LedgerCategory from "./LedgerCategory.vue";
+import PostingBadges from "./PostingBadges.vue";
+import type { Row } from "./store";
+
+const props = defineProps<{
+  event: Row;
+  time: string;
+  route?: string;
+  amount: string;
+  balance: string;
+  mobile?: boolean;
+  disabled?: boolean;
+}>();
+const emit = defineEmits<{ transaction: [id: number, trigger: HTMLButtonElement] }>();
+function open(event: MouseEvent) {
+  if (!props.disabled) emit("transaction", props.event.id, event.currentTarget as HTMLButtonElement);
+}
+</script>
+
+<template>
+  <button type="button" class="account-transaction" :class="mobile ? 'account-posting' : 'row'"
+    :data-event-id="event.id" aria-haspopup="dialog" :disabled="disabled" @click="open">
+    <LedgerCategory :event="event" v-slot="{ title }">
+      <small v-if="time">{{ time }}</small>
+      <small v-if="route">{{ route }}</small>
+      <small v-if="event.note && event.note !== title">{{ event.note }}</small>
+      <PostingBadges :event="event" />
+    </LedgerCategory>
+    <b class="account-posting-amount">{{ amount }}<small>余额 {{ balance }}</small></b>
+  </button>
+</template>
+
+<style scoped>
+.account-transaction { width: 100%; border-radius: 0; background: transparent; color: inherit; text-align: start; }
+.account-transaction:focus-visible { outline: 2px solid var(--blue); outline-offset: -2px; }
+.account-posting-amount { text-align: end; }
+.account-posting {
+  --symbol-size: 32px;
+  display: grid;
+  grid-template-columns: var(--symbol-size) minmax(0, 1fr) minmax(0, max-content);
+  align-items: center;
+  column-gap: 8px;
+  min-height: 55px;
+  padding: 7px 2px;
+  overflow-wrap: anywhere;
+  font-size: 14px;
+  line-height: 1.3;
+}
+.account-posting + .account-posting { border-top: 1px solid var(--detail-line); }
+.account-posting :deep(small) { color: var(--detail-quiet); font-size: 11px; }
+.account-posting .account-posting-amount { font-family: var(--amount-font); }
+.account-posting-amount small { font-weight: 400; }
+.account-posting .account-posting-amount small { margin-top: 2px; }
+</style>

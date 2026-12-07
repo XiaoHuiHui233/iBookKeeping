@@ -913,7 +913,7 @@ test('hidden detail actions use the chosen native account and only write on conf
     assert.ok(v.dialog()?.open, 'the account keeps its native top-layer parent');
     const amount = v.find('input','账户当前余额');
     assert.equal(amount.props.placeholder,'请输入账户当前余额（$2.50）');
-    assert.equal(amount.props.value,'');
+    assert.equal(amount.value,'');
     for (const key of ['1','2','.','5']) { v.click(key,flatten(adjustment)); await v.settle(); }
     v.click('完成余额调整',flatten(adjustment));
     await v.settle();

@@ -773,6 +773,13 @@ const exclusionCount = el => descendants(el).filter(node =>
   node.props.class === "asset-row-excluded" && contents(node) === "不计入").length;
 const isTransaction = el => el.type === "dialog" && el.props["aria-label"] === "流水详情";
 const isPosting = id => el => el.type === "button" && el.props["aria-haspopup"] === "dialog" && el.props["data-event-id"] === id;
+function assertPostingContext(posting, { route, note, labels = [] }) {
+  const nodes = descendants(posting);
+  for (const text of [route, note].filter(Boolean)) {
+    assert.equal(nodes.filter(el => el.type === "small" && contents(el) === text).length, 1, text);
+  }
+  assert.deepEqual(postingBadges(nodes), labels);
+}
 const transactionClose = el => contents(el) === "关闭" && isTransaction(el.parent?.parent ?? {});
 async function openPosting(posting, id) {
   posting.props.onClick({currentTarget: posting});
@@ -843,6 +850,7 @@ for (const [name, expected, rowAmount, exclusions] of [
   );
   const fixture = name === "测试账户" ? {id: 124, note: "fraction"} : {id: 125, note: "whole"};
   const posting = find(isPosting(fixture.id));
+  assertPostingContext(posting, {note: fixture.note, labels: fixture.id === 125 ? ["自动", "不计收支"] : []});
   const beforeView = writes.length;
   const transaction = await openPosting(posting, fixture.id);
   assert.ok(contents(transaction).includes(fixture.note));
@@ -943,6 +951,7 @@ assert.equal(exclusionCount(moreInCard.parent.parent), 1, "phone detail shows sa
 assert.ok(contents(moreInCard.parent.parent).includes("-¥1,200.50000"));
 assert.ok(!application.all().some(e => e.type === "button" && e.text === "调整余额"));
 const mobilePosting = find(isPosting(124));
+assertPostingContext(mobilePosting, {note: "fraction"});
 window.scrollY = 72;
 await openPosting(mobilePosting, 124);
 history.back();
@@ -960,6 +969,34 @@ const pencil = find(e => e.type === "button" && e.props["aria-label"] === "调�
 const adjustment = () => find(e => e.type === "dialog" && e.props["aria-label"] === "余额调整");
 const adjustmentInput = () => find(e => e.type === "input" && e.props["aria-label"] === "账户当前余额");
 const adjustmentFinish = () => find(e => e.type === "button" && e.props["aria-label"] === "完成余额调整");
+function dispatchAmountKey(panel, field, key, modifiers = {}) {
+  let prevented = false;
+  for (const handler of [].concat(panel.props.onKeydown)) {
+    handler({target: field, key, ...modifiers, preventDefault() { prevented = true; }});
+  }
+  return prevented;
+}
+async function assertAmountKeyboard(panel, field, initial) {
+  const value = () => field.value;
+  assert.equal(value(), initial);
+  for (const modifiers of [{ctrlKey: true}, {altKey: true}, {metaKey: true}, {isComposing: true}, {keyCode: 229}]) {
+    assert.equal(dispatchAmountKey(panel, field, "Enter", modifiers), false, "modified/IME Enter must not submit");
+    assert.equal(dispatchAmountKey(panel, field, "8", modifiers), false, "modified/IME digits must not edit");
+  }
+  assert.equal(value(), initial);
+  field.setSelectionRange(0, initial.length);
+  assert.equal(dispatchAmountKey(panel, field, "8"), true);
+  await settle();
+  assert.equal(value(), "8");
+  assert.equal(field.selectionStart, 1);
+  assert.ok(document.activeElement === field);
+  const digit = descendants(panel).find(el => el.type === "button" && el.props["aria-label"] === "2");
+  field.setSelectionRange(0, 1);
+  digit.props.onClick();
+  await settle();
+  assert.equal(value(), "2");
+  assert.equal(field.selectionStart, 1);
+}
 const currentPeriod = find(e => e.type === "details" && e.props.class === "account-period");
 currentPeriod.props.onToggle({currentTarget: {open: false}});
 window.scrollY = 350;
@@ -972,11 +1009,16 @@ await settle();
 assert.ok(!application.all().some(isTransaction), "a covered posting cannot open a second top layer");
 assert.equal(currentPeriod.props.open, false);
 assert.equal(adjustmentInput().props.placeholder, "请输入账户当前余额（-¥1,200.50）");
-assert.equal(adjustmentInput().props.value, "");
+assert.equal(adjustmentInput().value, "");
 assert.equal(adjustmentInput().props.inputmode, "none");
 assert.equal(find(e => e.props.type === "checkbox" && e.props["aria-label"] === "将增减金额记为收支").props.checked, false);
 await adjustmentFinish().props.onClick();
 assert.equal(writes.length, writesBeforeDetail, "blank is not zero");
+await assertAmountKeyboard(adjustment(), adjustmentInput(), "");
+assert.equal(dispatchAmountKey(adjustment(), adjustmentInput(), "Delete"), true, "readonly field uses the keypad's Delete");
+await settle();
+assert.equal(adjustmentInput().value, "");
+assert.equal(writes.length, writesBeforeDetail, "typing and modified Enter never write a balance");
 const belongsTo = root => node => { for (; node; node = node.parent) if (node === root) return true; return false; };
 await click(e => e.type === "button" && e.props["aria-label"] === "关闭" && belongsTo(adjustment())(e));
 assert.ok(document.activeElement === pencil, "closing balance adjustment returns to its pencil");
@@ -1363,6 +1405,7 @@ assert.ok(!application.all().some(isTransaction));
 assert.equal(s.accounts.find(a => a.id === 16).visible, false);
 
 const hiddenPosting = find(isPosting(126));
+assertPostingContext(hiddenPosting, {route: "测试账户 → 样例隐藏", note: hiddenTransfer.note, labels: ["不计收支"]});
 const hiddenTransaction = await openPosting(hiddenPosting, 126);
 assert.match(contents(hiddenTransaction), /测试账户.*CNY.*样例隐藏.*USD.*合成换汇/);
 await click(textButton("更正流水"));
@@ -1471,7 +1514,9 @@ await settle();
 const visibleHomeAccount = find(e => e.type === "button" && e.props["aria-label"] === "测试账户详情");
 await visibleHomeAccount.props.onClick({currentTarget: visibleHomeAccount});
 await settle();
-const visibleLeg = await openPosting(find(isPosting(126)), 126);
+const visiblePosting = find(isPosting(126));
+assertPostingContext(visiblePosting, {route: "测试账户 → 样例隐藏", note: hiddenTransfer.note, labels: ["不计收支"]});
+const visibleLeg = await openPosting(visiblePosting, 126);
 assert.equal(contents(visibleLeg), contents(hiddenTransaction), "both currencies use the same event, not separate postings");
 await click(transactionClose);
 await buttons(detailHeader())[0].props.onClick();
@@ -1482,6 +1527,7 @@ await settle();
 await click(el => el.props["aria-label"] === "借出管理");
 await click(el => el.props["aria-label"] === "合成借出详情" && String(el.props.class).includes("loan-row-content"));
 const loanPosting = find(isPosting(127));
+assertPostingContext(loanPosting, {route: "合成借出 → 样例隐藏", note: repayment.note, labels: ["不计收支"]});
 const loanTransaction = await openPosting(loanPosting, 127);
 assert.match(contents(loanTransaction), /合成借出.*••••.*样例隐藏.*••••.*合成还款/);
 assert.doesNotMatch(contents(loanTransaction), /更正流水/);
@@ -1639,6 +1685,13 @@ console.log(
   const amountPanel = editor => editor.all().find(e => e.type === "dialog" && e.props["aria-label"] === "余额调整");
   const amountInput = editor => descendants(amountPanel(editor)).find(e => e.props["aria-label"] === "金额算式");
   assert.equal(amountInput(view).value, "16.25");
+  await assertAmountKeyboard(amountPanel(view), amountInput(view), "16.25");
+  assert.equal(dispatchAmountKey(amountPanel(view), amountInput(view), "Delete"), false, "editable field retains native forward Delete");
+  assert.equal(dispatchAmountKey(amountPanel(view), amountInput(view), "Enter"), true);
+  await settle();
+  assert.ok(!amountPanel(view));
+  balance.props.onClick({currentTarget: balance});
+  await settle();
   const chooseTarget = async (editor, value) => {
     amountInput(editor).props["onUpdate:modelValue"](value);
     await settle();

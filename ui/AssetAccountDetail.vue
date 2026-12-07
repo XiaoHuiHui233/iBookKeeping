@@ -1,9 +1,8 @@
 <script setup lang="ts">
 import { computed, ref } from "vue";
 import AccountBadge from "./AccountBadge.vue";
+import AccountPostingRow from "./AccountPostingRow.vue";
 import Icon from "./Icon.vue";
-import LedgerCategory from "./LedgerCategory.vue";
-import PostingBadges from "./PostingBadges.vue";
 import { describe } from "./currencyCatalog";
 import { bounds } from "./ledgerRange";
 import { billClock, month, s, timePrefs, type Row } from "./store";
@@ -32,8 +31,8 @@ const emit = defineEmits<{
 }>();
 const summary = ref<HTMLElement>();
 defineExpose({ focusTitle: () => summary.value?.focus({ preventScroll: true }) });
-function viewTransaction(id: number, event: MouseEvent) {
-  if (!props.blocked) emit("transaction", id, event.currentTarget as HTMLButtonElement);
+function viewTransaction(id: number, trigger: HTMLButtonElement) {
+  emit("transaction", id, trigger);
 }
 function openEditor(action: "adjust" | "entry" | "repayment", event: MouseEvent) {
   if (props.blocked || (action === "entry" && !props.canEnter)) return;
@@ -44,11 +43,12 @@ function openEditor(action: "adjust" | "entry" | "repayment", event: MouseEvent)
   else emit("repayment", button);
 }
 const symbol = computed(() => describe(props.account.currency).symbol);
-function money(amount: number, positiveSign = false) {
+function money(amount: number, positiveSign = false, withSymbol = true) {
   const text = props.display(amount, props.account.currency);
   if (props.masked) return text;
-  return text.startsWith("-") ? `-${symbol.value}${text.slice(1)}`
-    : `${positiveSign && amount > 0 ? "+" : ""}${symbol.value}${text}`;
+  const sign = positiveSign && amount > 0 ? "+" : "";
+  if (!withSymbol) return sign + text;
+  return text.startsWith("-") ? `-${symbol.value}${text.slice(1)}` : sign + symbol.value + text;
 }
 const months = computed(() => Object.entries(props.flows).map(([month, rows]) => {
   const days = new Map<string, Posting[]>();
@@ -84,6 +84,17 @@ function transferRoute(event: Row) {
   if (source === target) return;
   const from = accountNames.value.get(source), to = accountNames.value.get(target);
   if (from && to) return `${from} → ${to}`;
+}
+function postingView({event, delta, balance}: Posting) {
+  const {mobile = false, showSigns, account} = props;
+  const clock = billClock(event.time);
+  return {
+    event, mobile, disabled: props.blocked,
+    time: mobile ? [event.date.slice(5), clock].filter(Boolean).join(" ") : clock || (timePrefs.value.billTime ? "—" : ""),
+    route: transferRoute(event),
+    amount: money(delta, showSigns, mobile),
+    balance: money(balance, false, mobile) + (mobile ? "" : ` ${account.currency}`),
+  };
 }
 </script>
 
@@ -146,19 +157,7 @@ function transferRoute(event: Row) {
             <span>流出 {{ money(outgoing(postings)) }}</span>
           </div>
         </div>
-        <button v-for="row in postings" :key="row.event.id" type="button" class="account-posting account-transaction"
-          :data-event-id="row.event.id" aria-haspopup="dialog" :disabled="blocked" @click="viewTransaction(row.event.id, $event)">
-          <LedgerCategory :event="row.event" v-slot="{ title }">
-            <small>{{ date.slice(5) }} {{ billClock(row.event.time) }}</small>
-            <small v-if="transferRoute(row.event)">{{ transferRoute(row.event) }}</small>
-            <small v-if="row.event.note && row.event.note !== title">{{ row.event.note }}</small>
-            <PostingBadges :event="row.event" />
-          </LedgerCategory>
-          <span class="account-posting-amount">
-            <b>{{ money(row.delta, showSigns) }}</b>
-            <small>余额 {{ money(row.balance) }}</small>
-          </span>
-        </button>
+        <AccountPostingRow v-for="row in postings" :key="row.event.id" v-bind="postingView(row)" @transaction="viewTransaction" />
       </div>
     </details>
   </div>
@@ -188,15 +187,7 @@ function transferRoute(event: Row) {
     <small>流入 {{ flowIn(rows) }} · 流出 {{ flowOut(rows) }}</small></summary>
     <template v-for="[date, postings] in days" :key="date">
       <h3>{{ date }} <small v-if="daily">流入 {{ flowIn(postings) }} · 流出 {{ flowOut(postings) }}</small></h3>
-      <button v-for="row in postings" :key="row.event.id" type="button" class="row account-transaction"
-        :data-event-id="row.event.id" aria-haspopup="dialog" :disabled="blocked" @click="viewTransaction(row.event.id, $event)">
-        <LedgerCategory :event="row.event">
-          <small>{{ billClock(row.event.time) || (timePrefs.billTime ? "—" : "") }}</small>
-          <small v-if="daily && row.event.note">{{ row.event.note }}</small>
-          <PostingBadges :event="row.event" />
-        </LedgerCategory>
-        <b>{{ showSigns && row.delta>0 ? '+' : '' }}{{ display(row.delta, account.currency) }}<small>余额 {{ display(row.balance, account.currency) }} {{ account.currency }}</small></b>
-      </button>
+      <AccountPostingRow v-for="row in postings" :key="row.event.id" v-bind="postingView(row)" @transaction="viewTransaction" />
     </template>
   </details></section></template>
 </template>
@@ -287,23 +278,5 @@ function transferRoute(event: Row) {
 .account-day-heading { display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap; gap: 3px 8px; padding: 7px 2px 3px; }
 .account-day-heading h3 { margin: 0; font-size: 12px; font-weight: 650; }
 .account-day-totals { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 1px 7px; margin-left: auto; color: var(--detail-quiet); font-size: 11px; }
-.account-posting {
-  --symbol-size: 32px;
-  display: grid;
-  grid-template-columns: var(--symbol-size) minmax(0, 1fr) minmax(0, max-content);
-  align-items: center;
-  column-gap: 8px;
-  min-height: 55px;
-  padding: 7px 2px;
-  overflow-wrap: anywhere;
-  font-size: 14px;
-  line-height: 1.3;
-}
-.account-posting + .account-posting { border-top: 1px solid var(--detail-line); }
-.account-posting small { color: var(--detail-quiet); font-size: 11px; }
-.account-posting-amount { text-align: right; font-family: var(--amount-font); }
-.account-posting-amount small { margin-top: 2px; }
-.account-transaction { width: 100%; border-radius: 0; background: transparent; color: inherit; text-align: start; }
-.account-transaction:focus-visible { outline: 2px solid var(--blue); outline-offset: -2px; }
 .account-flow-error { color: var(--coral); }
 </style>

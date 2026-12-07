@@ -27,15 +27,11 @@ const aliases: Record<string, string> = {
   "-": "−",
   "/": "÷",
 };
+export function acceptsNumericInput(event: KeyboardEvent) {
+  return !event.isComposing && event.keyCode !== 229 && !event.ctrlKey && !event.metaKey && !event.altKey;
+}
 export function numericKey(event: KeyboardEvent) {
-  if (
-    event.isComposing ||
-    event.keyCode === 229 ||
-    event.ctrlKey ||
-    event.metaKey ||
-    event.altKey
-  )
-    return;
+  if (!acceptsNumericInput(event)) return;
   return (
     aliases[event.key] ||
     (/^[0-9.+×−÷]$/.test(event.key) ? event.key : undefined)
