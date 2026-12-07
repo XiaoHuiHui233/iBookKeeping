@@ -2,6 +2,7 @@
 import { computed, ref } from "vue";
 import AccountBadge from "./AccountBadge.vue";
 import AccountPostingRow from "./AccountPostingRow.vue";
+import CreditScheduleDetails from "./CreditScheduleDetails.vue";
 import Icon from "./Icon.vue";
 import { describe } from "./currencyCatalog";
 import { bounds } from "./ledgerRange";
@@ -122,14 +123,9 @@ function postingView({event, delta, balance}: Posting) {
       <div v-if="account.subtype || account.note || account.accountDisplay || credit || repay" class="account-balance-meta">
         <p v-if="account.subtype">{{ account.subtype }} {{ account.accountDisplay?.bank }}</p>
         <p v-if="account.note">{{ account.note }}</p>
-        <p v-if="account.accountDisplay?.statementDay">账单日 {{ account.accountDisplay.statementDay }}</p>
-        <p v-if="account.accountDisplay?.reminderTime">提醒时间（仅记录） {{ account.accountDisplay.reminderTime }}</p>
-        <p v-if="account.accountDisplay?.repaymentDay">还款日期 {{ account.accountDisplay.repaymentDay }}</p>
+        <CreditScheduleDetails :account="account" :cycle="credit?.billingCycle" :money="money" />
         <p v-if="credit">欠款 {{ money(credit.debt) }} · {{ month }} 账单 {{ money(credit.statement) }}</p>
         <p v-if="credit?.available != null">可用额度 {{ money(credit.available) }}</p>
-        <p v-if="account.accountDisplay?.loanRate">利率 {{ account.accountDisplay.loanRate }}</p>
-        <p v-if="account.accountDisplay?.repaymentMethod">还款方式 {{ account.accountDisplay.repaymentMethod }}</p>
-        <p v-if="account.accountDisplay?.loanTerm">贷款期 {{ account.accountDisplay.loanTerm }}</p>
         <button v-if="repay" type="button" :disabled="blocked" @click="openEditor('repayment', $event)">本期还款</button>
       </div>
     </section>
@@ -169,14 +165,9 @@ function postingView({event, delta, balance}: Posting) {
     <strong>{{ display(account.balance, account.currency) }}</strong>
     <p v-if="account.subtype">{{ account.subtype }} {{ account.accountDisplay?.bank }}</p>
     <p v-if="account.note">{{ account.note }}</p>
-    <p v-if="account.accountDisplay?.statementDay">账单日 {{ account.accountDisplay.statementDay }}</p>
-    <p v-if="account.accountDisplay?.reminderTime">提醒时间（仅记录） {{ account.accountDisplay.reminderTime }}</p>
-    <p v-if="account.accountDisplay?.repaymentDay">还款日期 {{ account.accountDisplay.repaymentDay }}</p>
+    <CreditScheduleDetails :account="account" :cycle="credit?.billingCycle" :money="money" />
     <p v-if="compact && credit">欠款 {{ display(credit.debt, account.currency) }} · {{ month }} 账单 {{ display(credit.statement, account.currency) }}</p>
     <p v-if="credit?.available != null">可用额度 {{ display(credit.available, account.currency) }}</p>
-    <p v-if="account.accountDisplay?.loanRate">利率 {{ account.accountDisplay.loanRate }}</p>
-    <p v-if="account.accountDisplay?.repaymentMethod">还款方式 {{ account.accountDisplay.repaymentMethod }}</p>
-    <p v-if="account.accountDisplay?.loanTerm">贷款期 {{ account.accountDisplay.loanTerm }}</p>
     <button v-if="repay" @click="emit('repayment', $event.currentTarget)">本期还款</button>
     <button v-if="editable" @click="emit('edit')">编辑账户</button>
     <button @click="emit('adjust', $event.currentTarget)">调整余额</button>

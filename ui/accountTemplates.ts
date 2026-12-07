@@ -1,4 +1,5 @@
 import type { IconName } from "./iconTokens";
+import creditCatalog from "./creditAccountCatalog.json";
 
 const colors = {
   blue: "#337bc7",
@@ -81,23 +82,7 @@ export const accountGroups = [
     ["存折", "book", "red", "银行"],
     ["其他资产", "layers", "slate"],
   ]),
-  group("信用账户", "信贷", [
-    ["信用卡", "card", "blue"],
-    ["贷款", "bank", "orange"],
-    ["蚂蚁花呗", "shopping", "sky"],
-    ["京东白条", "receipt", "red"],
-    ["京东金条", "coins", "gold"],
-    ["借呗", "cash", "blue"],
-    ["微粒贷", "chat", "green"],
-    ["美团借钱", "cash", "gold"],
-    ["美团月付", "calendar", "orange"],
-    ["抖音放心借", "wallet", "slate"],
-    ["抖音月付", "calendar", "slate"],
-    ["微信分付", "chat", "green"],
-    ["备用金", "coins", "blue"],
-    ["亲情账户", "user", "rose"],
-    ["其他信用", "card", "violet"],
-  ]),
+  group("信用账户", "信贷", creditCatalog.presets as [string, IconName, keyof typeof colors][]),
   group("充值账户", "充值账户", [
     ["公交卡", "transit", "green", "交通卡"],
     ["饭卡", "food", "orange"],
@@ -144,8 +129,7 @@ const presets = new Map(accountGroups.flatMap(group => group.items.map(item => [
 const kindGroups = new Map<string, string>([...presets.values()].map(item => [item.kind, item.title]));
 const typeAliases = new Map([
   ["借记卡", "储蓄卡"], ["零钱通", "微信零钱通"],
-  ["贷记卡", "信用卡"], ["花呗", "蚂蚁花呗"],
-  ["房贷", "贷款"], ["公积金房贷", "贷款"],
+  ...(creditCatalog.aliases as [string, string][]),
   ["商城储值卡", "其他充值卡"], ["储值卡", "其他充值卡"],
   ["证券", "股票"], ["券商", "股票"],
 ]);
@@ -183,6 +167,13 @@ export function accountClassification(account: AccountType, mortgage = false) {
     defaultGroup !== "信用账户" && (imported || kind === "其他" || kind === "日常账户"))
     return { group: typedGroup, type };
   return { group: defaultGroup, type: subtype || kind };
+}
+
+export function creditProfile(account: AccountType, mortgage = false) {
+  const { group, type } = accountClassification(account, mortgage);
+  if (group !== "信用账户") return undefined;
+  if (mortgage) return "mortgage";
+  return (typeAliases.get(type) ?? type) === "贷款" ? "loan" : "revolving";
 }
 
 export function isPersonalLoanType(account: AccountType, mortgage = false) {

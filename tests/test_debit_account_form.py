@@ -36,6 +36,64 @@ def run():
         if "--browser" not in sys.argv:
             exercise_hidden_operations(get_user_model(), apply, RequestFactory(), api)
             exercise_unused_account_delete(get_user_model(), apply)
+            exercise_credit_configuration(get_user_model(), apply, RequestFactory(), api)
+
+
+def exercise_credit_configuration(users, apply, factory, api):
+    from ledger.attachments import backup, restore
+    from ledger.models import Command
+    from ledger.service import snapshot
+
+    user = users.objects.create(username="credit-configuration-fixture")
+    target = users.objects.create(username="credit-restore-fixture")
+    book = apply(user, "book", {"name": "Fixture"}, "book")["id"]
+    settings = dict(version=1, statementMode="monthEnd", repaymentMode="afterStatement",
+                    repaymentOffsetDays=3, statementIncludesDay=True, repaymentReminder=False, reminderTime="03:45")
+
+    def call(path, payload=None, login=user):
+        endpoint = "/api/v1/" + path
+        req = (factory.get(endpoint, {"book": book}) if payload is None else
+               factory.post(endpoint, payload, content_type="application/json"))
+        req.user = login
+        reply = api(req, path)
+        return reply.status_code, json.loads(reply.content)
+
+    create = dict(owner=user.pk, name="Fixture credit", book=book, date="2024-02-20", kind="信贷",
+                  subtype="信用卡", visible=False, included=False, accountDisplay=settings,
+                  currency="CNY", amount="-12.35", limit="76.65")
+    status, result = call("write", dict(action="account", key="create-credit", data=create))
+    assert status == 200, result
+    ident = result["id"]
+    before: dict[str, Any] = snapshot(user)
+    edit = dict(owner=user.pk, book=book, id=ident, editVersion=1, name=create["name"], note="",
+                included=False, limit="88", accountDisplay={**settings, "statementIncludesDay": False})
+    command = dict(action="editAccount", key="edit-credit", data=edit)
+    assert call("write", command, target)[0] == 400
+    command_count = Command.objects.filter(ledger__owner=user).count()
+    bad = {**command, "data": {**edit, "accountDisplay": {**settings, "repaymentOffsetDays": -1}}}
+    assert call("write", bad)[0] == 400
+    assert snapshot(user) == before and Command.objects.filter(ledger__owner=user).count() == command_count
+    status, result = call("write", command)
+    assert status == 200, result
+    assert call("write", command) == (status, result)
+    status, projected = call("state")
+    assert status == 200, projected
+    current = projected["accounts"][0]
+    assert current["visible"] is False and current["included"] is False and current["balance"] == -1235
+    assert current["accountDisplay"] == edit["accountDisplay"] and current["limit"] == 8800
+    status, credit = call("credit", dict(owner=user.pk, book=book, month="2024-02", asOf="2024-02-28"))
+    assert status == 200, credit
+    assert credit[str(ident)]["billingCycle"] == dict(start="2024-01-31", end="2024-02-28",
+                total=0, statementDate="2024-02-29", repaymentDate="2024-03-03")
+    assert credit[str(ident)]["available"] == 7565
+    assert snapshot(user)["events"] == before["events"]
+    archive = json.loads(json.dumps(backup(user)))
+    restore(target, archive)
+    assert snapshot(target) == snapshot(user)
+    assert call("write", {**command, "key": "clear-credit-limit", "data": {**edit, "limit": None}})[0] == 200
+    cleared: dict[str, Any] = snapshot(user)
+    assert "limit" not in cleared["accounts"][0] and cleared["events"] == before["events"]
+    print("Credit configuration: native create/edit/reload, scoped ownership, invalid command rollback, cycle and logical replay passed.")
 
 
 def exercise_hidden_operations(users, apply, factory, api):
@@ -195,7 +253,7 @@ def exercise(users, apply, factory, api):
     apply(user, "editAccount", edit, "edit")
     assert request("/api/v1/assetSummary", dict(book=book, currency="CNY"))["body"]["net"] == 0
     assert request("/api/v1/state")["body"]["events"] == state["events"]
-    for overrides in (dict(kind="信贷", subtype="信用卡"), dict(kind="钱包"), dict(subtype="其他"),
+    for overrides in (dict(kind="借入", subtype="借入"), dict(kind="钱包"), dict(subtype="其他"),
                       dict(accountDisplay=dict(version=1, selectable=True)),
                       dict(accountDisplay=dict(version=1, selectable=0))):
         response = request("/api/v1/write", dict(action="account", data=data | overrides, key="invalid"))

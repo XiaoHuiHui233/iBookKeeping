@@ -2,6 +2,7 @@
 
 from collections import defaultdict
 
+from .credit_accounts import billing_cycle, credit_profile
 from .service import lookup
 
 
@@ -52,9 +53,19 @@ def totals(state, ident):
     ), statements
 
 
-def summary(state, ident, month):
+def summary(state, ident, month, *, as_of=None):
     balance, days = totals(state, ident)
-    return {**balance, "statement": max(0, sum(n for day, n in days.items() if day.startswith(month)))}
+    result = {**balance, "statement": max(0, sum(n for day, n in days.items() if day.startswith(month)))}
+    account = lookup(state["accounts"], ident)
+    if as_of is not None and credit_profile(account, state.get("mortgages", ())) == "revolving":
+        cycle = billing_cycle(account.get("accountDisplay", {}), as_of)
+        if cycle:
+            # Retain the old calendar summary and the original ledger history.
+            start = cycle["start"]
+            assert start is not None
+            total = max(0, sum(n for day, n in days.items() if start <= day <= as_of))
+            result["billingCycle"] = {**cycle, "total": total}
+    return result
 
 
 def monthly_summaries(state, ident, months):

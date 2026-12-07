@@ -1,0 +1,20 @@
+{
+  "presets": [
+    ["信用卡", "card", "blue"],
+    ["贷款", "bank", "orange"],
+    ["蚂蚁花呗", "shopping", "sky"],
+    ["京东白条", "receipt", "red"],
+    ["京东金条", "coins", "gold"],
+    ["借呗", "cash", "blue"],
+    ["微粒贷", "chat", "green"],
+    ["美团借钱", "cash", "gold"],
+    ["美团月付", "calendar", "orange"],
+    ["抖音放心借", "wallet", "slate"],
+    ["抖音月付", "calendar", "slate"],
+    ["微信分付", "chat", "green"],
+    ["备用金", "coins", "blue"],
+    ["亲情账户", "user", "rose"],
+    ["其他信用", "card", "violet"]
+  ],
+  "aliases": [["贷记卡", "信用卡"], ["花呗", "蚂蚁花呗"], ["房贷", "贷款"], ["公积金房贷", "贷款"]]
+}

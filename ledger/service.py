@@ -270,27 +270,72 @@ def ordinary(s, action, p, *, retained_category=False, previous=None):
     return event(s, p, action, [[a["id"], n]] if a else [], income=n, **evidence)
 
 
-def apply_account_display(account, p):
+def apply_account_limit(account, value):
+    require(value is None or type(value) is str, "额度格式无效")
+    if value is None:
+        account.pop("limit", None)
+        return
+    amount = money(value, True, currency=account["currency"])
+    require(amount >= 0, "额度不能为负")
+    account["limit"] = amount
+
+
+def apply_account_display(account, p, mortgages=()):
     if "accountDisplay" not in p:
         return
     value = p["accountDisplay"]
     require(type(value) is dict and type(value.get("version")) is int and value["version"] == 1,
             "账户展示参数版本无效")
+    from .credit_accounts import credit_profile, iso_date, month_day
+
+    profile = credit_profile(account, mortgages)
     allowed = {"version"}
     if account["kind"] in ("借入", "借出"):
         allowed.add("icon")
-    if account.get("subtype") in ("信用卡", "储蓄卡"):
+    if account.get("subtype") in ("信用卡", "储蓄卡", "贷记卡"):
         allowed.add("bank")
-    if account["kind"] == "银行" and account.get("subtype") == "储蓄卡":
+    if (account["kind"] == "银行" and account.get("subtype") == "储蓄卡") or profile in ("revolving", "loan"):
         allowed.add("selectable")
-    if account["kind"] == "信贷":
+    if account["kind"] == "信贷":  # keep old command journals replayable
         allowed.update(("statementDay", "repaymentDay", "reminderTime"))
-    if account.get("subtype") == "贷款":
+    if account.get("subtype") == "贷款" or profile == "loan":
         allowed.update(("loanRate", "repaymentMethod", "loanTerm"))
+    if profile in ("revolving", "loan"):
+        allowed.update(("repaymentReminder", "reminderTime"))
+    if profile == "revolving":
+        allowed.update(("statementMode", "statementDay", "repaymentMode", "repaymentDay",
+                        "repaymentOffsetDays", "statementIncludesDay"))
+    if profile == "loan":
+        allowed.update(("loanPrincipal", "loanTotalPeriods", "loanPaidPeriods", "firstRepaymentDate"))
     require(value.keys() <= allowed, "账户展示参数无效")
+    statement_mode = value.get("statementMode", "fixed")
+    repayment_mode = value.get("repaymentMode", "fixed")
+    require(statement_mode in ("fixed", "monthEnd") and repayment_mode in ("fixed", "afterStatement"), "账单或还款模式无效")
+    require(statement_mode != "monthEnd" or "statementDay" not in value, "月末账单不能同时设置固定日")
+    if repayment_mode == "afterStatement":
+        require("repaymentDay" not in value and "repaymentOffsetDays" in value and
+                (statement_mode == "monthEnd" or "statementDay" in value), "按账单日还款须明确账单日及间隔")
+    else:
+        require("repaymentOffsetDays" not in value, "固定还款日不能同时设置间隔")
+    first = None
     for key, item in value.items():
         if key in ("statementDay", "repaymentDay"):
             require(type(item) is int and 1 <= item <= 31, "日期无效")
+        elif key in ("statementMode", "repaymentMode"):
+            continue  # checked together above
+        elif key in ("statementIncludesDay", "repaymentReminder"):
+            require(type(item) is bool, "开关值无效")
+        elif key == "repaymentOffsetDays":
+            require(type(item) is int and 0 <= item <= 366, "账单后间隔须在 0 至 366 天之间")
+        elif key == "loanPrincipal":
+            require(type(item) is str, "贷款本金格式无效")
+            money(item, currency=account["currency"])
+        elif key == "loanTotalPeriods":
+            require(type(item) is int and 1 <= item <= 600, "总期数须在 1 至 600 之间")
+        elif key == "loanPaidPeriods":
+            require(type(item) is int and 0 <= item <= 600, "已还期数无效")
+        elif key == "firstRepaymentDate":
+            first = iso_date(item)
         elif key == "selectable":
             require(item is False, "记账选择参数无效")
         elif key == "icon":
@@ -301,13 +346,19 @@ def apply_account_display(account, p):
                     and item[3:].isascii() and item[3:].isdigit() and int(item[3:]) < 60, "提醒时间无效")
         elif key != "version":
             require(isinstance(item, str) and item.strip() and len(item) <= 120, "账户资料无效")
+    count = value.get("loanTotalPeriods")
+    paid = value.get("loanPaidPeriods")
+    if paid is not None:
+        require(type(count) is int and type(paid) is int and paid <= count, "已还期数不能超过总期数")
+    if first and type(count) is int:
+        month_day(first, count - 1, first.day)  # validate the final supported calendar date
     account["accountDisplay"] = dict(value)
 
 
 def validate_account_edit(p):
     """A form edit can update metadata and an absolute balance in one receipt."""
     required = {"editVersion", "owner", "book", "id", "name", "note", "included"}
-    require(required <= p.keys() <= required | {"assetBook", "accountDisplay", "balanceAdjustment", "visible"}
+    require(required <= p.keys() <= required | {"assetBook", "accountDisplay", "balanceAdjustment", "visible", "limit"}
             and all(type(p[k]) is int for k in ("editVersion", "owner", "book", "id"))
             and p["editVersion"] == 1 and type(p["included"]) is bool
             and isinstance(p["name"], str) and 0 < len(p["name"].strip()) <= 120
@@ -418,7 +469,12 @@ def mutate(s, action, p, *, protected=(), native_opening=None, stamp=None, manua
                 require(isinstance(p["accountDisplay"], dict) and
                         p["accountDisplay"].get("bank") == a.get("accountDisplay", {}).get("bank"), "历史机构已锁定")
             edit_assignment(s, a, p)
-            apply_account_display(a, p)
+            mortgages = s.get("mortgages", ())
+            if "limit" in p:
+                from .credit_accounts import credit_profile
+                require(credit_profile(a, mortgages) == "revolving", "仅循环信用账户可修改总额度")
+                apply_account_limit(a, p["limit"])
+            apply_account_display(a, p, mortgages)
             archived = a["id"] in archived_account_ids(s, p["book"])
             if adjustment is not None:
                 require(not archived, "已归档账户不能调整余额")
@@ -433,7 +489,7 @@ def mutate(s, action, p, *, protected=(), native_opening=None, stamp=None, manua
         if "accountDisplay" in p:
             require(type(p.get("book")) is int, "账本无效")
             lookup(s["books"], p["book"])
-        apply_account_display(a, p)
+        apply_account_display(a, p, s.get("mortgages", ()))
         require(p["name"].strip(), "请填写名称")
         a.update(
             name=p["name"],

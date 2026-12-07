@@ -4,6 +4,19 @@ import { createRequire } from 'node:module';
 import { parse, compileScript } from '@vue/compiler-sfc';
 import { build } from 'esbuild';
 import { createRenderer, h, nextTick, reactive } from 'vue';
+import { nextCreditDates } from '../ui/creditSchedule.ts';
+
+const monthEnd = {statementMode: 'monthEnd', repaymentMode: 'afterStatement', repaymentOffsetDays: 2};
+assert.deepEqual(nextCreditDates(monthEnd, '2024-03-01', 'revolving'), {statement: 30, repayment: 1});
+assert.deepEqual(nextCreditDates(monthEnd, '2024-01-01', 'revolving'), {statement: 30, repayment: 1});
+assert.deepEqual(nextCreditDates({statementDay:31, repaymentDay:31}, '2025-02-28', 'revolving'), {statement: 0, repayment: 0});
+assert.deepEqual(nextCreditDates({...monthEnd, repaymentOffsetDays:0}, '2024-02-29', 'revolving'), {statement: 0, repayment: 0});
+const loan = {firstRepaymentDate:'2024-01-31', loanTotalPeriods:3, loanPaidPeriods:1};
+assert.equal(nextCreditDates(loan, '2024-02-28', 'loan').repayment, 1);
+assert.equal(nextCreditDates(loan, '2024-03-01', 'loan').repayment, 30);
+assert.equal(nextCreditDates(loan, '2024-04-01', 'loan').repayment, undefined);
+assert.equal(nextCreditDates({...loan, loanPaidPeriods:3}, '2024-02-05', 'loan').repayment, undefined);
+assert.equal(loan.loanPaidPeriods, 1, 'changing the calendar never records a payment');
 
 const snapshot = await build({
   stdin: {resolveDir: process.cwd(), contents: `
@@ -196,15 +209,21 @@ const subtitleCases = [
   ['信贷', '信用卡', {repaymentDay: 3}, ['[信用卡]', '今日还款']],
   ['信贷', '其他信用', {}, ['[其他信用]']],
   ['银行', '储蓄卡', {statementDay: 4, repaymentDay: 4}, ['储蓄卡']],
+  ['借入', undefined, {statementMode: 'monthEnd', repaymentMode: 'afterStatement', repaymentOffsetDays: 4,
+    repaymentReminder: false}, ['[其他信用]', '1天后还款'], true],
+  ['信贷', '贷款', {firstRepaymentDate: '2026-11-04', loanTotalPeriods: 2, loanPaidPeriods: 1}, ['[贷款]', '1天后还款']],
+  ['信贷', '贷款', {firstRepaymentDate: '2026-11-04', loanTotalPeriods: 2, loanPaidPeriods: 2,
+    repaymentDay: 5}, ['[贷款]']],
 ];
 for (const Component of [Visible, Hidden]) {
-  const rows = subtitleCases.map(([kind, subtype, accountDisplay], i) => ({
-    ...account(20 + i, `排版样例${i}`), kind, subtype, accountDisplay, included: i !== 0,
+  const rows = subtitleCases.map(([kind, subtype, accountDisplay, , legacyCredit], i) => ({
+    ...account(20 + i, `排版样例${i}`), kind, subtype, accountDisplay, legacyCredit,
+    included: i !== 0, visible: Component === Visible, balance: 0,
   }));
   const names = ['自定义账户组'];
   const props = {
     balance: () => 'CNY 1.00', subtotal: () => '¥1.00', money: () => '',
-    credit: {}, asOf: '2026-12-03', typeFor: a => a.subtype,
+    credit: {}, asOf: '2026-12-03', typeFor: a => a.legacyCredit ? '其他信用' : a.subtype,
     ...(Component === Visible ? {names, rows: new Map([[names[0], makeRows(rows.map(a => [a]))]])}
       : {accounts: rows, groups: [], order: names, groupFor: () => names[0], mortgages: []}),
   };

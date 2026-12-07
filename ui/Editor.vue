@@ -5,6 +5,8 @@ import CurrencyField from "./CurrencyField.vue";
 import RuleAmountSheet from "./RuleAmountSheet.vue";
 import RuleCurrencySheet from "./RuleCurrencySheet.vue";
 import AccountBadge from "./AccountBadge.vue";
+import AccountBalanceField from "./AccountBalanceField.vue";
+import CreditAccountFields from "./CreditAccountFields.vue";
 import { useFormSurface } from "./surfaces/useFormSurface";
 import AmountCalculator from "./AmountCalculator.vue";
 import { billClock, fractionDigits } from "./store";
@@ -16,7 +18,7 @@ import { phone } from "./appearance";
 import SavingForm from "./SavingForm.vue";
 import EntrySheet from "./EntrySheet.vue";
 import Icon from "./Icon.vue";
-import {accountType,loanIcons,bookAccounts,preferences} from "./assetPreferences";
+import {accountCreditProfile,accountType,loanIcons,bookAccounts,preferences} from "./assetPreferences";
 import catalogs from "./bankCatalogs.json";
 import { accountGroups } from "./accountTemplates";
 import { iconForPlan } from "./iconTokens";
@@ -162,7 +164,9 @@ if (editAccount) {
 const subtype = computed(() => editAccount ? props.seed.subtype : selected.value.name);
 const displayFields = reactive<Row>({...props.seed.accountDisplay});
 const debit = computed(() => f.kind === "银行" && subtype.value === "储蓄卡");
-const bankType = computed(() => debit.value || f.kind === "信贷" && subtype.value === "信用卡");
+const creditBank = computed(() => ["信用卡", "贷记卡"].includes(subtype.value) &&
+  accountCreditProfile(editAccount ? props.seed : {kind: f.kind, subtype: subtype.value}) === "revolving");
+const bankType = computed(() => debit.value || creditBank.value);
 const canChangeBank = computed(() => bankType.value && !(editAccount && props.seed.presentationLogo));
 const rawBank = computed(() => (bankType.value ? displayFields.bank : undefined) ||
   (editAccount && props.seed.importedBadge?.type === "bank" ? props.seed.importedBadge.label : ""));
@@ -171,14 +175,22 @@ const accountBadge = computed(() => ({
   accountDisplay: { ...displayFields, bank: bankType.value ? displayFields.bank : undefined },
 }));
 const archived = computed(() => editAccount && preferences(f.book).archivedAccounts?.includes(props.seed.id));
-const creditCreate = computed(() => createAccount && f.kind === "信贷");
-const loanKind = computed(() => ["借出", "借入"].includes(f.kind));
+const scheduleProfile = computed(() => {
+  const profile = accountCreditProfile(editAccount ? props.seed : {kind: f.kind, subtype: subtype.value});
+  return profile === "revolving" || profile === "loan" ? profile : undefined;
+});
+const creditCreate = computed(() => createAccount && !!scheduleProfile.value);
+const liabilityIcon = computed(() => ["借出", "借入"].includes(f.kind));
+const loanKind = computed(() => liabilityIcon.value && !scheduleProfile.value);
+const canSelectForPosting = computed(() => debit.value || !!scheduleProfile.value);
 // Wide asset lists and personal loan pages also use the form to hide/show an account.
 const showVisibility = computed(() => createAccount ? !debit.value : !phone.value || loanKind.value);
 const assigned = computed(() => { const prefs = preferences(f.book); return prefs.enabled && prefs.assignBook; });
 const openingDebt = ref("");
-const amountLabel = computed(() => creditCreate.value ? subtype.value === "贷款" ? "贷款金额" : "欠款" :
+const amountLabel = computed(() => scheduleProfile.value ? "当前欠款" :
   createAccount && loanKind.value ? f.kind + "金额" : "账户余额");
+const sheetLabel = computed(() => activeSheet.value === "limit" ? "总额度" : activeSheet.value === "principal" ? "本金" :
+  scheduleProfile.value ? "当前欠款" : "余额调整");
 type BalanceBasis = { balance: number; date: string; throughToday: boolean };
 function currentBalance(): BalanceBasis {
   const date = today();
@@ -200,16 +212,28 @@ const balanceBasis = ref(editAccount ? currentBalance() : undefined);
 const canAdjust = computed(() => !archived.value && !props.seed.placeholder &&
   !!balanceBasis.value && Number.isSafeInteger(balanceBasis.value.balance));
 const targetBalance = ref<{amount: string; time: string}>();
-const amountValue = computed(() => editAccount
-  ? targetBalance.value?.amount ?? (canAdjust.value ? balanceText(balanceBasis.value!.balance) : "")
-  : creditCreate.value ? openingDebt.value : String(f.amount ?? ""));
+function invertAmount(value: string) {
+  if (!Number(value)) return value.replace(/^[+-]/, "");
+  return value.startsWith("-") ? value.slice(1) : "-" + value.replace(/^\+/, "");
+}
+const amountValue = computed(() => {
+  if (!editAccount) return creditCreate.value ? openingDebt.value : String(f.amount ?? "");
+  const amount = targetBalance.value?.amount ?? (canAdjust.value ? balanceText(balanceBasis.value!.balance) : "");
+  return scheduleProfile.value ? invertAmount(amount) : amount;
+});
+const originalLimit = computed(() => editAccount && Number.isSafeInteger(props.seed.limit) ? balanceText(props.seed.limit) : "");
+const limitDraft = ref<string>();
+const creditAmount = computed(() => scheduleProfile.value === "loan" ? displayFields.loanPrincipal ?? "" : limitDraft.value ?? originalLimit.value);
 function confirmAmount(value: string) {
+  if (activeSheet.value === "limit") { limitDraft.value = value; return; }
+  if (activeSheet.value === "principal") { displayFields.loanPrincipal = value; return; }
   if (!editAccount) {
     if (creditCreate.value) openingDebt.value = value;
     else f.amount = value;
     return;
   }
   if (!canAdjust.value || !value) return;
+  if (scheduleProfile.value) value = invertAmount(value);
   targetBalance.value = Number(value.replace(".", "")) === balanceBasis.value!.balance ? undefined : {
     amount: value,
     time: new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Shanghai", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(new Date()),
@@ -217,14 +241,14 @@ function confirmAmount(value: string) {
   error.value = "";
 }
 watch(targetBalance, () => { key.value = randomUUID(); }, {flush:"sync"});
-watch([displayFields, openingDebt], () => { key.value = randomUUID(); }, {deep:true, flush:"sync"});
+watch([displayFields, openingDebt, limitDraft], () => { key.value = randomUUID(); }, {deep:true, flush:"sync"});
 let pickerScroll = 0;
 const directory = ref(false);
 const search = ref("");
 const bankIndex = ref(-1);
 let bankScroll = 0;
 let defaultName = selected.value.name;
-const groups = computed(() => subtype.value === "信用卡" ? catalogs.credit : catalogs.savings);
+const groups = computed(() => creditBank.value ? catalogs.credit : catalogs.savings);
 const filteredBanks = computed(() => {
   const query = search.value.trim().toLowerCase();
   let position = 0;
@@ -242,7 +266,7 @@ const changingType = ref(false);
 const changingBank = ref(false);
 const bankButton = ref<HTMLButtonElement>();
 const fieldDialog = ref<HTMLDialogElement>();
-type AccountField = "note" | "amount" | "currency";
+type AccountField = "note" | "amount" | "currency" | "limit" | "principal";
 const activeSheet = ref<Exclude<AccountField, "note">>();
 const pointerSheet = ref(false);
 const draft = ref("");
@@ -266,7 +290,7 @@ function validAmount(value: string, code: string) {
     && (fractionDigits(code) !== 0 || Number.isInteger(Number(value)));
 }
 function currencyError(code: string) {
-  if (!amountValue.value || validAmount(amountValue.value, code)) return "";
+  if ([amountValue.value, scheduleProfile.value && creditAmount.value].every(value => !value || validAmount(value, code))) return "";
   return fractionDigits(code) ? "金额格式无效，最多两位小数" : code + " 金额须为整数";
 }
 function confirmNote() {
@@ -408,15 +432,22 @@ onBeforeUnmount(() => {
   if (!scopedAsset) nextTick(() => origin?.focus());
 });
 function accountDisplayPayload() {
-  const fields: Row = { version: 1 };
+  // Leave legacy fields that no longer have a UI (e.g. a loan's old
+  // fixed repayment day) intact. They don't drive the new schedules.
+  const fields: Row = editAccount ? {version: 1, ...props.seed.accountDisplay} : {version: 1};
   const keys = [];
-  if (loanKind.value) keys.push("icon");
-  if (["储蓄卡", "信用卡"].includes(subtype.value)) keys.push("bank");
-  if (debit.value && displayFields.selectable === false) fields.selectable = false;
-  if (f.kind === "信贷") keys.push("statementDay", "repaymentDay", "reminderTime");
-  if (subtype.value === "贷款") keys.push("loanRate", "repaymentMethod", "loanTerm");
-  for (const field of keys)
-    if (displayFields[field] != null && displayFields[field] !== "") fields[field] = displayFields[field];
+  if (liabilityIcon.value) keys.push("icon");
+  if (bankType.value) keys.push("bank");
+  if (canSelectForPosting.value) keys.push("selectable");
+  if (scheduleProfile.value) keys.push("repaymentReminder", "reminderTime");
+  if (scheduleProfile.value === "revolving") keys.push("statementMode", "statementDay", "repaymentMode",
+    "repaymentDay", "repaymentOffsetDays", "statementIncludesDay");
+  if (scheduleProfile.value === "loan") keys.push("loanPrincipal", "loanRate", "repaymentMethod", "loanTerm",
+    "loanTotalPeriods", "loanPaidPeriods", "firstRepaymentDate");
+  for (const key of keys) {
+    if (displayFields[key] != null && displayFields[key] !== "") fields[key] = displayFields[key];
+    else delete fields[key];
+  }
   return fields;
 }
 function accountEditData() {
@@ -427,6 +458,9 @@ function accountEditData() {
   const original = props.seed.accountDisplay ?? {version: 1};
   // Keep untouched versioned presentation data out of a name/notes-only write.
   if (Object.keys(displayFields).some(key => displayFields[key] !== original[key])) data.accountDisplay = accountDisplayPayload();
+  if (scheduleProfile.value === "revolving" && limitDraft.value !== undefined &&
+      (Boolean(limitDraft.value) !== Boolean(originalLimit.value) || Number(limitDraft.value) !== Number(originalLimit.value)))
+    data.limit = limitDraft.value || null;
   if (targetBalance.value) {
     const basis = balanceBasis.value;
     if (!canAdjust.value || !basis) throw Error("当前账户不能调整余额");
@@ -455,9 +489,11 @@ async function submit() {
     const data = editAccount ? accountEditData() : { ...f, owner:props.owner } as Row;
     if (createAccount) {
       data.subtype = subtype.value;
-      if (creditCreate.value) data.amount = openingDebt.value.startsWith("-") ? openingDebt.value.slice(1) : openingDebt.value ? "-" + openingDebt.value : "0";
+      if (creditCreate.value) data.amount = invertAmount(openingDebt.value || "0");
       else if (!data.amount && !debit.value) throw Error("请填写" + amountLabel.value);
       else if (!data.amount) delete data.amount;
+      if (scheduleProfile.value === "revolving" && limitDraft.value) data.limit = limitDraft.value;
+      else delete data.limit;
       const fields = accountDisplayPayload();
       if (Object.keys(fields).length > 1 || props.seed.accountDisplay) data.accountDisplay = fields;
     }
@@ -573,8 +609,8 @@ async function submit() {
           </div>
         </template>
         <template v-else-if="accountEditor">
-          <form id="ledger-editor-form" class="account-form" :class="{ 'debit-form': debit }" :inert="saving" @submit.prevent="submit">
-            <section>
+          <form id="ledger-editor-form" class="account-form" :class="{ 'debit-form': debit, 'credit-form': scheduleProfile }" :inert="saving" @submit.prevent="submit">
+            <section class="account-basics">
               <div class="account-form-identity">
                 <button v-if="canChangeBank" ref="bankButton" type="button" @click="changeBank">
                   <AccountBadge :account="accountBadge"/><span>{{ rawBank || '选择机构' }}</span>
@@ -590,43 +626,40 @@ async function submit() {
               <label><span>账户名称</span><input v-model="f.name" aria-label="名称" :placeholder="createAccount && debit && rawBank ? `如：${rawBank}储蓄卡 6688` : '请输入账户名称'" required pattern=".*\S.*" maxlength="120"></label>
               <button type="button" @click="openField('note', $event)">账户备注<span class="tail" :class="{ muted: !f.note }">{{ f.note || '点击填写备注（可不填）' }}</span></button>
             </section>
+            <CreditAccountFields v-if="scheduleProfile" :profile="scheduleProfile" :fields="displayFields" :amount="creditAmount"
+              @amount="openField(scheduleProfile === 'loan' ? 'principal' : 'limit', $event)">
+              <template #balance><AccountBalanceField :label="amountLabel" :value="amountValue" :archived="!!archived"
+                :blocked="editAccount && !canAdjust" @open="openField('amount', $event)" /></template>
+            </CreditAccountFields>
             <section>
-              <button v-if="!editAccount || canAdjust" type="button" @click="openField('amount', $event)">{{ amountLabel }}<span class="tail arrow" :class="{ muted: !amountValue }">{{ amountValue || `请输入${amountLabel}` }}</span></button>
-              <div v-else>{{ amountLabel }}<span class="tail">{{ archived ? '已归档，不能调整' : '当前余额不可调整' }}</span></div>
+              <AccountBalanceField v-if="!scheduleProfile" :label="amountLabel" :value="amountValue" :archived="!!archived"
+                :blocked="editAccount && !canAdjust" @open="openField('amount', $event)" />
               <button v-if="createAccount" type="button" @click="openField('currency', $event)">账户币种<span class="tail arrow">{{ describe(f.currency).name }} ({{ f.currency }})</span></button>
               <div v-else aria-label="账户币种">账户币种<span class="tail">{{ describe(f.currency).name }} ({{ f.currency }})<small> · 已锁定</small></span></div>
               <label>计入总资产<input type="checkbox" role="switch" v-model="f.included"></label>
             </section>
-            <section v-if="debit"><label>记账时可被选择<input type="checkbox" role="switch" :disabled="archived"
+            <section v-if="canSelectForPosting"><label>记账时可被选择<input type="checkbox" role="switch" aria-label="记账时可被选择" :disabled="archived"
               :checked="!archived && displayFields.selectable !== false"
               @change="displayFields.selectable = ($event.target as HTMLInputElement).checked ? undefined : false"></label></section>
-            <section v-if="assigned || loanKind || f.kind === '信贷' || showVisibility">
-              <label v-if="loanKind">图标<select v-model="displayFields.icon" aria-label="图标">
+            <section v-if="assigned || liabilityIcon || showVisibility || createAccount && !debit">
+              <label v-if="liabilityIcon">图标<select v-model="displayFields.icon" aria-label="图标">
                 <option :value="undefined">默认</option><option v-for="(label,key) in loanIcons" :key="key" :value="key">{{ label }}</option>
               </select></label>
-              <label v-if="f.kind === '信贷' && createAccount">信用额度<input v-model="f.limit" inputmode="decimal" /><AmountCalculator v-model="f.limit"/></label>
-              <div v-else-if="f.kind === '信贷' && Number.isFinite(f.limit)">信用额度<span class="tail">{{ fmt(f.limit, f.currency) }}<small> · 已锁定</small></span></div>
-              <template v-if="f.kind === '信贷'">
-                <template v-if="subtype === '贷款'">
-                  <label>利率<input v-model.trim="displayFields.loanRate" maxlength="120" /></label>
-                  <label>还款方式<input v-model.trim="displayFields.repaymentMethod" maxlength="120" /></label>
-                  <label>贷款期<input v-model.trim="displayFields.loanTerm" maxlength="120" /></label>
-                </template>
-                <label v-else>账单日<input v-model.number="displayFields.statementDay" type="number" min="1" max="31" /></label>
-                <label>还款日期<input v-model.number="displayFields.repaymentDay" type="number" min="1" max="31" /></label>
-                <label>提醒时间（仅记录）<input type="time" v-model="displayFields.reminderTime" /></label>
-              </template>
+
               <label v-if="assigned">归属账本<select v-model="f.assetBook" aria-label="归属账本"><option :value="null">所有账本</option><option v-for="b in selectableBooks.filter(b => createAccount || b.id === f.book)" :key="b.id" :value="b.id">{{ b.name }}</option></select></label>
               <label v-if="createAccount && !debit">期初日期<input type="date" v-model="f.date" required /></label>
               <label v-if="showVisibility">显示账户<input type="checkbox" role="switch" :disabled="archived" v-model="f.visible" /></label>
             </section>
             <p v-if="error" role="alert">{{ error }}</p>
           </form>
-          <RuleAmountSheet v-if="activeSheet === 'amount'" class="debit-field-sheet"
+          <RuleAmountSheet v-if="activeSheet && activeSheet !== 'currency'" class="debit-field-sheet"
             :class="{ 'debit-pointer-sheet': pointerSheet }" @keydown.capture="pointerSheet = false"
-            title="余额调整" :hint="editAccount ? '输入调整后的余额，保存账户后生效' : '请输入金额'"
-            :value="amountValue" :digits="fractionDigits(f.currency)"
-            signed allow-zero :opening-balance="!editAccount" @confirm="confirmAmount" @close="closeSheet" />
+            :title="sheetLabel" :hint="activeSheet === 'amount' && editAccount
+              ? `输入调整后的${amountLabel}，保存账户后生效` : '保存账户后生效'"
+            :value="activeSheet === 'amount' ? amountValue : creditAmount" :digits="fractionDigits(f.currency)"
+            :signed="activeSheet === 'amount'" :allow-zero="activeSheet !== 'principal'"
+            :allow-empty="activeSheet !== 'amount'" :opening-balance="activeSheet === 'amount' && !editAccount"
+            @confirm="confirmAmount" @close="closeSheet" />
           <RuleCurrencySheet v-if="activeSheet === 'currency'"
             :value="f.currency" :locked="false" :owner="owner" :validate="currencyError"
             @confirm="f.currency = $event" @close="closeSheet" />
@@ -1047,27 +1080,30 @@ async function submit() {
 .account-form-page .circle {width:44px;height:44px;background:light-dark(var(--cell),#2f2f2f)}
 .account-form-page .circle.confirm {background:#0391fe;color:white}
 .account-form {display:grid;gap:15px}
-.account-form section {background:light-dark(var(--card),#1c1c1c);border-radius:26px;overflow:hidden;padding:0 0 0 20px;margin:0}
+.account-form :deep(section),.credit-form .account-basics > * {background:light-dark(var(--card),#1c1c1c);border-radius:26px;overflow:hidden;padding:0 0 0 20px;margin:0}
 .account-form section:first-child {padding-bottom:1px}
-.account-form section > * {
+.account-form :deep(section > *) {
   box-sizing:border-box; display:flex;align-items:center;gap:10px;width:100%;height:55px;
   padding:0 18px 0 0;margin:0;background:transparent;border:0;border-radius:0;
   color:inherit;font:inherit;text-align:left;white-space:nowrap;
 }
-.account-form section > * + * {border-top:1px solid light-dark(var(--line),#2b2b2b)}
+.account-form :deep(section > * + *) {border-top:1px solid light-dark(var(--line),#2b2b2b)}
 .account-form section > .account-form-identity {height:64px}
-.account-form .tail,.account-form input:not([type]) {margin-left:auto;min-width:0;text-overflow:ellipsis;overflow:hidden;font-size:15px}
-.account-form .tail:not(.arrow) {padding-right:2px}
-.account-form .muted,.account-form input::placeholder {color:light-dark(var(--muted),#4e4e4e);opacity:1}
-.account-form input:not([type]) {margin-block:0;font-size:14px;width:0;flex:1;text-align:right;background:transparent;border:0;padding:0 2px;color:inherit}
-.account-form .tail.muted:not(.arrow) {
+.credit-form .account-basics {display:contents}
+.credit-form .account-basics > * {padding:0 18px 0 20px;border:0;border-radius:26px;background:light-dark(var(--card),#1c1c1c)}
+.credit-form .account-basics > .account-form-identity {padding-right:0}
+.account-form :deep(.tail),.account-form :deep(input:not([type])) {margin-left:auto;min-width:0;text-overflow:ellipsis;overflow:hidden;font-size:15px}
+.account-form :deep(.tail:not(.arrow)) {padding-right:2px}
+.account-form :deep(.muted),.account-form :deep(input::placeholder) {color:light-dark(var(--muted),#4e4e4e);opacity:1}
+.account-form :deep(input:not([type])) {margin-block:0;font-size:14px;width:0;flex:1;text-align:right;background:transparent;border:0;padding:0 2px;color:inherit}
+.account-form :deep(.tail.muted:not(.arrow)) {
   /* Allow the closing full-width parenthesis to hang at the text edge. */
   margin-right:-7px;letter-spacing:-.4px;transform:translateY(1px)
 }
-.account-form button:has(.arrow) {padding-right:16px}
-.account-form .tail.muted,.account-form input::placeholder {font-size:14px}
-.account-form input:not([type]):focus {font-size:16px}
-.account-form .arrow::after {content:"";display:inline-block;width:8px;height:8px;border:solid #666;border-width:2px 2px 0 0;transform:rotate(45deg);margin:0 1px 1px 4px}
+.account-form :deep(button:has(.arrow)) {padding-right:16px}
+.account-form :deep(.tail.muted),.account-form :deep(input::placeholder) {font-size:14px}
+.account-form :deep(input:not([type]):focus) {font-size:16px}
+.account-form :deep(.arrow::after) {content:"";display:inline-block;width:8px;height:8px;border:solid #666;border-width:2px 2px 0 0;transform:rotate(45deg);margin:0 1px 1px 4px}
 .account-form-page h2 {font-weight:500}
 .account-form .account-form-identity {padding:0;gap:0}
 .account-form-identity > * {display:flex;align-items:center;height:100%;gap:10px;border:0;border-radius:0;padding:0;background:transparent;color:inherit;font:inherit}
@@ -1077,13 +1113,18 @@ async function submit() {
 .account-form .locked-tail {flex-shrink:0}
 .account-form small {font-size:11px;color:var(--muted)}
 .account-form-identity .tail {flex-shrink:0}
-.account-form :is(select,input[type=number],input[type=date],input[type=time]) {margin-left:auto;min-width:0;max-width:65%}
-.account-form input[type=checkbox]:disabled {opacity:.5}
+.account-form :deep(:is(select,input[type=number],input[type=date],input[type=time])) {margin-left:auto;min-width:0;max-width:65%}
+.account-form :deep(input[type=checkbox]:disabled) {opacity:.5}
 .account-form [role=alert] {margin:0;color:var(--coral);white-space:normal}
-.account-form input[type=checkbox] {appearance:none;position:relative;flex:none;margin:0 0 0 auto;padding:0;width:63px;height:28px;border:none;border-radius:20px;background:#666}
-.account-form input[type=checkbox]:checked {background:#2fd058}
-.account-form input[type=checkbox]::after {content:"";position:absolute;top:2px;left:2px;width:36px;height:24px;background:white;border-radius:16px}
-.account-form input[type=checkbox]:checked::after {left:25px}
+.account-form :deep(input[type=checkbox]) {appearance:none;position:relative;flex:none;margin:0 0 0 auto;padding:0;width:63px;height:28px;border:none;border-radius:20px;background:#666}
+.account-form :deep(input[type=checkbox]:checked) {background:#2fd058}
+.account-form :deep(input[type=checkbox]::after) {content:"";position:absolute;top:2px;left:2px;width:36px;height:24px;background:white;border-radius:16px}
+.account-form :deep(input[type=checkbox]:checked::after) {left:25px}
+.credit-form :deep(:is(select,input[type=number],input[type=date],input[type=time])) {
+  background:transparent;border:0;color:inherit;font:inherit;text-align:right;
+}
+.credit-form :deep(.long-setting) {white-space:normal}
+.credit-form :deep(.account-field-note) {height:auto;min-height:38px;color:var(--muted);font-size:.8rem;white-space:normal}
 .account-note-dialog {max-width:min(90vw,360px);border:none;border-radius:18px;background:var(--card);color:inherit;padding:20px}
 .account-note-dialog label {display:grid;gap:8px;margin-bottom:12px}
 .account-note-dialog :is(input,select,textarea) {font:inherit;width:100%;min-width:0}

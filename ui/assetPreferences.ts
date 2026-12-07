@@ -1,5 +1,6 @@
 import { computed } from "vue";
-import { accountClassification, accountGroups, isPersonalLoanType } from "./accountTemplates";
+import { accountClassification, accountGroups, creditProfile, isPersonalLoanType } from "./accountTemplates";
+import { nextCreditDates } from "./creditSchedule";
 import { iconForAccount } from "./iconTokens";
 import { s, type Row } from "./store";
 
@@ -46,19 +47,16 @@ export function assetRowExclusion(members: Row[]) {
 export function assetRowTypeLabel(account: Row, type: string) {
   return accountGroup(account) === "信用账户" ? `[${type}]` : type;
 }
-// Only configured schedule days are hints, independent of balances and bill month.
+export function accountCreditProfile(account: Row) {
+  return creditProfile(account, mortgageLiabilities.value.has(account.id));
+}
+
+// Calendar hints are independent of balances, visibility and notification settings.
 export function assetRowScheduleHint(account: Row, asOf: string) {
-  if (accountGroup(account) !== "信用账户") return "";
-  const date = new Date(`${asOf}T00:00:00Z`);
-  const y = date.getUTCFullYear(), m = date.getUTCMonth();
-  function daysUntil(day: unknown) {
-    if (typeof day !== "number" || !Number.isInteger(day) || day < 1 || day > 31) return Infinity;
-    const at = (month: number) => Date.UTC(y, month, Math.min(day, new Date(Date.UTC(y, month + 1, 0)).getUTCDate()));
-    const thisMonth = at(m);
-    return ((thisMonth < +date ? at(m + 1) : thisMonth) - +date) / 86_400_000;
-  }
-  const statement = daysUntil(account.accountDisplay?.statementDay);
-  const repayment = daysUntil(account.accountDisplay?.repaymentDay);
+  const profile = accountCreditProfile(account);
+  if (profile !== "revolving" && profile !== "loan") return "";
+  const dates = nextCreditDates(account.accountDisplay ?? {}, asOf, profile);
+  const statement = dates.statement ?? Infinity, repayment = dates.repayment ?? Infinity;
   const nearest = Math.min(statement, repayment);
   if (!Number.isFinite(nearest)) return "";
   const label = statement === repayment ? "出账／还款" : nearest === statement ? "出账" : "还款";
@@ -105,9 +103,10 @@ function accountInBook(book: number, account: Row) {
 
 // Hiding affects discovery; it does not invalidate an explicitly selected account.
 export function canPostToAccount(book: number, account: Row | undefined) {
-  return !!account && accountInBook(book, account) &&
-    !s.settings.assetBooks?.[book]?.archivedAccounts?.includes(account.id) &&
-    !(account.kind === "银行" && account.subtype === "储蓄卡" && account.accountDisplay?.selectable === false);
+  if (!account || !accountInBook(book, account) || s.settings.assetBooks?.[book]?.archivedAccounts?.includes(account.id)) return false;
+  if (account.accountDisplay?.selectable !== false) return true;
+  const profile = accountCreditProfile(account);
+  return !(profile === "revolving" || profile === "loan" || account.kind === "银行" && account.subtype === "储蓄卡");
 }
 
 export function postingAccount(book: number, id: number | null | undefined) {

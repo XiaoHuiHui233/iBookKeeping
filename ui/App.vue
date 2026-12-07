@@ -672,7 +672,7 @@ watch([() => s.events, month, assetSummaryRoute, currency, user, profileId, book
   try {
     const [result, limits] = await Promise.all([
       api("assetSummary", { currency: currency.value, book:book.value,owner:profileId.value }),
-      api("credit", { month: month.value, book:book.value,owner:profileId.value }),
+      api("credit", { month: month.value, book: book.value, owner: profileId.value, asOf: today() }),
     ]);
     if (!current) return;
     valuation.value = result;
@@ -2589,8 +2589,13 @@ window.addEventListener("keydown", (e) => {
                   {{ credit[a.id].available === null ? "未设置" : display(credit[a.id].available,a.currency) }}</small>
               </template>
             </template>
-            <template #figures>
-              <span v-if="members.length > 1" class="asset-row-balance">{{ assetRowBalance(members) }}</span>
+            <template #figures="{scheduleFor}">
+              <div v-if="members.length > 1">
+                <span class="asset-row-balance">{{ assetRowBalance(members) }}</span>
+                <small v-for="member in members.filter(scheduleFor)" :key="member.id" class="asset-row-hint">
+                  {{ member.currency }} {{ scheduleFor(member) }}
+                </small>
+              </div>
               <template v-else>
                 <button class="account-edit" :aria-label="'编辑' + a.name" @click="open('editAccount', { ...a })"><Icon name="edit" :size="16" /></button>
                 <button @click="tablet ? accountId=a.id : open('adjust', { account: a.id, assetScope:true })">

@@ -11,8 +11,12 @@ def settings_for(s, book):
 
 
 def opted_out(account):
-    return (account.get("kind") == "银行" and account.get("subtype") == "储蓄卡"
-            and account.get("accountDisplay", {}).get("selectable") is False)
+    from .credit_accounts import credit_profile
+
+    return account.get("accountDisplay", {}).get("selectable") is False and (
+        account.get("kind") == "银行" and account.get("subtype") == "储蓄卡"
+        or credit_profile(account) in ("revolving", "loan")
+    )
 
 
 def archived_account_ids(s, book):

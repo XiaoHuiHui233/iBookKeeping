@@ -43,7 +43,7 @@ def market(day):
     return "marketRates", {"date": day, "rates": {"EUR": "1", "USD": "5", "CNY": "10", "GBP": "2"}}
 
 
-def replay(commands):
+def replay(commands) -> dict[str, Any]:
     state = service.initial()
     for action, data in commands:
         service.mutate(state, action, deepcopy(data))
@@ -142,6 +142,76 @@ class ReferenceTest(unittest.TestCase):
         for value in (0, 32, True, "4"):
             with self.assertRaises(ValueError):
                 replay([book, (create[0], {**create[1], "accountDisplay": {**fields, "statementDay": value}})])
+
+    def test_legacy_credit_configuration_replays_without_new_postings(self):
+        base = [("book", {"name": "Fixture book"}),
+                ("account", {"book": 1, "date": DAY, "kind": "借入", "name": "Fixture", "amount": "-20"})]
+        state = replay(base)
+        account = state["accounts"][0]
+        account["legacyCredit"] = True
+        fields = {"version": 1, "statementMode": "monthEnd", "repaymentMode": "afterStatement",
+                  "repaymentOffsetDays": 13, "statementIncludesDay": False, "repaymentReminder": False,
+                  "reminderTime": "06:40", "selectable": False}
+        command = json.loads(json.dumps(dict(editVersion=1, owner=7, book=1, id=account["id"],
+                                               name=account["name"], note="", included=True,
+                                               limit="45.27", accountDisplay=fields)))
+        state["accounts"][0]["visible"] = False
+        before = deepcopy(state)
+        for candidate in (state, deepcopy(state)):
+            saved = service.mutate(candidate, "editAccount", deepcopy(command))
+            self.assertEqual(saved, {**before["accounts"][0], "limit": 4527, "accountDisplay": fields})
+            self.assertEqual(candidate["events"], before["events"])
+        for bad in ({"repaymentOffsetDays": True}, {"statementDay": 7}, {"repaymentDay": 27},
+                    {"statementIncludesDay": 0}, {"reminderTime": "24:00"}):
+            data = {**command, "accountDisplay": {**fields, **bad}}
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                service.mutate(deepcopy(before), "editAccount", data)
+        unmarked = deepcopy(before)
+        del unmarked["accounts"][0]["legacyCredit"]
+        with self.assertRaises(ValueError):
+            service.mutate(unmarked, "editAccount", command)
+        from ledger.asset_preferences import validate_selection
+        with self.assertRaisesRegex(ValueError, "不可用于记账"):
+            validate_selection(state, "expense", {"book": 1, "account": account["id"]})
+
+    def test_loan_settings_are_metadata_not_repayments(self):
+        loan = {"kind": "信贷", "subtype": "贷款", "book": 1, "date": DAY, "name": "Fixture plan",
+                "currency": "CNY", "amount": "-10"}
+        base = [("book", {"name": "Fixture book"}), ("account", loan)]
+        state = replay(base)
+        ident = state["accounts"][0]["id"]
+        config = {"version": 1, "loanPrincipal": "527.30", "loanRate": "2.74", "repaymentMethod": "等额本金",
+                  "loanTotalPeriods": 15, "loanPaidPeriods": 4, "firstRepaymentDate": "2024-01-31"}
+        command = ("editAccount", {"editVersion": 1, "owner": 7, "book": 1, "id": ident,
+                    "name": loan["name"], "note": "", "included": True, "accountDisplay": config})
+        reloaded = replay(json.loads(json.dumps([*base, command])))
+        self.assertEqual(reloaded["accounts"][0]["accountDisplay"], config)
+        self.assertEqual(reloaded["events"], state["events"])
+        for key, invalid in (("loanPaidPeriods", 16), ("loanTotalPeriods", True),
+                             ("firstRepaymentDate", "2025-02-29"), ("loanPrincipal", "-1"),
+                             ("statementMode", "monthEnd")):
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                replay([*base, (command[0], {**command[1], "accountDisplay": {**config, key: invalid}})])
+
+    def test_configured_billing_period_keeps_calendar_history(self):
+        from ledger.credit import summary
+        config = {"version": 1, "statementMode": "monthEnd", "repaymentMode": "afterStatement",
+                  "repaymentOffsetDays": 2, "statementIncludesDay": False}
+        state = {"accounts": [{"id": 2, "kind": "信贷", "subtype": "信用卡", "balance": -83,
+                             "accountDisplay": config}], "events": [], "installments": []}
+        for day, value in (("2024-02-28", -28), ("2024-02-29", -29), ("2024-03-01", -26)):
+            state["events"].append({"id": len(state["events"]) + 10, "date": day, "kind": "expense", "postings": [[2, value]]})
+        before = deepcopy(state)
+        feb = summary(state, 2, "2024-02", as_of="2024-02-28")
+        self.assertEqual(feb["statement"], 57)  # original calendar-month history
+        self.assertEqual(feb["billingCycle"], {"start": "2024-01-31", "end": "2024-02-28",
+                                               "statementDate": "2024-02-29", "repaymentDate": "2024-03-02", "total": 28})
+        mar = summary(state, 2, "2024-02", as_of="2024-02-29")["billingCycle"]
+        self.assertEqual((mar["start"], mar["end"], mar["total"]), ("2024-02-29", "2024-03-30", 29))
+        self.assertEqual(before, state)
+        config["statementIncludesDay"] = True
+        feb = summary(state, 2, "2024-02", as_of="2024-02-29")["billingCycle"]
+        self.assertEqual((feb["start"], feb["end"], feb["total"]), ("2024-02-01", "2024-02-29", 57))
 
     def test_account_display_logical_backup_and_owner(self):
         source, target = Mock(pk=7), Mock(pk=9)

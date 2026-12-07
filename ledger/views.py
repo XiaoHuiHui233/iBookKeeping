@@ -108,16 +108,22 @@ def api(request, path):
             )
         if path == "credit":
             from .credit import summary
+            from .credit_accounts import credit_profile, iso_date
 
+            as_of = p.get("asOf")
+            if as_of is not None:
+                # Reject malformed dates even on an empty ledger. Exclude the
+                # endpoints that have no preceding/following billing month.
+                require(2 <= iso_date(as_of).year <= 9997, "账单日期无效")
             state = snapshot(user)
             if "book" in p:
                 from .asset_preferences import book_state
                 state = book_state(state, p["book"])
             return JsonResponse(
                 {
-                    str(a["id"]): summary(state, a["id"], p["month"])
+                    str(a["id"]): summary(state, a["id"], p["month"], as_of=as_of)
                     for a in state["accounts"]
-                    if a["kind"] == "信贷"
+                    if a["kind"] == "信贷" or credit_profile(a, state.get("mortgages", ())) == "revolving"
                 }
             )
         if path == "report":
