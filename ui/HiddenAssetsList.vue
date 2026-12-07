@@ -112,7 +112,7 @@ function nextHint(a: Row) {
               <span class="hidden-asset-identity">
                 <span class="hidden-asset-title">
                   <strong class="hidden-asset-name" :title="members[0].name">{{ members[0].name }}</strong>
-                  <span class="asset-row-excluded" v-if="members.every(a => a.included === false)">不计入</span>
+                  <span class="asset-row-excluded" v-if="members.every(a => a.included === false)" title="不计入总资产">不计入</span>
                 </span>
                 <span class="hidden-asset-meta">
                   <span>{{ typeFor(members[0]) }}</span>
@@ -128,6 +128,8 @@ function nextHint(a: Row) {
                   :aria-label="`${member.name} ${member.currency}详情`"
                   @click="activate(() => { currencyPrompt = undefined; emit('open', member, $event.currentTarget); })">
                   {{ member.currency }} ›
+                  <span v-if="member.included === false && members.some(other => other.included !== false)"
+                    class="asset-row-excluded" title="不计入总资产">不计入</span>
                 </button>
                 <span v-if="credit[member.id]?.available != null" class="hidden-asset-secondary">
                   可用额度 {{ money(credit[member.id].available, member.currency) }}
@@ -251,16 +253,7 @@ function nextHint(a: Row) {
   color: light-dark(#62646b, #a7a7a7);
 }
 .hidden-asset-meta > span { min-width: 0; overflow-wrap: anywhere; }
-.hidden-asset-title .asset-row-excluded {
-  flex: none;
-  color: light-dark(#62646b, #a7a7a7);
-  font-size: 11px;
-  padding: 0 4px;
-  border-radius: 4px;
-  background: light-dark(#e6e6e8, #3a3a3a);
-  white-space: nowrap;
-  line-height: 15px;
-}
+.hidden-asset-title .asset-row-excluded { flex: none; }
 .hidden-asset-figures {
   display: grid;
   align-self: stretch;

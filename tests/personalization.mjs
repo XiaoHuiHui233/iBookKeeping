@@ -107,6 +107,7 @@ const source = {
 const account = {
   id: 3,
   visible: true,
+  included: false,
   name: "测试账户",
   kind: "钱包",
   currency: "CNY",
@@ -697,7 +698,7 @@ for(const enabled of [false,true]){
 
 // Follow the app's rendered ledger detail, copy action, asset list and account detail.
 location.hash = "#books";
-state.accounts.push({ ...account, id: 6, name: "测试日元", currency: "JPY" });
+state.accounts.push({ ...account, id: 6, name: "测试日元", currency: "JPY", included: true });
 state.events.push(
   {
     ...source,
@@ -742,6 +743,8 @@ const click = async (pred) => {
 };
 const contents = (el) =>
   [String(el.text || ""), ...el.children.map(contents)].join("");
+const exclusionCount = el => descendants(el).filter(node =>
+  node.props.class === "asset-row-excluded" && contents(node) === "不计入").length;
 const isTransaction = el => el.type === "dialog" && el.props["aria-label"] === "流水详情";
 const isPosting = id => el => el.type === "button" && el.props["aria-haspopup"] === "dialog" && el.props["data-event-id"] === id;
 const transactionClose = el => contents(el) === "关闭" && isTransaction(el.parent?.parent ?? {});
@@ -793,16 +796,18 @@ await click(
     contents(el).endsWith("资产") &&
     String(el.parent?.props.class).includes("tabs"),
 );
-for (const [name, expected, rowAmount] of [
-  ["测试账户", "-1,200.50000", "¥ -1,200.50000"],
-  ["测试日元", "-1,200.00000", "JPY -1,200.00000"],
+for (const [name, expected, rowAmount, exclusions] of [
+  ["测试账户", "-1,200.50000", "¥ -1,200.50000", 1],
+  ["测试日元", "-1,200.00000", "JPY -1,200.00000", 0],
 ]) {
   const nameButton = find((e) => e.props["aria-label"] === name + "详情");
   assert.ok(contents(nameButton.parent.parent).includes(rowAmount));
+  assert.equal(exclusionCount(nameButton.parent.parent), exclusions, "wide row follows saved inclusion");
   await nameButton.props.onClick();
   await settle();
   const flow = find((e) => String(e.props.class).includes("account-flow"));
   assert.ok(contents(flow).includes(expected));
+  assert.equal(exclusionCount(flow), exclusions, "wide detail follows saved inclusion");
   assert.equal(
     flow.children
       .find((e) => e.props.class === "hero")
@@ -819,6 +824,20 @@ for (const [name, expected, rowAmount] of [
   assert.ok(document.activeElement === posting, "close returns to posting");
   assert.ok(application.all().includes(flow));
   assert.equal(writes.length, beforeView);
+}
+{
+  const index = s.accounts.length;
+  const presentation = s.accountPresentationGroups;
+  s.accounts.push({...account, id: 91, name: "宽屏多币种"},
+    {...account, id: 92, name: "宽屏多币种", currency: "USD", included: true});
+  s.accountPresentationGroups = [[91, 92]];
+  await settle();
+  const member = currency => find(e => e.props["aria-label"] === `宽屏多币种 ${currency}详情`).parent;
+  assert.equal(exclusionCount(member("CNY")), 1);
+  assert.equal(exclusionCount(member("USD")), 0);
+  assert.equal(exclusionCount(member("CNY").parent), 1, "wide mixed group has no group-wide badge");
+  s.accounts.splice(index, 2);
+  s.accountPresentationGroups = presentation;
 }
 const tab = (label) => (el) =>
   el.type === "button" &&
@@ -874,6 +893,8 @@ mod.exports.phone.value = true;
 await click(tab("资产"));
 location.hash = "#assets";
 const phoneAccount = find(e => e.type === "button" && e.props["aria-label"] === "测试账户详情");
+assert.equal(exclusionCount(phoneAccount), 1);
+assert.equal(exclusionCount(find(e => e.props["aria-label"] === "测试日元详情")), 0);
 window.scrollY = 230;
 const writesBeforeDetail = writes.length;
 await phoneAccount.props.onClick({ currentTarget: phoneAccount });
@@ -885,6 +906,7 @@ assert.deepEqual(buttons(detailHeader()).map(e => e.props["aria-label"]), ["返�
 assert.ok(!application.all().some(e => e.type === "nav" && e.props["aria-label"] === "主导航"));
 const moreInCard = find(e => e.type === "button" && e.props["aria-label"] === "更多" && contents(e.parent).includes("测试账户"));
 assert.ok(contents(moreInCard.parent.parent).includes("账户余额 (CNY)"));
+assert.equal(exclusionCount(moreInCard.parent.parent), 1, "phone detail shows saved exclusion");
 assert.ok(contents(moreInCard.parent.parent).includes("-¥1,200.50000"));
 assert.ok(!application.all().some(e => e.type === "button" && e.text === "调整余额"));
 const mobilePosting = find(isPosting(124));
@@ -1053,6 +1075,8 @@ const menuFixtureIndex = s.accounts.length;
 s.accounts.push({ ...account, id: 15, assetBook: 8, name: "样例归档" },
                 { ...account, id: 17, assetBook: 9, name: "他账本归档" });
 s.settings.assetBooks = {...beforeMenuAssetBooks, 8: {...beforeMenuAssetBooks?.[8], archivedAccounts: [15, 17]}};
+await settle();
+assert.ok(!application.all().some(e => e.props["aria-label"] === "样例归档详情"), "excluded archived accounts stay off the ordinary list");
 window.scrollY = 165;
 await openAssetMenu();
 await assetMenuRows().find(e => assetRowLabel(e) === "分组管理").props.onClick();
@@ -1117,7 +1141,11 @@ const amountNodes = () => application.all().filter(e =>
   ["asset-group-total", "asset-row-balance"].includes(e.props.class));
 const originalAmounts = amountNodes().map(contents);
 assert.ok(originalAmounts.includes("JPY -1,200.00000"));
-const creditRow = find(e => e.props["aria-label"] === "样例卡 4321 账户组详情").parent;
+const creditGroup = find(e => e.props["aria-label"] === "样例卡 4321 账户组详情");
+const creditRow = creditGroup.parent;
+assert.equal(exclusionCount(creditGroup), 0);
+assert.equal(exclusionCount(find(e => e.props["aria-label"] === "样例卡 4321 CNY详情")), 1);
+assert.equal(exclusionCount(find(e => e.props["aria-label"] === "样例卡 4321 USD详情")), 0);
 assert.match(contents(creditRow), /可用额度 USD 87,654\.32000/);
 const eyeStrokeCount = () => eye.children.find(e => e.type === "svg").children.filter(e => e.type === "path").length;
 const openEyePaths = eyeStrokeCount();
@@ -1164,6 +1192,7 @@ try {
   assert.equal(hiddenDialog.open, true);
   assert.equal(eye.props["aria-label"], "显示金额");
   assert.match(contents(hiddenDialog), /••••/);
+  assert.equal(exclusionCount(find(e => e.props["aria-label"] === "样例隐藏详情")), 1);
 } finally {
   window.setTimeout = realTimeout;
   window.clearTimeout = realClearTimeout;
@@ -1184,19 +1213,24 @@ assert.equal(writes.length, writesBeforeMask);
 console.log("Phone asset home: short/long press, amount redaction and exact restoration passed.");
 delete document.elementFromPoint;
 s.accounts.splice(s.accounts.findIndex(a => a.id === creditAccount.id), 2);
-s.accounts.push({...account, id: 17, name: "样例隐藏", currency: "JPY", visible: false});
+s.accounts.push({...account, id: 17, name: "样例隐藏", currency: "JPY", visible: false, included: true});
 state.accountPresentationGroups = s.accountPresentationGroups = [[16, 17]];
 await settle();
+assert.ok(!application.all().some(e => e.props["aria-label"]?.startsWith("样例隐藏")), "hidden accounts stay off the ordinary list");
 
 eye.props.onKeydown({key: "Enter", shiftKey: true, preventDefault() {}});
 await settle();
 assert.equal(hiddenDialog.open, true);
 hiddenDialog.scrollTop = 120;
 const hiddenButton = find(e => e.type === "button" && e.props["aria-label"] === "样例隐藏 USD详情");
+assert.equal(exclusionCount(find(e => e.props["aria-label"] === "样例隐藏 账户组详情")), 0);
+assert.equal(exclusionCount(hiddenButton), 1, "hidden mixed group marks its excluded currency");
+assert.equal(exclusionCount(find(e => e.props["aria-label"] === "样例隐藏 JPY详情")), 0);
 hiddenButton.props.onClick({currentTarget: hiddenButton});
 await settle();
 const addHidden = buttons(detailHeader())[1];
 assert.match(contents(find(e => e.props.class === "account-balance-card")), /账户余额 \(USD\).*\$0\.00000/);
+assert.equal(exclusionCount(find(e => e.props.class === "account-balance-card")), 1, "hidden detail shows saved exclusion");
 assert.equal(addHidden.props.disabled, false, "hiding an account does not disable its detail entry");
 addHidden.props.onClick({currentTarget: addHidden});
 await settle();
@@ -1452,10 +1486,12 @@ await settle();
 find(e => e.props["aria-label"] === "显示金额").props.onClick({detail:0});
 await settle();
 const groupedAccount = find(e => e.type === "button" && e.props["aria-label"] === "测试账户 账户组详情");
+assert.equal(exclusionCount(groupedAccount), 1, "all-excluded group uses one group-wide badge");
 await groupedAccount.props.onClick({currentTarget: groupedAccount});
 await settle();
 assert.ok(!application.all().some(isDetailHeader), "choosing a group cannot pick a default currency");
 const usdMember = find(e => e.type === "button" && e.props["aria-label"] === "测试账户 USD详情" && belongsTo(groupedAccount.parent.parent)(e));
+assert.equal(exclusionCount(usdMember), 0, "group-wide badge is not duplicated on each currency");
 await usdMember.props.onClick({currentTarget: usdMember});
 await settle();
 const usdPencil = find(e => e.type === "button" && e.props["aria-label"] === "调整余额");

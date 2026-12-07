@@ -2587,19 +2587,21 @@ window.addEventListener("keydown", (e) => {
             <AccountBadge :account="a" />
             <div v-if="members.length > 1" class="grow">
               <strong>{{ a.name }}</strong>
+              <span v-if="members.every(member => member.included === false)" class="asset-row-excluded" title="不计入总资产">不计入</span>
               <div v-for="member in members" :key="member.id">
                 <button class="account-name" :aria-label="member.name+' '+member.currency+'详情'" :aria-pressed="accountId===member.id" @click="accountId=member.id">{{ member.currency }} ›</button>
                 <button class="account-edit" :aria-label="'编辑'+member.name+' '+member.currency" @click="open('editAccount', { ...member })"><Icon name="edit" :size="16" /></button>
-                <small>{{ member.note }} {{ member.included ? "已纳入" : "未纳入" }}</small>
+                <span v-if="member.included === false && members.some(other => other.included !== false)" class="asset-row-excluded" title="不计入总资产">不计入</span>
+                <small v-if="member.note">{{ member.note }}</small>
                 <small v-if="credit[member.id]">欠款 {{ display(credit[member.id].debt,member.currency) }} · {{ month }} 账单 {{ display(credit[member.id].statement,member.currency) }} · 可用额度 {{ credit[member.id].available === null ? "未设置" : display(credit[member.id].available,member.currency) }}</small>
               </div>
             </div>
             <span v-if="members.length > 1" class="asset-row-balance">{{ assetRowBalance(members) }}</span>
             <template v-else>
             <span class="grow"
-              ><button :aria-label="a.name+'详情'" class="account-name" :aria-pressed="accountId===a.id" @click="accountId=a.id">{{ a.name }}</button><small
-                >{{ a.note }} {{ a.included ? "已纳入" : "未纳入" }}</small
-              ><small v-if="credit[a.id]"
+              ><button :aria-label="a.name+'详情'" class="account-name" :aria-pressed="accountId===a.id" @click="accountId=a.id">{{ a.name }}</button>
+              <span v-if="a.included === false" class="asset-row-excluded" title="不计入总资产">不计入</span>
+              <small v-if="a.note">{{ a.note }}</small><small v-if="credit[a.id]"
                 >欠款 {{ display(credit[a.id].debt,a.currency) }} · {{ month }} 账单
                 {{ display(credit[a.id].statement,a.currency) }} · 可用额度
                 {{
