@@ -186,6 +186,16 @@ section,
 .assets .hero small {
   color: var(--mint);
 }
+.asset-row-excluded {
+  padding-inline: 4px;
+  border-radius: 4px;
+  color: light-dark(#54565e, #c1c1c6);
+  background: light-dark(#e6e6e8, #3a3a3a);
+  font-size: 12px;
+  font-weight: 500;
+  white-space: nowrap;
+  line-height: 15px;
+}
 .hero strong {
   display: block;
   font-size: clamp(39px, 9vw, 52px);

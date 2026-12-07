@@ -100,7 +100,9 @@ function transferRoute(event: Row) {
         <h2>{{ account.name }}</h2>
         <slot name="more" />
       </div>
-      <div class="account-balance-caption">账户余额 ({{ account.currency }})</div>
+      <div class="account-balance-caption">账户余额 ({{ account.currency }})
+        <span v-if="account.included === false" class="asset-row-excluded" title="不计入总资产">不计入</span>
+      </div>
       <div class="account-balance-display">
         <strong>{{ money(account.balance) }}</strong>
         <button type="button" aria-label="调整余额" :disabled="blocked" @click="openEditor('adjust', $event)"><Icon name="edit" :size="17" /></button>
@@ -160,7 +162,9 @@ function transferRoute(event: Row) {
   </div>
   <template v-else>
   <section class="hero"><AccountBadge :account="account" />
-    <small tabindex="-1" ref="summary">{{ account.name }} · 当前余额 · {{ account.currency }}</small>
+    <small tabindex="-1" ref="summary">{{ account.name }} · 当前余额 · {{ account.currency }}
+      <span v-if="account.included === false" class="asset-row-excluded" title="不计入总资产">不计入</span>
+    </small>
     <strong>{{ display(account.balance, account.currency) }}</strong>
     <p v-if="account.subtype">{{ account.subtype }} {{ account.accountDisplay?.bank }}</p>
     <p v-if="account.note">{{ account.note }}</p>

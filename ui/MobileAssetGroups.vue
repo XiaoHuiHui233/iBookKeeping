@@ -88,7 +88,7 @@ const hints = computed(() => {
             <span class="asset-row-meta">
               <span class="asset-row-type">{{ typeFor(a) }}</span>
               <small v-if="currencyPrompt === a.id && members.length > 1" role="status">请选择账户币种</small>
-              <span class="asset-row-excluded" v-if="members.every(member => !member.included)">不计入</span>
+              <span class="asset-row-excluded" v-if="members.every(member => member.included === false)" title="不计入总资产">不计入</span>
               <span class="asset-row-hint" v-if="members.length === 1 && hints.has(a.id)">{{ hints.get(a.id) }}</span>
             </span>
           </span>
@@ -105,7 +105,8 @@ const hints = computed(() => {
               <span v-if="members.length > 1">{{ member.currency }} ›</span>
               <span v-if="!masked && credit[member.id]?.available != null">可用额度 {{ money(credit[member.id].available, member.currency) }}</span>
               <span v-if="members.length > 1 && hints.has(member.id)" class="asset-row-hint">{{ hints.get(member.id) }}</span>
-              <span v-if="members.length > 1 && !member.included && members.some(other => other.included)" class="asset-row-excluded">不计入</span>
+              <span v-if="members.length > 1 && member.included === false && members.some(other => other.included !== false)"
+                class="asset-row-excluded" title="不计入总资产">不计入</span>
             </span>
           </button>
         </div>
@@ -209,13 +210,6 @@ const hints = computed(() => {
   color: light-dark(var(--muted), #a7a7a7);
   font-size: 12px;
   font-weight: 450;
-}
-.asset-row-excluded {
-  padding-inline: 4px;
-  border-radius: 4px;
-  background: light-dark(#e6e6e8, #3a3a3a);
-  white-space: nowrap;
-  line-height: 15px;
 }
 .asset-row-ledger {
   display: grid;
