@@ -188,4 +188,36 @@ for (const [Component, middle, operation] of [[Visible, '隐藏', 'hide'], [Hidd
 }
 assert.deepEqual([...windowEvents.keys()], initialWindowListeners);
 assert.equal(docEvents.size, 0);
-console.log('Visible and hidden asset rows: in-memory swipe, tap, scroll, long press, cancellation and grouped ordering passed.');
+// The same fixed date exercises the actual subtitle of both account lists.
+const subtitleCases = [
+  ['信贷', '信用卡', {statementDay: 14, repaymentDay: 4}, ['[信用卡]', '1天后还款']],
+  ['信贷', '信用卡', {statementDay: 4, repaymentDay: 14}, ['[信用卡]', '1天后出账']],
+  ['信贷', '信用卡', {statementDay: 3, repaymentDay: 3}, ['[信用卡]', '今日出账／还款']],
+  ['信贷', '信用卡', {repaymentDay: 3}, ['[信用卡]', '今日还款']],
+  ['信贷', '其他信用', {}, ['[其他信用]']],
+  ['银行', '储蓄卡', {statementDay: 4, repaymentDay: 4}, ['储蓄卡']],
+];
+for (const Component of [Visible, Hidden]) {
+  const rows = subtitleCases.map(([kind, subtype, accountDisplay], i) => ({
+    ...account(20 + i, `排版样例${i}`), kind, subtype, accountDisplay, included: i !== 0,
+  }));
+  const names = ['自定义账户组'];
+  const props = {
+    balance: () => 'CNY 1.00', subtotal: () => '¥1.00', money: () => '',
+    credit: {}, asOf: '2026-12-03', typeFor: a => a.subtype,
+    ...(Component === Visible ? {names, rows: new Map([[names[0], makeRows(rows.map(a => [a]))]])}
+      : {accounts: rows, groups: [], order: names, groupFor: () => names[0], mortgages: []}),
+  };
+  const root = new ElementNode('root');
+  const app = renderer.createApp({render: () => h(Component, props)});
+  app.mount(root);
+  for (const [i, [, , , expected]] of subtitleCases.entries()) {
+    const row = flatten(root).find(el => el.props['data-asset-row'] === rows[i].id);
+    const subtitle = row?.querySelector('.asset-row-content')?.querySelector('.asset-row-meta');
+    assert.ok(subtitle, `list subtitle for ${rows[i].name}`);
+    assert.deepEqual(subtitle.children.filter(el => el.type === 'span').map(text), expected, rows[i].name);
+    if (i === 0) assert.equal(text(row.querySelector('.asset-row-excluded')), '不计入');
+  }
+  app.unmount();
+}
+console.log('Visible and hidden asset rows: subtitle rendering, swipe, tap, scroll, long press, cancellation and grouped ordering passed.');

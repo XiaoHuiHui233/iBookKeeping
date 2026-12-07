@@ -459,7 +459,7 @@ test('assets and hidden assets share classification and keep the book’s explic
     assert.match(text(byClass(funds, 'asset-group-total')[0]), /^余额：¥/);
     assert.ok(byClass(funds, 'asset-row-balance').some(row => /^HKD/.test(text(row))));
     assert.ok(byClass(funds, 'asset-row-balance').some(row => /^¥ 2(?:\.00)?$/.test(text(row))));
-    assert.match(text(home[homeNames.indexOf('信用账户')]), /计划对应样本房贷/);
+    assert.match(text(home[homeNames.indexOf('信用账户')]), /计划对应样本\[房贷\]/);
     assert.match(text(home[homeNames.indexOf('自定义组')]), /样本2公积金/);
     assert.doesNotMatch(text(root), /归档充值样本|往来样本/);
     const eye = flatten(root).find(el => el.props['aria-keyshortcuts'] === 'Shift+Enter');
@@ -470,7 +470,7 @@ test('assets and hidden assets share classification and keep the book’s explic
     assert.deepEqual(hiddenNames, [...saved.groups, '自定义组']);
     verifyRows(hiddenGroups, hiddenNames, 'hidden-asset-name');
     assert.match(text(hiddenGroups[hiddenNames.indexOf('自定义组')]), /样本2不计入公积金/);
-    assert.match(text(hiddenGroups[hiddenNames.indexOf('信用账户')]), /蚂蚁花呗/);
+    assert.match(text(hiddenGroups[hiddenNames.indexOf('信用账户')]), /\[蚂蚁花呗\]/);
     history.back();
     await settle();
     assert.match(loanAmount('借入'), /^¥ 2(?:\.00)?$/);

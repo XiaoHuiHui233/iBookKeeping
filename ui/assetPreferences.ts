@@ -14,6 +14,56 @@ export function accountGroup(account: Row) {
 export function accountType(account: Row) {
   return classification(account).type;
 }
+export function groupAssetRows(accounts: readonly Row[], groups: readonly (readonly number[])[],
+    groupFor: (account: Row) => string, splitBy?: (account: Row) => unknown[]) {
+  const membership = new Map<number, number>();
+  for (const group of groups) for (const id of group) membership.set(id, group[0]);
+  const sections = new Map<string, {first: Row; members: Row[]}[]>();
+  const joined = new Map<string, Row[]>();
+  for (const account of accounts) {
+    const section = groupFor(account), group = membership.get(account.id);
+    if (!sections.has(section)) sections.set(section, []);
+    // Presentation merges only the supplied scope's members. An edited
+    // identity or a caller's additional scope boundaries split the row.
+    const key = group === undefined ? undefined
+      : JSON.stringify([group, section, account.assetBook, account.kind, account.name, ...(splitBy?.(account) ?? [])]);
+    const existing = key === undefined ? undefined : joined.get(key);
+    if (existing) existing.push(account);
+    else {
+      const members = [account];
+      sections.get(section)!.push({first: account, members});
+      if (key !== undefined) joined.set(key, members);
+    }
+  }
+  return sections;
+}
+export function assetRowExclusion(members: Row[]) {
+  const excluded = members.filter(member => member.included === false);
+  if (!excluded.length) return "";
+  if (excluded.length === members.length) return "不计入";
+  return `${excluded.map(member => member.currency).join("/")} 不计入`;
+}
+export function assetRowTypeLabel(account: Row, type: string) {
+  return accountGroup(account) === "信用账户" ? `[${type}]` : type;
+}
+// Only configured schedule days are hints, independent of balances and bill month.
+export function assetRowScheduleHint(account: Row, asOf: string) {
+  if (accountGroup(account) !== "信用账户") return "";
+  const date = new Date(`${asOf}T00:00:00Z`);
+  const y = date.getUTCFullYear(), m = date.getUTCMonth();
+  function daysUntil(day: unknown) {
+    if (typeof day !== "number" || !Number.isInteger(day) || day < 1 || day > 31) return Infinity;
+    const at = (month: number) => Date.UTC(y, month, Math.min(day, new Date(Date.UTC(y, month + 1, 0)).getUTCDate()));
+    const thisMonth = at(m);
+    return ((thisMonth < +date ? at(m + 1) : thisMonth) - +date) / 86_400_000;
+  }
+  const statement = daysUntil(account.accountDisplay?.statementDay);
+  const repayment = daysUntil(account.accountDisplay?.repaymentDay);
+  const nearest = Math.min(statement, repayment);
+  if (!Number.isFinite(nearest)) return "";
+  const label = statement === repayment ? "出账／还款" : nearest === statement ? "出账" : "还款";
+  return (nearest === 0 ? "今日" : `${nearest}天后`) + label;
+}
 export function isPersonalLoan(account: Row) {
   return isPersonalLoanType(account, mortgageLiabilities.value.has(account.id));
 }

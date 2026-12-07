@@ -1,12 +1,14 @@
 <script setup lang="ts">
 import { cycleFocus, isCurrencyReturn } from "./surfaces/dialog";
 import CurrencyField from "./CurrencyField.vue";
-import AccountBadge from "./AccountBadge.vue";
 import SavingForm from "./SavingForm.vue";
 import { fmt as currencyAmount } from "./store";
 import { archiveCards, archiveKinds, archivePeriods, chineseDate, type ArchiveCard } from "./savingTitles";
 import { describe } from "./currencyCatalog";
-import { accountGroup, accountType, bookAccounts, canPostToAccount, preferences, groups as assetGroups, billVisible, isPersonalLoan } from "./assetPreferences";
+import {
+  accountGroup, accountType, groupAssetRows,
+  bookAccounts, canPostToAccount, preferences, groups as assetGroups, billVisible, isPersonalLoan,
+} from "./assetPreferences";
 import { defineAsyncComponent } from "vue";
 const BillMap = defineAsyncComponent(() => import("./BillMap.vue"));
 import LocationSettings from "./LocationSettings.vue";
@@ -40,6 +42,7 @@ import { savingSymbol, phoneSavingTitles, usePhoneSavingsWidth } from "./savingT
 import { phone, readPreference, tablet, writePreference } from "./appearance";
 import MobileAssetGroups from "./MobileAssetGroups.vue";
 import HiddenAssetsList from "./HiddenAssetsList.vue";
+import AssetRowContent from "./AssetRowContent.vue";
 import type { AssetRowOperation, AssetRowOrders, AssetRowView } from "./useAssetRowGestures";
 import LoanManagement from "./LoanManagement.vue";
 import AssetAccountDetail from "./AssetAccountDetail.vue";
@@ -1348,30 +1351,13 @@ function orderedGroupNames(rows: Row[]) {
 const loansOnAssetHome = computed(() => prefs.value.loansOnAssetHome !== false);
 const orderedGroups = computed(() => orderedGroupNames(listedAccounts.value.filter(a =>
   loanAccountOnHome(a, !prefs.value.enabled || loansOnAssetHome.value, isPersonalLoan) && (a.visible || showHidden.value))));
-const assetRows = computed(() => {
-  const membership = new Map<number, number>();
-  for (const group of s.accountPresentationGroups ?? [])
-    for (const id of group) membership.set(id, group[0]);
-  const sections = new Map<string, { first: Row; members: Row[] }[]>();
-  const merged = new Map<string, Row[]>();
-  for (const a of listedAccounts.value) {
-    if (!a.visible && !showHidden.value) continue;
-    const section = groupFor(a);
-    if (!sections.has(section)) sections.set(section, []);
-    const group = membership.get(a.id);
-    // Later edits can move members independently, including into a folder
-    // whose name matches the default section.
-    const key = JSON.stringify([group, section, folderFor(a.id), !!a.visible, a.assetBook, a.kind, a.name, isPersonalLoan(a)]);
-    const existing = group === undefined ? undefined : merged.get(key);
-    if (existing) existing.push(a);
-    else {
-      const members = [a];
-      sections.get(section)!.push({ first: a, members });
-      if (group !== undefined) merged.set(key, members);
-    }
-  }
-  return sections;
-});
+const assetRows = computed(() => groupAssetRows(
+  listedAccounts.value.filter(a => a.visible || showHidden.value),
+  s.accountPresentationGroups ?? [], groupFor,
+  // The wide view can reveal hidden rows without merging them into visible rows.
+  // Keep the explicit folder (even if named like a default group) and loan scopes.
+  a => [folderFor(a.id), !!a.visible, isPersonalLoan(a)],
+));
 const shownAssetRows = computed(() => {
   if (!prefs.value.enabled || loansOnAssetHome.value) return assetRows.value;
   return new Map([...assetRows.value].map(([name, rows]) =>
@@ -2580,48 +2566,39 @@ window.addEventListener("keydown", (e) => {
             {{ k }} <span v-if="tablet">({{ shownAssetRows.get(k)?.length }})</span>
             <small>纳入小计 {{ sectionSubtotal(k) }}</small>
           </h2>
-          <div
-            class="row"
+          <AssetRowContent layout="wide"
             v-show="k !== fundsSection || !wideFundsCollapsed"
             v-for="{ first: a, members } in shownAssetRows.get(k)" :key="a.id"
+            :members="members" :type-for="accountType" :as-of="today()"
+            :pressed="accountId === a.id" @open="accountId = a.id"
           >
-            <AccountBadge :account="a" />
-            <div v-if="members.length > 1" class="grow">
-              <strong>{{ a.name }}</strong>
-              <span v-if="members.every(member => member.included === false)" class="asset-row-excluded" title="不计入总资产">不计入</span>
-              <div v-for="member in members" :key="member.id">
-                <button class="account-name" :aria-label="member.name+' '+member.currency+'详情'" :aria-pressed="accountId===member.id" @click="accountId=member.id">{{ member.currency }} ›</button>
-                <button class="account-edit" :aria-label="'编辑'+member.name+' '+member.currency" @click="open('editAccount', { ...member })"><Icon name="edit" :size="16" /></button>
-                <span v-if="member.included === false && members.some(other => other.included !== false)" class="asset-row-excluded" title="不计入总资产">不计入</span>
-                <small v-if="member.note">{{ member.note }}</small>
-                <small v-if="credit[member.id]">欠款 {{ display(credit[member.id].debt,member.currency) }} · {{ month }} 账单 {{ display(credit[member.id].statement,member.currency) }} · 可用额度 {{ credit[member.id].available === null ? "未设置" : display(credit[member.id].available,member.currency) }}</small>
-              </div>
-            </div>
-            <span v-if="members.length > 1" class="asset-row-balance">{{ assetRowBalance(members) }}</span>
-            <template v-else>
-            <span class="grow"
-              ><button :aria-label="a.name+'详情'" class="account-name" :aria-pressed="accountId===a.id" @click="accountId=a.id">{{ a.name }}</button>
-              <span v-if="a.included === false" class="asset-row-excluded" title="不计入总资产">不计入</span>
-              <small v-if="a.note">{{ a.note }}</small><small v-if="credit[a.id]"
-                >欠款 {{ display(credit[a.id].debt,a.currency) }} · {{ month }} 账单
-                {{ display(credit[a.id].statement,a.currency) }} · 可用额度
-                {{
-                  credit[a.id].available === null
-                    ? "未设置"
-                    : display(credit[a.id].available,a.currency)
-                }}</small
-              ></span
-            ><button
-              class="account-edit"
-              :aria-label="'编辑' + a.name"
-              @click="open('editAccount', { ...a })"
-            >
-              <Icon name="edit" :size="16" /></button
-            ><button @click="tablet ? accountId=a.id : open('adjust', { account: a.id, assetScope:true })">
-              <span class="asset-row-balance">{{ assetRowBalance(members) }}</span> <span aria-hidden="true">›</span>
-            </button>
+            <template #under-name="{ describeMember }">
+              <template v-if="members.length > 1">
+                <div v-for="member in members" :key="member.id">
+                  <button class="account-name" :aria-label="member.name+' '+member.currency+'详情'" :aria-pressed="accountId===member.id"
+                    :aria-describedby="describeMember(member)" @click="accountId=member.id">{{ member.currency }} ›</button>
+                  <button class="account-edit" :aria-label="'编辑'+member.name+' '+member.currency" @click="open('editAccount', { ...member })"><Icon name="edit" :size="16" /></button>
+                  <small v-if="member.note">{{ member.note }}</small>
+                  <small v-if="credit[member.id]">欠款 {{ display(credit[member.id].debt,member.currency) }} · {{ month }} 账单 {{ display(credit[member.id].statement,member.currency) }} · 可用额度 {{ credit[member.id].available === null ? "未设置" : display(credit[member.id].available,member.currency) }}</small>
+                </div>
+              </template>
+              <template v-else>
+                <small v-if="a.note">{{ a.note }}</small>
+                <small v-if="credit[a.id]">欠款 {{ display(credit[a.id].debt,a.currency) }} · {{ month }} 账单
+                  {{ display(credit[a.id].statement,a.currency) }} · 可用额度
+                  {{ credit[a.id].available === null ? "未设置" : display(credit[a.id].available,a.currency) }}</small>
+              </template>
             </template>
-          </div>
+            <template #figures>
+              <span v-if="members.length > 1" class="asset-row-balance">{{ assetRowBalance(members) }}</span>
+              <template v-else>
+                <button class="account-edit" :aria-label="'编辑' + a.name" @click="open('editAccount', { ...a })"><Icon name="edit" :size="16" /></button>
+                <button @click="tablet ? accountId=a.id : open('adjust', { account: a.id, assetScope:true })">
+                  <span class="asset-row-balance">{{ assetRowBalance(members) }}</span> <span aria-hidden="true">›</span>
+                </button>
+              </template>
+            </template>
+          </AssetRowContent>
         </section>
         <button @click="nav('valuation')">资产设置</button>
         <label>展示币种<CurrencyField label="展示币种" v-model="currency" :choices="currencies" /></label>

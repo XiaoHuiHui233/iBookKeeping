@@ -1,0 +1,123 @@
+<script setup lang="ts">
+import { computed, useId } from "vue";
+import AccountBadge from "./AccountBadge.vue";
+import { accountGroup, assetRowExclusion, assetRowScheduleHint, assetRowTypeLabel } from "./assetPreferences";
+import type { Row } from "./store";
+
+const props = defineProps<{
+  members: Row[];
+  typeFor: (account: Row) => string;
+  asOf: string;
+  layout: "phone" | "hidden" | "wide";
+  opened?: boolean;
+  pressed?: boolean;
+  currencyPrompt?: boolean;
+}>();
+const emit = defineEmits<{open: [event: MouseEvent]}>();
+const first = computed(() => props.members[0]);
+const grouped = computed(() => props.members.length > 1);
+const wide = computed(() => props.layout === "wide");
+const label = computed(() => assetRowExclusion(props.members));
+const exclusionId = `${useId()}-asset-exclusion`;
+const description = computed(() => label.value ? exclusionId : undefined);
+const detailLabel = computed(() => `${first.value.name}${grouped.value ? ' 账户组' : ''}详情`);
+const typeLabel = computed(() => assetRowTypeLabel(first.value, props.typeFor(first.value)));
+const scheduleFor = (member: Row) => assetRowScheduleHint(member, props.asOf);
+// A multi-currency row has no single member's schedule. When a surface shows
+// currency-specific hints, they stay with that currency's control.
+const rowHint = computed(() => grouped.value ? "" : scheduleFor(first.value));
+const describeMember = (member: Row) => member.included === false ? description.value : undefined;
+</script>
+
+<template>
+  <div class="asset-row-content" :class="[`asset-row-${layout}`, layout === 'hidden' ? 'hidden-asset-row' : 'row']">
+    <component :is="wide ? 'div' : 'button'"
+      class="asset-row-heading" :class="wide ? undefined : layout === 'hidden' ? 'hidden-asset-open' : 'account-name'"
+      :type="wide ? undefined : 'button'" :data-asset-detail="wide ? undefined : ''"
+      :aria-label="wide ? undefined : detailLabel" :aria-describedby="wide ? undefined : description"
+      :aria-expanded="wide ? undefined : opened" :aria-keyshortcuts="wide ? undefined : 'ArrowLeft ArrowRight Escape'"
+      :title="wide ? undefined : layout === 'hidden' ? '左滑或按左方向键显示操作' : first.name"
+      @click="!wide && emit('open', $event)">
+      <AccountBadge :account="first" />
+      <component :is="wide ? 'div' : 'span'" class="asset-row-identity">
+        <span class="asset-list-title">
+          <button v-if="wide && !grouped" type="button" class="account-name asset-list-name" :title="first.name"
+            :aria-label="detailLabel" :aria-pressed="pressed" :aria-describedby="description" @click="emit('open', $event)">{{ first.name }}</button>
+          <strong v-else class="asset-list-name" :class="layout === 'phone' ? 'asset-row-name' : layout === 'hidden' ? 'hidden-asset-name' : undefined"
+            :title="first.name">{{ first.name }}</strong>
+          <span v-if="label" :id="exclusionId" class="asset-row-excluded" title="不计入总资产">{{ label }}</span>
+        </span>
+        <span v-if="!wide || accountGroup(first) === '信用账户'" class="asset-row-meta">
+          <span class="asset-row-type">{{ typeLabel }}</span>
+          <small v-if="currencyPrompt && grouped" role="status">请选择账户币种</small>
+          <span v-if="rowHint" class="asset-row-hint">{{ rowHint }}</span>
+        </span>
+        <slot name="under-name" :describe-member="describeMember" />
+      </component>
+    </component>
+    <slot name="figures" :describe-member="describeMember" :schedule-for="scheduleFor" />
+  </div>
+</template>
+
+<style scoped>
+.asset-row-heading { text-align: start; min-width: 0; }
+.asset-row-identity { display: grid; min-width: 0; gap: var(--asset-identity-gap, 0); }
+.asset-list-title { display: grid; grid-template-columns: minmax(0, max-content); align-items: center; min-width: 0; }
+.asset-list-title:has(> .asset-row-excluded) { grid-template-columns: minmax(0, max-content) max-content; gap: 5px; }
+.asset-list-name { min-width: 0; overflow: hidden; text-align: start; text-overflow: ellipsis; white-space: nowrap; }
+.asset-row-meta {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 1px 5px;
+  min-width: 0;
+  color: light-dark(var(--muted), #a7a7a7);
+  font-size: var(--asset-meta-size, 12px);
+  line-height: var(--asset-meta-leading, inherit);
+}
+.asset-row-type { min-width: 0; overflow-wrap: anywhere; }
+.asset-row-content :deep(.asset-row-hint) { color: light-dark(#666872, #b6b6ba); white-space: nowrap; }
+.asset-row-heading:has(.asset-row-excluded) { min-width: min-content; }
+
+.asset-row-phone { --asset-identity-gap: 4px; }
+.asset-row-phone .asset-row-heading {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  flex: 1 1 auto;
+  padding: 6px 0;
+  min-height: 44px;
+  border-radius: 6px;
+  background: none;
+  line-height: 1.25;
+}
+.asset-row-phone .asset-row-name { font-size: 18px; font-weight: 600; }
+.asset-row-phone .asset-row-meta { font-weight: 450; }
+.asset-row-phone .account-badge { width: 36px; height: 36px; flex-basis: 36px; }
+
+.asset-row-hidden { --asset-identity-gap: 2px; --asset-meta-size: 11px; --asset-meta-leading: 16px; }
+.asset-row-hidden:has(.asset-row-excluded) { grid-template-columns: minmax(min-content, 1fr) minmax(0, max-content); }
+.asset-row-hidden .asset-row-heading {
+  display: grid;
+  grid-template-columns: 36px minmax(0, 1fr);
+  align-items: start;
+  gap: inherit;
+  color: inherit;
+  padding: 0;
+  border: 0;
+  background: none;
+}
+.asset-row-hidden .asset-row-heading:has(.asset-row-excluded) { grid-template-columns: 36px minmax(min-content, 1fr); }
+.asset-row-hidden .asset-row-heading::after { content: ""; position: absolute; inset: 0; }
+.asset-row-hidden .account-badge { width: 36px; height: 36px; }
+.asset-row-hidden .hidden-asset-name { font-size: 17px; line-height: 22px; font-weight: 600; }
+
+.asset-row-wide .asset-row-heading { display: flex; align-items: center; gap: inherit; flex: 1; }
+.asset-row-wide .asset-row-identity { flex: 1; }
+.asset-row-wide .asset-row-meta { margin-block-start: 2px; }
+
+@media (max-width: 360px) {
+  .asset-row-phone .asset-row-heading { gap: 8px; }
+  .asset-row-phone .asset-row-name, .asset-row-hidden .hidden-asset-name { font-size: 16px; }
+}
+</style>
