@@ -4,6 +4,7 @@ import { billFlow } from "./appearanceOptions";
 import { prefs as devicePrefs } from "./deviceAppearance";
 import { tablet } from "./appearance";
 import LedgerCategory from "./LedgerCategory.vue";
+import PostingBadges from "./PostingBadges.vue";
 import { acct, billClock, ledgerFmt as fmt, locationPreferences, profileId, s, type Row } from "./store";
 import { appBase } from "./appBase";
 import { computed } from "vue";
@@ -89,14 +90,7 @@ const actions = [
         }}</small>
         <small v-if="locationPreferences.enabled && locationPreferences.display && event.location">{{ event.location.label || "坐标位置" }}</small>
         <small v-if="showTags && event.tags?.length">{{ event.tags.join(" · ") }}</small>
-        <small v-if="event.postingLabels?.length" class="posting-labels">
-          <span
-            v-for="label in event.postingLabels"
-            :key="label"
-            class="posting-label"
-            >{{ label }}</span
-          >
-        </small>
+        <PostingBadges :event="event" />
       </LedgerCategory>
       <img v-if="s.settings.showBillImages === true && event.imageReceipt" class="bill-thumbnail"
         :src="`${appBase}api/v1/receipts/${event.id}/${event.imageReceipt}?owner=${profileId}&thumbnail=1`"

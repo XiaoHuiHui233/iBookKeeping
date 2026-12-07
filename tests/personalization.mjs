@@ -430,6 +430,30 @@ set("notesFirst", true);
 await nextTick();
 assert.ok(row.all().some((e) => String(e.text).trim() === "1,200.50"));
 row.unmount();
+
+const postingBadges = nodes => nodes.filter(el => el.props.class === "posting-label").map(el => el.text);
+for (const [postingLabels, excludeStats, expected] of [
+  [["自动"], true, ["自动", "不计收支"]],
+  [["自动"], false, ["自动"]],
+  [undefined, true, ["不计收支"]],
+  [undefined, undefined, []],
+  [["自动", "分期1/2"], true, ["自动", "分期1/2", "不计收支"]],
+  [["自动", "不计收支", "不计收支"], true, ["自动", "不计收支"]],
+]) {
+  const event = { ...source, postingLabels, excludeStats, excludeBudget: true };
+  const bill = mount(LedgerRow, { event, active: false });
+  assert.deepEqual(postingBadges(bill.all()), expected, "bill list badges");
+  bill.unmount();
+  for (const mobile of [false, true]) {
+    const asset = mount(mod.exports.AccountDetail, {
+      account: { ...account, included: false, visible: false },
+      flows: { "2020-01": [{ event, delta: 0, balance: 100 }] },
+      display: String, showSigns: true, mobile,
+    });
+    assert.deepEqual(postingBadges(asset.all()), expected, "asset transaction badges");
+    asset.unmount();
+  }
+}
 page.unmount();
 storage.set(
   "ibook.personalization.9",
@@ -714,6 +738,8 @@ state.events.push(
     ...source,
     id: 125,
     currency: "JPY",
+    canEdit: false,
+    postingLabels: ["自动"],
     expense: 120000,
     gross: 120000,
     discount: 0,
@@ -769,6 +795,7 @@ const input = find((e) => e.props.type === "search");
 input.props["onUpdate:modelValue"]("样例备注");
 await settle();
 await click((el) => el.type === "button" && el.props["aria-keyshortcuts"]);
+assert.deepEqual(postingBadges(descendants(find(isTransaction))), ["不计收支"]);
 await click((el) => el.type === "button" && contents(el) === "复制账单");
 const beforeCopy = writes.length;
 await click((el) => el.props.class === "entry-close");
@@ -819,6 +846,12 @@ for (const [name, expected, rowAmount, exclusions] of [
   const beforeView = writes.length;
   const transaction = await openPosting(posting, fixture.id);
   assert.ok(contents(transaction).includes(fixture.note));
+  assert.deepEqual(postingBadges(descendants(transaction)), fixture.id === 125 ? ["自动", "不计收支"] : []);
+  if (fixture.id === 125) {
+    assert.equal((contents(transaction).match(/不计(?:入)?收支/g) || []).length, 1);
+    assert.ok(contents(transaction).includes("不计入预算"));
+    assert.ok(!descendants(transaction).some(el => ["更正流水", "复制账单"].includes(contents(el))));
+  }
   await click(transactionClose);
   assert.ok(!application.all().includes(transaction));
   assert.ok(document.activeElement === posting, "close returns to posting");

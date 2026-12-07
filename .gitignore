@@ -7320,6 +7320,7 @@
 !/ui/PersonalProfile.vue
 !/ui/PersonalizationPage.vue
 !/ui/PlaceMap.vue
+!/ui/PostingBadges.vue
 !/ui/PrimaryCategoryFlow.vue
 !/ui/RefundSettings.vue
 !/ui/Reimbursements.vue
@@ -7415,6 +7416,6 @@
 !/dist/assets/BillMap-CZ0NXuGW.css
 !/dist/assets/maplibre-gl-csp-worker-IWcPH1Lr.js
 !/dist/assets/world-land-D8MPixL-.svg
-!/dist/assets/BillMap-Xo069AM8.js
-!/dist/assets/index-BQ8nCID3.css
-!/dist/assets/index-DMXS3eBU.js
+!/dist/assets/BillMap-Cbg28AQn.js
+!/dist/assets/index-BHiUecTF.css
+!/dist/assets/index-niejbq16.js

@@ -60,6 +60,7 @@ import { prefs as devicePrefs } from "./deviceAppearance";
 import { billFlow, heatLevel } from "./appearanceOptions";
 import TimeSettings from "./TimeSettings.vue";
 import LedgerRow from "./LedgerRow.vue";
+import PostingBadges from "./PostingBadges.vue";
 import { computed, provide, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vue";
 import {
   s,
@@ -2868,9 +2869,7 @@ window.addEventListener("keydown", (e) => {
         {{ detail.date }} {{ billClock(detail.time) }} {{ billClock(detail.time) ? detail.timezone : "" }} ·
         {{ detail.operationLabel ? detail.operationLabel : [names[detail.kind], eventCategoryLabel(detail)].filter(Boolean).join(" · ") }}
       </p>
-      <small v-if="detail.postingLabels?.length" class="posting-labels">
-        <span v-for="label in detail.postingLabels" :key="label" class="posting-label">{{ label }}</span>
-      </small>
+      <PostingBadges :event="detail" />
       <p v-if="detail.executedAt">
         服务器实际执行 {{ new Date(detail.executedAt).toLocaleString() }}
       </p>
@@ -2895,7 +2894,7 @@ window.addEventListener("keydown", (e) => {
       <button v-if="detail.canRefund" @click="rowAction('refund', detail)">登记退款</button>
       <p>
         计入支出 {{ detailAmount(detail.excludeStats ? 0 : detail.expense,detail.currency) }}　计入收入 {{ detailAmount(detail.excludeStats ? 0 : detail.income,detail.currency) }}
-        <small v-if="detail.excludeBudget">不计入预算</small><small v-if="detail.excludeStats">不计入收支</small>
+        <small v-if="detail.excludeBudget">不计入预算</small>
       </p>
       <Attachments :key="detail.id" :event="detail.id" /><button
         v-if="

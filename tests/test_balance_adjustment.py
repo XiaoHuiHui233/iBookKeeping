@@ -144,6 +144,74 @@ class Adjustment(TestCase):
         restore(restored, backup(self.user))
         self.assertEqual(snapshot(restored), snapshot(self.user))
 
+    def test_bill_projection_keeps_automatic_and_statistics_independent(self):
+        from django.contrib.auth.models import AnonymousUser
+        from ledger.month import month_page, month_view
+
+        hidden = self.make_account("CNY", "0", visible=False, included=False)
+        params = dict(owner=self.user.pk, book=self.book, account=hidden, currency="CNY",
+                      date=self.day, amount="2", category="餐饮")
+        expectations = {}
+        for automatic, excludes in ((True, True), (True, False), (False, True), (False, False)):
+            key = f"sample/{int(automatic)}/{int(excludes)}"
+            fields = {**params, **({"excludeStats": excludes} if automatic or excludes else {})}
+            if automatic:
+                rule = self.post(key, "rule", {**fields, "operation": "expense", "period": "month",
+                                               "interval": 1, "count": 1})["id"]
+                apply(self.user, "tick", dict(group="rules", id=rule, due=self.day),
+                      f"schedule/rules/{rule}/{self.day}", executed_at="2024-03-03T00:00:00+00:00")
+                state: dict[str, Any] = snapshot(self.user)
+                ident = state["rules"][-1]["history"][0]
+            else:
+                ident = self.post(key, "expense", {**fields, "excludeBudget": not excludes})["id"]
+            expectations[ident] = (automatic, excludes)
+
+        month = self.day[:7]
+        self.assertEqual(month_page(snapshot(self.user), self.book, {"month": month}, self.user)["rows"], [])
+        scope = dict(owner=self.user.pk, book=self.book)
+        self.post("show-hidden-bills", "assetPreferences", {**scope, "changes": {"hiddenBills": True}})
+        self.post("archive-after", "assetPreferences", {**scope, "changes": {"organize": {
+                   "operation": "archive", "account": hidden}}})
+
+        request = RequestFactory().get("/api/v1/books/month", dict(month=month, owner=self.user.pk))
+        request.user = self.user
+        page = month_view(request, self.book)
+        self.assertEqual(page.status_code, 200)
+        data = json.loads(page.content)
+        self.assertEqual((data["expense"], data["days"][self.day]["expense"], data["budgetExpense"]), (400, 400, 600))
+        request = RequestFactory().get("/api/v1/state", scope)
+        request.user = self.user
+        boot = api(request, "state")
+        self.assertEqual(boot.status_code, 200)
+        for rows in (data["rows"], json.loads(boot.content)["events"]):
+            bills = {r["id"]: r for r in rows if r["kind"] == "expense"}
+            self.assertEqual(bills.keys(), expectations.keys())
+            for ident, (automatic, excludes) in expectations.items():
+                row = bills[ident]
+                self.assertEqual(row.get("postingLabels", []), ["自动"] if automatic else [])
+                self.assertIs(row.get("excludeStats", False), excludes)
+                self.assertIs(row["canEdit"], not automatic)
+                self.assertIs(row["canDelete"], not automatic)
+
+        # Legacy bills can lack the inline rule marker yet still be linked by exact event ID.
+        legacy: dict[str, Any] = snapshot(self.user)
+        ident = next(ident for ident, flags in expectations.items() if flags == (True, False))
+        old_row = next(e for e in legacy["events"] if e["id"] == ident)
+        old_row.pop("rule")
+        old_row.pop("occurrenceId")
+        legacy_page: dict[str, Any] = month_page(legacy, self.book, {"month": month}, self.user)
+        history_row = next(r for r in legacy_page["rows"] if r["id"] == ident)
+        self.assertEqual(history_row["postingLabels"], ["自动"])
+        self.assertFalse(history_row["canEdit"])
+
+        request = RequestFactory().get("/api/v1/books/month", dict(month=month, owner=self.user.pk))
+        request.user = AnonymousUser()
+        self.assertEqual(month_view(request, self.book).status_code, 401)
+        request.user = get_user_model().objects.create(username="different-owner")
+        denied = month_view(request, self.book)
+        self.assertEqual(denied.status_code, 400)
+        self.assertNotIn("rows", json.loads(denied.content))
+
     def test_default_cutoff_and_legacy_replay(self):
         apply(self.user, "income", dict(book=self.book, account=self.account, date="2024-03-03",
               amount="20", category="工资"), "future")

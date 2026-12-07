@@ -3,6 +3,7 @@ import { computed, ref } from "vue";
 import AccountBadge from "./AccountBadge.vue";
 import Icon from "./Icon.vue";
 import LedgerCategory from "./LedgerCategory.vue";
+import PostingBadges from "./PostingBadges.vue";
 import { describe } from "./currencyCatalog";
 import { bounds } from "./ledgerRange";
 import { billClock, month, s, timePrefs, type Row } from "./store";
@@ -151,6 +152,7 @@ function transferRoute(event: Row) {
             <small>{{ date.slice(5) }} {{ billClock(row.event.time) }}</small>
             <small v-if="transferRoute(row.event)">{{ transferRoute(row.event) }}</small>
             <small v-if="row.event.note && row.event.note !== title">{{ row.event.note }}</small>
+            <PostingBadges :event="row.event" />
           </LedgerCategory>
           <span class="account-posting-amount">
             <b>{{ money(row.delta, showSigns) }}</b>
@@ -188,7 +190,11 @@ function transferRoute(event: Row) {
       <h3>{{ date }} <small v-if="daily">流入 {{ flowIn(postings) }} · 流出 {{ flowOut(postings) }}</small></h3>
       <button v-for="row in postings" :key="row.event.id" type="button" class="row account-transaction"
         :data-event-id="row.event.id" aria-haspopup="dialog" :disabled="blocked" @click="viewTransaction(row.event.id, $event)">
-        <LedgerCategory :event="row.event"><small>{{ billClock(row.event.time) || (timePrefs.billTime ? "—" : "") }}</small><small v-if="daily && row.event.note">{{ row.event.note }}</small></LedgerCategory>
+        <LedgerCategory :event="row.event">
+          <small>{{ billClock(row.event.time) || (timePrefs.billTime ? "—" : "") }}</small>
+          <small v-if="daily && row.event.note">{{ row.event.note }}</small>
+          <PostingBadges :event="row.event" />
+        </LedgerCategory>
         <b>{{ showSigns && row.delta>0 ? '+' : '' }}{{ display(row.delta, account.currency) }}<small>余额 {{ display(row.balance, account.currency) }} {{ account.currency }}</small></b>
       </button>
     </template>
