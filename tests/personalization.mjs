@@ -78,6 +78,7 @@ const writes = [],
   adjustResponses = [],
   vibrations = [],
   locations = [];
+let archiveRestoreResponse;
 Object.defineProperties(navigator, {
   languages: { value: ["zh-CN"] },
   vibrate: { value: (p) => vibrations.push(p) },
@@ -189,6 +190,8 @@ globalThis.fetch = async (url, opts) => {
       break;
     case "/api/v1/write":
       writes.push(JSON.parse(opts.body));
+      if (archiveRestoreResponse && writes.at(-1).data.changes?.organize?.operation === "restore")
+        return archiveRestoreResponse(writes.at(-1));
       if ((writes.at(-1).data.adjustVersion === 1 || writes.at(-1).data.balanceAdjustment) && adjustResponses.length)
         return adjustResponses.shift()();
       if (["delete", "deleteVisible"].includes(writes.at(-1).data.changes?.organize?.operation))
@@ -1586,11 +1589,21 @@ assert.equal(location.hash, "#assets");
 
 const beforeMenuAssetBooks = s.settings.assetBooks;
 const menuFixtureIndex = s.accounts.length;
-s.accounts.push({ ...account, id: 15, assetBook: 8, name: "样例归档" },
-                { ...account, id: 17, assetBook: 9, name: "他账本归档" });
-s.settings.assetBooks = {...beforeMenuAssetBooks, 8: {...beforeMenuAssetBooks?.[8], archivedAccounts: [15, 17]}};
+const menuEventIndex = s.events.length;
+const archivedPhone = {id:15, assetBook:8, name:"样例归档话费", kind:"钱包", importedBadge:{type:"preset",label:"话费"},
+  visible:true, included:false, currency:"CNY"};
+const archivedCard = {...archivedPhone, id:18, name:"样例归档饭卡", kind:"充值账户", importedBadge:undefined,
+  subtype:"饭卡", visible:false, currency:"USD"};
+s.accounts.push(archivedPhone, archivedCard,
+  {...account, id:19, assetBook:8, name:"样例归档钱包"},
+  {...archivedPhone, id:17, assetBook:9, name:"他账本归档"},
+  {...account, id:21, assetBook:8, name:"样例普通隐藏", visible:false});
+s.events.push({...source, id:7015, kind:"opening", postings:[[15,2535],[18,-4280],[19,0]]},
+  {...source, id:7017, book:9, kind:"opening", postings:[[15,999900]]});
+s.settings.assetBooks = {...beforeMenuAssetBooks, 8: {...beforeMenuAssetBooks?.[8], archivedAccounts:[15,17,18,19],
+  folders:{...beforeMenuAssetBooks?.[8]?.folders, 自定义归档组:[19]}, groups:["充值账户", "自定义归档组"]}};
 await settle();
-assert.ok(!application.all().some(e => e.props["aria-label"] === "样例归档详情"), "excluded archived accounts stay off the ordinary list");
+assert.ok(!application.all().some(e => e.props["aria-label"] === `${archivedPhone.name}详情`), "excluded archived accounts stay off the ordinary list");
 window.scrollY = 165;
 await openAssetMenu();
 await assetMenuRows().find(e => assetRowLabel(e) === "分组管理").props.onClick();
@@ -1608,16 +1621,166 @@ assert.equal(window.scrollY, 165);
 await openAssetMenu();
 await assetMenuRows().find(e => assetRowLabel(e) === "已归档账户").props.onClick();
 await settle();
-assert.equal(document.activeElement?.text, "已归档账户");
-assert.match(contents(organization()), /样例归档.*恢复/);
-assert.doesNotMatch(contents(organization()), /他账本归档|测试账户/);
-assert.equal(typeof find(e => textButton("恢复")(e) && contents(e.parent).includes("样例归档")).props.onClick, "function");
+const archivePage = () => application.all().find(e => e.type === "main" && e.props.class === "archived-accounts-page");
+assert.ok(archivePage(), "资产 > 更多 > 已归档账户 opens its own full page, not the management panel");
+const archiveNodes = () => descendants(archivePage());
+const archiveBack = e => e.type === "button" && e.props["aria-label"] === "返回" && archiveNodes().includes(e);
+const archiveTitle = () => archiveNodes().find(e => e.type === "h1");
+assert.ok(document.activeElement === archiveTitle());
+assert.equal(contents(archiveTitle()), "已归档账户");
+assert.equal(application.all().filter(e => e.type === "main" || e.type === "h1" || e.type === "header").map(e => e.type).join("|"), "main|header|h1");
+assert.ok(!application.all().some(e => e.type === "nav" || ["添加账户","打开设置","更多","记一笔"].includes(e.props["aria-label"])));
+assert.doesNotMatch(contents(archivePage()), /他账本归档|测试账户|样例普通隐藏|总资产|不计入|恢复/);
+const archiveGroups = () => archiveNodes().filter(e => e.type === "button" && e.props["aria-controls"] && e.props["aria-expanded"] != null);
+assert.deepEqual(archiveGroups().map(assetRowLabel), ["充值账户", "自定义归档组"]);
+const memberList = button => archiveNodes().find(e => e.type === "ul" && e.props.id === button.props["aria-controls"]);
+assert.deepEqual(archiveGroups().map(button => memberList(button)?.children.filter(e => e.type === "li").length), [2, 1]);
+const archiveRow = name => archiveNodes().find(e => e.type === "button" && e.props["aria-haspopup"] === "dialog" && contents(e).includes(name));
+const archiveBalance = row => descendants(row).find(e => e.props.class === "asset-row-balance");
+const phoneArchiveRow = () => archiveRow(archivedPhone.name);
+assertAssetTitle(assetContentOf(phoneArchiveRow()), archivedPhone.name);
+assert.ok(descendants(phoneArchiveRow()).some(e => e.props["data-symbol"] === "话费" && e.children.some(child => child.type === "svg")));
+assert.equal(contents(descendants(phoneArchiveRow()).find(e => e.props.class === "asset-row-type")), "话费");
+assert.equal(contents(archiveBalance(phoneArchiveRow())), "¥25.35000");
+assert.equal(contents(archiveBalance(archiveRow(archivedCard.name))), "$-42.80000");
+assert.ok(!archiveNodes().some(e => /hidden-asset|asset-row-secondary|asset-row-hint|chevron/.test(String(e.props.class)) && e.type !== "svg"));
+assert.equal(archiveNodes().filter(e => e.type === "button").length, 6, "only Back, group toggles and native row buttons are present");
+assert.equal(window.scrollY, 0);
+await click(e => e === archiveGroups()[0]);
+assert.equal(archiveGroups()[0].props["aria-expanded"], false);
+assert.equal(memberList(archiveGroups()[0]).props.hidden, true);
+assert.equal(archiveGroups()[1].props["aria-expanded"], true);
+await click(e => e === archiveGroups()[0]);
+assert.equal(archiveGroups()[0].props["aria-expanded"], true);
+assert.equal(memberList(archiveGroups()[0]).props.hidden, false);
 history.back();
 await settle();
 assert.equal(document.activeElement === assetMenuTrigger(), true);
+assert.equal(window.scrollY, 165);
+const openArchive = async () => {
+  await openAssetMenu();
+  await click(e => assetMenuRows().includes(e) && assetRowLabel(e) === "已归档账户");
+};
+const archiveEye = () => find(e => e.type === "button" && e.props["aria-keyshortcuts"] === "Shift+Enter");
+await archiveEye().props.onClick({detail:0});
+await openArchive();
+assert.deepEqual(archiveNodes().filter(e => e.props.class === "asset-row-balance").map(contents), ["••••", "••••", "••••"]);
+assert.ok(!archiveNodes().some(e => /25\.35|42\.80/.test([contents(e), e.props.title, e.props["aria-label"]].join("|"))), "masked values also stay off accessible labels");
+await click(archiveBack);
+assert.equal(archiveEye().props["aria-label"], "显示金额");
+await archiveEye().props.onClick({detail:0});
+await openArchive();
+
+window.scrollY = 110;
+const archiveDialog = () => archiveNodes().find(e => e.type === "dialog" && e.open);
+const archiveActionButton = text => e => textButton(text)(e) && !!archiveDialog() && descendants(archiveDialog()).includes(e);
+await clickAssetTarget(archiveBalance(phoneArchiveRow()));
+assert.ok(archiveDialog(), "clicking a balance opens only that row's action dialog");
+assert.ok(topLayer.at(-1) === archiveDialog());
+assert.match(contents(archiveDialog()), /账户操作.*样例归档话费/);
+assert.ok(document.activeElement === find(archiveActionButton("取消")));
+assert.ok(!application.all().some(e => e.props.id === "editor-title" || e.props["aria-label"] === "调整余额"));
+assert.deepEqual(descendants(archiveDialog()).filter(e => e.type === "button").map(contents), ["取消", "恢复账户"]);
+await click(archiveActionButton("恢复账户"));
+assert.match(contents(archiveDialog()), /确认恢复账户/);
+assert.ok(document.activeElement === find(archiveActionButton("取消")));
+await click(archiveActionButton("取消"));
+assert.ok(!archiveDialog() && document.activeElement === phoneArchiveRow());
+assert.equal(window.scrollY, 110);
+await phoneArchiveRow().props.onClick({target:phoneArchiveRow(), currentTarget:phoneArchiveRow(), detail:0});
+await settle();
+assert.ok(archiveDialog(), "native row button keyboard activation opens the same dialog");
+const actionEscape = {key:"Escape", stopPropagation(){this.stopped = true;}, preventDefault(){this.prevented = true;}};
+archiveDialog().props.onKeydown(actionEscape);
+await settle();
+assert.ok(actionEscape.stopped && actionEscape.prevented);
+assert.ok(!archiveDialog() && document.activeElement === phoneArchiveRow());
+await clickAssetTarget(phoneArchiveRow());
+await click(archiveActionButton("恢复账户"));
+history.back();
+await settle();
+assert.ok(archivePage() && !archiveDialog() && document.activeElement === phoneArchiveRow(), "Back dismisses the action, not the page");
 assert.equal(writes.length, beforeMenuWrites);
-console.log("Phone asset home More: two scoped destinations, outside/Escape/back and focus restoration passed.");
-s.accounts.splice(menuFixtureIndex, 2);
+
+await clickAssetTarget(archiveRow(archivedCard.name));
+await click(archiveActionButton("恢复账户"));
+const savedArchive = s.settings.assetBooks[8];
+let finishArchiveRestore;
+archiveRestoreResponse = ({ data }) => new Promise(resolve => {
+  finishArchiveRestore = () => {
+    savedArchive.archivedAccounts = savedArchive.archivedAccounts.filter(id => id !== data.changes.organize.account);
+    resolve({ok:true, json:async () => ({id:42})});
+  };
+});
+try {
+  const confirm = find(archiveActionButton("确认恢复"));
+  const accepted = confirm.props.onClick();
+  await confirm.props.onClick();
+  await settle();
+  assert.equal(writes.length, beforeMenuWrites + 1, "double activation still submits exactly one restore");
+  assert.equal(archiveDialog().props["aria-busy"], true);
+  const {action, data, key} = writes.at(-1);
+  assert.equal(action, "assetPreferences");
+  assert.ok(key);
+  assert.deepEqual(data, {book:8, owner:7, changes:{organize:{operation:"restore", account:18}}});
+  finishArchiveRestore();
+  await accepted;
+  await settle();
+  assert.ok(!archiveDialog() && !archiveRow(archivedCard.name));
+  assert.ok(document.activeElement === archiveTitle(), "focus has a stable fallback after deleting the originating row from this list");
+  assert.deepEqual(s.settings.assetBooks[8].archivedAccounts, [15,17,19]);
+  assert.equal(s.accounts.find(a => a.id === 18).visible, false);
+  assert.equal(s.accounts.find(a => a.id === 18).included, false);
+  assert.equal(s.events[menuEventIndex].postings.find(([id]) => id === 18)?.[1], -4280);
+  writes.pop();
+} finally { archiveRestoreResponse = undefined; }
+await click(archiveBack);
+assert.equal(window.scrollY, 165);
+assert.ok(document.activeElement === assetMenuTrigger());
+
+const hiddenMenuEye = archiveEye();
+hiddenMenuEye.props.onKeydown({key:"Enter", shiftKey:true, preventDefault(){}});
+await settle();
+const hiddenFromMenu = find(e => e.type === "dialog" && e.props["aria-labelledby"] === "hidden-assets-title");
+assert.equal(hiddenFromMenu.open, true);
+assert.match(contents(hiddenFromMenu), /样例普通隐藏/);
+assert.match(contents(hiddenFromMenu), /样例归档饭卡/, "a restored hidden account returns to its prior list");
+assert.doesNotMatch(contents(hiddenFromMenu), /样例归档话费|样例归档钱包|他账本归档/);
+history.back();
+await settle();
+assert.equal(hiddenFromMenu.open, false);
+
+// The existing tablet More destination reuses the standalone page and returns
+// to the actual wide trigger without replacing the ordinary asset panes.
+const beforeArchiveViewport = [globalThis.innerWidth, globalThis.innerHeight];
+mod.exports.phone.value = false;
+mod.exports.tablet.value = true;
+globalThis.innerWidth = 1180;
+globalThis.innerHeight = 820;
+await settle();
+const tabletMore = () => find(e => e.type === "button" && e.props.class === "asset-more");
+tabletMore().rect = {left:400, right:444, top:48, bottom:92};
+await tabletMore().props.onClick({currentTarget:tabletMore()});
+await settle();
+await click(e => textButton("归档")(e) && e.parent?.props.class === "popover");
+assert.ok(archivePage() && !application.all().some(e => e.props.class === "ipad-rail"));
+assert.equal(contents(archiveBalance(phoneArchiveRow())), "¥25.35000");
+await click(archiveBack);
+assert.ok(document.activeElement === tabletMore());
+assert.ok(application.all().some(e => e.props.class === "ipad-rail"));
+mod.exports.tablet.value = false;
+mod.exports.phone.value = true;
+[globalThis.innerWidth, globalThis.innerHeight] = beforeArchiveViewport;
+await settle();
+savedArchive.archivedAccounts = [];
+await openArchive();
+assert.match(contents(archivePage()), /暂无归档账户/);
+assert.equal(archiveGroups().length, 0);
+await click(archiveBack);
+assert.equal(writes.length, beforeMenuWrites);
+console.log("Asset archive: isolated phone/tablet page, native balances/mask, group collapse, focus/history, one restore and hidden-list separation passed.");
+s.accounts.splice(menuFixtureIndex, 5);
+s.events.splice(menuEventIndex, 2);
 s.settings.assetBooks = beforeMenuAssetBooks;
 window.innerWidth = 400;
 window.innerHeight = 800;

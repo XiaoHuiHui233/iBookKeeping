@@ -7164,6 +7164,7 @@
 !ui/AmountExpressionField.vue
 !ui/App.vue
 !ui/AppearanceSettings.vue
+!ui/ArchivedAccounts.vue
 !ui/AssetAccountActions.vue
 !ui/AssetAccountDetail.vue
 !ui/AssetGestureRow.vue
@@ -7322,7 +7323,7 @@
 !ui/TransactionTags.vue
 !ledger/transfer_endpoints.py
 !dist/assets/BillMap-B_2XlUEk.css
-!dist/assets/BillMap-C8XxqN9F.js
-!dist/assets/index-CB6f_l75.js
-!dist/assets/index-u2y2deSy.css
+!dist/assets/BillMap-BNeIu6UG.js
+!dist/assets/index-BPcwz9Dr.js
+!dist/assets/index-Bh12deAx.css
 !ui/transferProjection.ts

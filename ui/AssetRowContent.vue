@@ -7,8 +7,8 @@ import type { Row } from "./store";
 const props = defineProps<{
   members: Row[];
   typeFor: (account: Row) => string;
-  asOf: string;
-  layout: "phone" | "hidden" | "wide";
+  asOf?: string;
+  layout: "phone" | "hidden" | "wide" | "archive";
   opened?: boolean;
   pressed?: boolean;
   currencyPrompt?: boolean;
@@ -21,6 +21,10 @@ function openFrom(event?: MouseEvent) {
   emit("open", wideName.value ?? heading.value ?? event?.currentTarget ?? null);
 }
 function openRowBackground(event: MouseEvent) {
+  if (archived.value) {
+    if (!event.defaultPrevented) emit("open", event.currentTarget);
+    return;
+  }
   // A child button owns its own action and, for currency members, its focus.
   // Both the card background and amounts without a member go to the name control.
   if (!event.defaultPrevented && !(event.target as Element | null)?.closest?.("button")) openFrom(event);
@@ -28,11 +32,15 @@ function openRowBackground(event: MouseEvent) {
 const first = computed(() => props.members[0]);
 const grouped = computed(() => props.members.length > 1);
 const wide = computed(() => props.layout === "wide");
-const label = computed(() => assetRowExclusion(props.members));
+const archived = computed(() => props.layout === "archive");
+const label = computed(() => archived.value ? "" : assetRowExclusion(props.members));
 const exclusionId = `${useId()}-asset-exclusion`;
 const description = computed(() => label.value ? exclusionId : undefined);
 const detailLabel = computed(() => `${first.value.name}${grouped.value ? ' 账户组' : ''}详情`);
-const presentations = computed(() => new Map(props.members.map(member => [member.id, assetRowSchedule(member, props.asOf)])));
+const presentations = computed(() => {
+  const asOf = props.asOf;
+  return new Map(!archived.value && asOf ? props.members.map(member => [member.id, assetRowSchedule(member, asOf)]) : []);
+});
 const firstPresentation = computed(() => presentations.value.get(first.value.id));
 const typeLabel = computed(() => firstPresentation.value?.loan ? "[贷款]" : props.typeFor(first.value));
 const scheduleFor = (member: Row) => {
@@ -56,15 +64,17 @@ const describeMember = (member: Row) => member.included === false ? description.
 </script>
 
 <template>
-  <div class="asset-row-content" :class="[`asset-row-${layout}`, layout === 'hidden' ? 'hidden-asset-row' : 'row']"
+  <component :is="archived ? 'button' : 'div'" class="asset-row-content"
+    :class="[`asset-row-${layout}`, archived ? undefined : layout === 'hidden' ? 'hidden-asset-row' : 'row']"
+    :type="archived ? 'button' : undefined" :aria-haspopup="archived ? 'dialog' : undefined"
     @click="openRowBackground">
-    <component :is="wide ? 'div' : 'button'" ref="heading"
-      class="asset-row-heading" :class="wide ? undefined : layout === 'hidden' ? 'hidden-asset-open' : 'account-name'"
-      :type="wide ? undefined : 'button'" :data-asset-detail="wide ? undefined : ''"
-      :aria-label="wide ? undefined : detailLabel" :aria-describedby="wide ? undefined : description"
-      :aria-expanded="wide ? undefined : opened" :aria-keyshortcuts="wide ? undefined : 'ArrowLeft ArrowRight Escape'"
-      :title="wide ? undefined : layout === 'hidden' ? '左滑或按左方向键显示操作' : first.name"
-      @click="!wide && openFrom($event)">
+    <component :is="wide ? 'div' : archived ? 'span' : 'button'" ref="heading"
+      class="asset-row-heading" :class="wide || archived ? undefined : layout === 'hidden' ? 'hidden-asset-open' : 'account-name'"
+      :type="wide || archived ? undefined : 'button'" :data-asset-detail="wide || archived ? undefined : ''"
+      :aria-label="wide || archived ? undefined : detailLabel" :aria-describedby="wide || archived ? undefined : description"
+      :aria-expanded="wide || archived ? undefined : opened" :aria-keyshortcuts="wide || archived ? undefined : 'ArrowLeft ArrowRight Escape'"
+      :title="wide || archived ? undefined : layout === 'hidden' ? '左滑或按左方向键显示操作' : first.name"
+      @click="!wide && !archived && openFrom($event)">
       <AccountBadge :account="first" :members="grouped ? members : undefined" />
       <component :is="wide ? 'div' : 'span'" class="asset-row-identity">
         <span class="asset-list-title">
@@ -81,12 +91,12 @@ const describeMember = (member: Row) => member.included === false ? description.
           <small v-if="rowReference" class="asset-loan-reference"
             title="每月约定还款日，仅作日历参考，不是实际待还">{{ rowReference }}</small>
         </span>
-        <slot name="under-name" :describe-member="describeMember" />
+        <slot v-if="!archived" name="under-name" :describe-member="describeMember" />
       </component>
     </component>
     <slot name="figures" :describe-member="describeMember" :schedule-for="scheduleFor"
       :amounts-for="amountsFor" :has-secondary="hasSecondary" />
-  </div>
+  </component>
 </template>
 
 <style scoped>
@@ -151,6 +161,28 @@ const describeMember = (member: Row) => member.included === false ? description.
 .asset-row-hidden .account-badge { width: 36px; height: 36px; }
 .asset-row-hidden .hidden-asset-name { font-size: 15px; line-height: 20px; font-weight: 600; }
 
+.asset-row-archive {
+  --asset-identity-gap: 3px;
+  --asset-meta-leading: 16px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) fit-content(48%);
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 65px;
+  padding: 10px 18px;
+  background: none;
+  border-radius: 0;
+  text-align: start;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+.asset-row-archive:active { background: light-dark(rgb(0 0 0 / 5%), rgb(255 255 255 / 6%)); }
+.asset-row-archive:focus-visible { outline-offset: -3px; border-radius: 10px; }
+.asset-row-archive .asset-row-heading { display: flex; align-items: center; gap: 11px; }
+.asset-row-archive .asset-list-name { font-size: 15px; font-weight: 600; line-height: 20px; }
+.asset-row-archive .account-badge { border-width: 1px; }
+
 .asset-row-wide .asset-row-heading { display: flex; align-items: center; gap: inherit; flex: 1; }
 .asset-row-wide .asset-row-identity { flex: 1; }
 .asset-row-wide .asset-row-meta { margin-block-start: 2px; }
@@ -160,5 +192,7 @@ const describeMember = (member: Row) => member.included === false ? description.
 @media (max-width: 360px) {
   .asset-row-phone .asset-row-heading { gap: 8px; }
   .asset-row-hidden .asset-row-heading { gap: 8px; }
+  .asset-row-archive { padding-inline: 12px; gap: 8px; }
+  .asset-row-archive .asset-row-heading { gap: 8px; }
 }
 </style>

@@ -42,6 +42,7 @@ import { savingSymbol, phoneSavingTitles, usePhoneSavingsWidth } from "./savingT
 import { phone, readPreference, tablet, writePreference } from "./appearance";
 import MobileAssetGroups from "./MobileAssetGroups.vue";
 import HiddenAssetsList from "./HiddenAssetsList.vue";
+import ArchivedAccounts from "./ArchivedAccounts.vue";
 import AssetRowContent from "./AssetRowContent.vue";
 import AssetRowAmounts from "./AssetRowAmounts.vue";
 import type { AssetRowOperation, AssetRowOrders, AssetRowView } from "./useAssetRowGestures";
@@ -1215,20 +1216,31 @@ function openSelectedAssetEntry(kind: AssetEntryKind) {
       (kind === "topUp" && !selectedTopUp.value) || (kind === "repayment" && !canRepayAsset(account))) return;
   open("entry", assetEntrySeed(account, kind));
 }
-function showAssetPanel(panel: "groups" | "archive") {
-  assetPanel.value = panel;
-  dismissMenu();
-}
-
 type PhoneAssetOverlay = "menu" | "groups" | "archive";
 const phoneAssetOverlay = ref<PhoneAssetOverlay | "">("");
+// The archive is a standalone destination from both the phone and wide menus.
+const archiveAllowed = computed(() => route.value === "assets" && !!hiddenScope.value);
 const phoneAssetMenuAllowed = computed(() => phone.value && route.value === "assets" &&
   !selectedAccount.value && !!hiddenScope.value);
 const phoneAssetMenuTrigger = ref<HTMLButtonElement>();
+const wideAssetMenuTrigger = ref<HTMLButtonElement>();
 const phoneAssetMenuFirst = ref<HTMLButtonElement>();
 const assetPanelTitle = ref<HTMLElement>();
+const archiveActionId = ref<number>();
 let phoneAssetOverlayReturning = false;
 let phoneAssetPanelScroll: number | undefined;
+
+function showAssetPanel(panel: "groups" | "archive") {
+  if (panel === "archive") {
+    if (!archiveAllowed.value) return;
+    menu.value = false;
+    history.pushState({ ...history.state, assetHomeOverlay: { scope: hiddenScope.value, view: "archive" } }, "");
+    void renderPhoneAssetOverlay("archive");
+  } else {
+    assetPanel.value = panel;
+    dismissMenu();
+  }
+}
 
 async function renderPhoneAssetOverlay(view: PhoneAssetOverlay | "", restoreFocus = true) {
   if (phoneAssetOverlay.value === view) return;
@@ -1237,9 +1249,10 @@ async function renderPhoneAssetOverlay(view: PhoneAssetOverlay | "", restoreFocu
   else phoneAssetPanelScroll = undefined;
   phoneAssetOverlay.value = view;
   assetPanel.value = view === "menu" ? "" : view;
+  if (view !== "archive") archiveActionId.value = undefined;
   if (!restoreFocus) return;
   await nextTick();
-  if (phoneAssetOverlay.value !== view || !phoneAssetMenuAllowed.value) return;
+  if (phoneAssetOverlay.value !== view || !archiveAllowed.value) return;
   if (view === "menu") {
     phoneAssetMenuFirst.value?.focus({ preventScroll: true });
   } else if (view) {
@@ -1247,7 +1260,7 @@ async function renderPhoneAssetOverlay(view: PhoneAssetOverlay | "", restoreFocu
     assetPanelTitle.value?.focus({ preventScroll: true });
   } else {
     if (homeScroll !== undefined) window.scrollTo(0, homeScroll);
-    phoneAssetMenuTrigger.value?.focus({ preventScroll: true });
+    (phoneAssetMenuTrigger.value ?? wideAssetMenuTrigger.value)?.focus({ preventScroll: true });
   }
 }
 function openPhoneAssetMenu() {
@@ -1270,11 +1283,30 @@ function dismissPhoneAssetOverlay() {
     history.back();
   } else void renderPhoneAssetOverlay("");
 }
+function openArchiveAction(account: number) {
+  const state = history.state?.assetHomeOverlay;
+  if (!archiveAllowed.value || state?.scope !== hiddenScope.value || state.view !== "archive" ||
+      phoneAssetOverlayReturning || archiveActionId.value !== undefined || !isArchivedAccount(account)) return;
+  const next = { ...history.state, assetHomeOverlay: { ...state, account } };
+  if (state.account == null) history.pushState(next, "");
+  else history.replaceState(next, "");
+  archiveActionId.value = account;
+}
+function dismissArchiveAction() {
+  if (archiveActionId.value === undefined || phoneAssetOverlayReturning) return;
+  const state = history.state?.assetHomeOverlay;
+  if (state?.scope === hiddenScope.value && state.view === "archive" && state.account === archiveActionId.value) {
+    phoneAssetOverlayReturning = true;
+    history.back();
+  } else archiveActionId.value = undefined;
+}
 function syncPhoneAssetOverlayHistory(event: PopStateEvent) {
-  const here = phoneAssetMenuAllowed.value && location.hash === "#assets";
+  const here = archiveAllowed.value && location.hash === "#assets";
   const state = event.state?.assetHomeOverlay;
   phoneAssetOverlayReturning = false;
-  if (here && state?.scope === hiddenScope.value && ["menu", "groups", "archive"].includes(state.view)) {
+  if (here && state?.scope === hiddenScope.value &&
+      (state.view === "archive" || phoneAssetMenuAllowed.value && ["menu", "groups"].includes(state.view))) {
+    archiveActionId.value = state.view === "archive" && isArchivedAccount(state.account) ? state.account : undefined;
     void renderPhoneAssetOverlay(state.view);
     return true;
   }
@@ -1282,8 +1314,9 @@ function syncPhoneAssetOverlayHistory(event: PopStateEvent) {
   void renderPhoneAssetOverlay("", here);
   return here;
 }
-watch([phoneAssetMenuAllowed, hiddenScope], () => {
+watch([phoneAssetMenuAllowed, archiveAllowed, hiddenScope], ([mobile, archive, scope], [,,previousScope]) => {
   if (!phoneAssetOverlay.value) return;
+  if (scope === previousScope && (phoneAssetOverlay.value === "archive" ? archive : mobile)) return;
   phoneAssetOverlayReturning = false;
   void renderPhoneAssetOverlay("", false);
 });
@@ -1397,6 +1430,13 @@ async function organize(operation: string, account?: number, name?: string | nul
 }
 function writeAssetOrganization(operation: string, account?: number, name?: string | null, key?: string) {
   return write("assetPreferences", {book:book.value, owner:profileId.value, changes:{organize:{operation, account, name}}}, key);
+}
+async function restoreArchivedAccount(account: number, key: string) {
+  if (!archiveAllowed.value || assetPanel.value !== "archive" || archiveActionId.value !== account ||
+      !isArchivedAccount(account)) throw new Error("该账户已不在当前账本的归档列表中");
+  const scope = hiddenScope.value;
+  await writeAssetOrganization("restore", account, undefined, key);
+  if (scope === hiddenScope.value && isArchivedAccount(account)) throw new Error("尚未读回恢复结果，请重试");
 }
 function groupFor(account: Row) {
   return folderFor(account.id) ?? accountGroup(account);
@@ -1604,6 +1644,13 @@ const assetValuationText = computed(() => accounts.value.some(a => a.currency !=
   : "");
 const archivedAccounts = computed(() => accounts.value.filter(a => archivedIds.value.has(a.id)));
 const archivedGroups = computed(() => orderedGroupNames(archivedAccounts.value));
+function isArchivedAccount(id: unknown) {
+  return archivedAccounts.value.some(account => account.id === id);
+}
+function archivedAssetBalance(account: Row) {
+  const amount = display(account.balance, account.currency);
+  return hidden.value ? amount : describe(account.currency).symbol + amount;
+}
 const phoneSavingsWidth = usePhoneSavingsWidth();
 const savingMethods: Record<string,string> = {fixed:"定额存钱法", flexible:"灵活存钱法", "52-week":"52周存钱法", "365-day":"365存钱法"};
 function selectMonth(e: Event) {
@@ -2074,6 +2121,7 @@ function fallbackParent() {
 function back() {
   if (editor.value) closeEditor();
   else if (detail.value) dismissTransactionDetail();
+  else if (archiveActionId.value !== undefined) dismissArchiveAction();
   else if (phoneAssetOverlay.value) dismissPhoneAssetOverlay();
   else if (menu.value) menu.value = false;
   else if (!loanPage.value && phoneAssetDetail.value) backFromPhoneAssetDetail();
@@ -2217,6 +2265,10 @@ window.addEventListener("keydown", (e) => {
   <InstallmentManagement v-else-if="route === 'installments'" :key="[profileId,bookReset].join('/')" @back="back" @transaction="detail = $event"/>
   <TagManagement v-else-if="route === 'taxonomy'" :key="profileId + '/' + book" :owner="profileId" :book="book" @back="back" />
   <PersonalProfile v-else-if="route === 'profile' || route === 'password'" :key="route + profileId" :focus-password="focusProfilePassword" :display-name="displayName" @rename="rename" :owner="profileId" :avatar-url="avatarUrl" @avatar="setAvatar" @back="back" @logout="user = ''; detail = undefined; editor = ''; nav('books')" />
+  <ArchivedAccounts v-else-if="assetHomeRoute && assetPanel === 'archive'" :key="hiddenScope"
+    :accounts="archivedAccounts" :groups="archivedGroups" :group-for="groupFor"
+    :balance="archivedAssetBalance" :money="assetMoney" :action="archiveActionId" :restore="restoreArchivedAccount"
+    @open="openArchiveAction" @dismiss="dismissArchiveAction" @back="back" />
   <template v-else
     ><nav v-if="tablet && !loanPage" class="ipad-rail" :aria-label="t('侧栏导航')" :inert="!!editor || !!detail">
       <button class="avatar" :aria-label="t('打开设置')" data-menu-trigger @click="nav('settings')"><img v-if="avatarUrl" :src="avatarUrl" alt=""/><Icon v-else name="user"/></button>
@@ -2287,7 +2339,8 @@ window.addEventListener("keydown", (e) => {
           <button v-if="phoneAssetMenuAllowed && !assetPanel" ref="phoneAssetMenuTrigger" class="round" type="button"
             :aria-label="t('更多')" aria-haspopup="dialog" aria-controls="asset-home-menu" :aria-expanded="phoneAssetOverlay === 'menu'"
             @click="openPhoneAssetMenu"><Icon name="more" /></button>
-          <button v-else-if="(route==='assets' && !tablet && !phone) || route==='savings'" class="round" :aria-label="t('更多')" data-menu-trigger aria-haspopup="dialog" :aria-expanded="menu === 'context'" @click="toggleMenu('context', $event)"><Icon name="more"/></button>
+          <button v-else-if="route==='assets' && !tablet && !phone" ref="wideAssetMenuTrigger" class="round" :aria-label="t('更多')" data-menu-trigger aria-haspopup="dialog" :aria-expanded="menu === 'context'" @click="toggleMenu('context', $event)"><Icon name="more"/></button>
+          <button v-else-if="route==='savings'" class="round" :aria-label="t('更多')" data-menu-trigger aria-haspopup="dialog" :aria-expanded="menu === 'context'" @click="toggleMenu('context', $event)"><Icon name="more"/></button>
           <button
             v-if="!ruleBillsPage && !['settings','rules','currencySettings','refundSettings','billImageSettings','accountTemplates','templateList'].includes(route)" class="round avatar"
             :aria-label="t('打开设置')" data-menu-trigger @click="nav('settings')"
@@ -2543,43 +2596,30 @@ window.addEventListener("keydown", (e) => {
         </template>
       </template>
       <template v-else-if="assetHomeRoute"
-        ><section v-if="assetPanel" class="asset-organization">
+        ><section v-if="assetPanel === 'groups'" class="asset-organization">
           <header>
             <button @click="closeAssetPanel">返回</button>
-            <h2 ref="assetPanelTitle" tabindex="-1">{{ assetPanel === "groups"
-              ? (phoneAssetOverlay ? t("分组管理") : "资产分组")
-              : (phoneAssetOverlay ? t("已归档账户") : "归档") }}</h2>
+            <h2 ref="assetPanelTitle" tabindex="-1">{{ phoneAssetOverlay ? t("分组管理") : "资产分组" }}</h2>
           </header>
-          <template v-if="assetPanel === 'groups'">
-            <button @click="folderDialog?.showModal()">创建分组</button>
-            <dialog ref="folderDialog" class="asset-folder-dialog" aria-labelledby="folder-title" @close="folderName=''">
+          <button @click="folderDialog?.showModal()">创建分组</button>
+          <dialog ref="folderDialog" class="asset-folder-dialog" aria-labelledby="folder-title" @close="folderName=''">
             <form @submit.prevent="organize('create', undefined, folderName.trim())">
               <header><button type="button" @click="folderDialog?.close()">取消</button><h2 id="folder-title">创建新分组</h2><button :disabled="organizing || !folderName.trim()">完成</button></header>
               <label>分组名称<input v-model="folderName" required maxlength="60" /></label>
             </form>
-            </dialog>
-            <section v-for="group in new Set([...orderedGroupNames(listedAccounts), ...Object.keys(folders)])" :key="group">
-              <h3>{{ group }}</h3>
-              <div class="row" v-for="a in listedAccounts.filter(account => groupFor(account) === group)" :key="a.id">
-                <label>{{ a.name }} · {{ a.currency }}<select :value="folderFor(a.id) ?? ''" :disabled="organizing" @change="organize('move', a.id, ($event.target as HTMLSelectElement).value || null)">
-                  <option value="">{{ accountGroup(a) }}</option>
-                  <option v-for="(_,name) in folders" :key="name">{{ name }}</option>
-                </select></label>
-                <button :disabled="organizing" @click="organize('archive', a.id)">归档</button>
-              </div>
-            </section>
-          </template>
-          <template v-else>
-            <p v-if="!archivedGroups.length">暂无归档账户</p>
-            <section v-for="group in archivedGroups" :key="group">
-              <h3>{{ group }}</h3>
-              <div class="row" v-for="a in archivedAccounts.filter(a => groupFor(a) === group)" :key="a.id">
-                {{ a.name }} · {{ a.currency }}<button :disabled="organizing" @click="organize('restore',a.id)">恢复</button>
-              </div>
-            </section>
-          </template>
+          </dialog>
+          <section v-for="group in new Set([...orderedGroupNames(listedAccounts), ...Object.keys(folders)])" :key="group">
+            <h3>{{ group }}</h3>
+            <div class="row" v-for="a in listedAccounts.filter(account => groupFor(account) === group)" :key="a.id">
+              <label>{{ a.name }} · {{ a.currency }}<select :value="folderFor(a.id) ?? ''" :disabled="organizing" @change="organize('move', a.id, ($event.target as HTMLSelectElement).value || null)">
+                <option value="">{{ accountGroup(a) }}</option>
+                <option v-for="(_,name) in folders" :key="name">{{ name }}</option>
+              </select></label>
+              <button :disabled="organizing" @click="organize('archive', a.id)">归档</button>
+            </div>
+          </section>
         </section><div v-else class="ipad-split"><div v-show="!phoneAssetDetail" class="ipad-pane"><article class="hero">
-          <button v-if="tablet" class="asset-more" data-menu-trigger aria-haspopup="dialog" :aria-expanded="menu === 'context'" @click="toggleMenu('context', $event)">更多</button>
+          <button v-if="tablet" ref="wideAssetMenuTrigger" class="asset-more" data-menu-trigger aria-haspopup="dialog" :aria-expanded="menu === 'context'" @click="toggleMenu('context', $event)">更多</button>
           <div v-if="phoneAssetHome" class="asset-net-caption">
             <small title="纳入汇总的净资产">净资产</small>
             <button ref="assetEye" type="button" class="asset-phone-eye" :aria-label="hidden?'显示金额':'遮蔽金额'"
