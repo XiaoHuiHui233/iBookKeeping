@@ -25,11 +25,12 @@ const cropIds = new Set(allCrops.map(item => item.id));
 <script setup lang="ts">
 import { computed } from "vue";
 import { appBase } from "./appBase";
+import { accountCreditProfile, accountType } from "./assetPreferences";
 import { glyphs } from "./iconTokens";
 import Icon from "./Icon.vue";
 import type { Row } from "./store";
 
-const props = defineProps<{ bank?: string; account?: Row }>();
+const props = defineProps<{ bank?: string; account?: Row; members?: Row[] }>();
 const selectedSubtype = computed(() => {
   const a = props.account;
   if (a && kinds.has(a.subtype) && kinds.get(a.subtype) === a.kind)
@@ -53,16 +54,30 @@ const chosen = computed(() => {
     ? icon
     : undefined;
 });
+const creditSubtype = computed(() => {
+  const a = props.account;
+  if (!a || props.bank !== undefined) return;
+  const profile = accountCreditProfile(a);
+  if (profile === "loan" || profile === "mortgage") return "贷款";
+  if (profile === "revolving") return accountType(a);
+});
 const subtype = computed(() => {
   const a = props.account;
+  if (creditSubtype.value) return creditSubtype.value;
   if (selectedSubtype.value) return selectedSubtype.value;
   if (a?.importedBadge?.type === "preset" && kinds.has(a.importedBadge.label))
     return a.importedBadge.label as string;
 });
 const bankLogo = computed(() => bankName.value && logos.get(bankName.value));
 const presentationLogo = computed(() => {
-  const id = props.account?.presentationLogo;
-  return props.bank === undefined && typeof id === "string" ? logoById.get(id) : undefined;
+  if (props.bank !== undefined) return;
+  const explicit = logoById.get(props.account?.presentationLogo);
+  if (explicit) return explicit;
+  if (bankName.value && (bankLogo.value || bankCrops.has(bankName.value))) return;
+  // A confirmed currency group is already one presentation identity. Keep a
+  // verified member's binding if it is the only one, never guess between brands.
+  const ids = new Set(props.members?.map(a => a.presentationLogo).filter(id => logoById.has(id)));
+  if (ids.size === 1) return logoById.get([...ids][0]);
 });
 const crop = computed(() =>
   bankName.value
@@ -76,13 +91,14 @@ const logo = computed(
       ? bankLogo.value || crop.value
       : presetArt.get(subtype.value || "") || crop.value)),
 );
-const symbol = computed(
-  () =>
-    !chosen.value && !presentationLogo.value &&
-    (bankName.value
-      ? bankName.value === "其他银行" && accountSymbols.其他银行
-      : accountSymbols[subtype.value || ""]),
-);
+const symbolName = computed(() => {
+  if (chosen.value || presentationLogo.value || (creditSubtype.value && logo.value)) return;
+  if (bankName.value === "其他银行") return bankName.value;
+  if (creditSubtype.value)
+    return Object.hasOwn(accountSymbols, creditSubtype.value) ? creditSubtype.value : "其他信用";
+  if (!bankName.value) return subtype.value;
+});
+const symbol = computed(() => accountSymbols[symbolName.value || ""]);
 const fit = computed(() => {
   const item = presentationLogo.value ? bankById.get(presentationLogo.value.id) : bankLogo.value;
   const fit = item && item.basis?.comparisonFit104px;
@@ -102,7 +118,7 @@ const fit = computed(() => {
       crop: logo && cropIds.has(logo.id),
     }"
     :data-logo="logo ? logo.id : undefined"
-    :data-symbol="symbol ? bankName || subtype : undefined"
+    :data-symbol="symbol ? symbolName : undefined"
     :data-user-icon="chosen"
     :title="!logo && !chosen && !symbol ? '暂无已核实标识' : undefined"
     aria-hidden="true"
@@ -140,9 +156,11 @@ const fit = computed(() => {
   color: white;
 }
 .account-badge[data-symbol="现金钱包"],
+.account-badge[data-symbol="公积金"],
 .account-badge[data-symbol="储蓄卡"] {
   background: #ffbd1d;
 }
+.account-badge[data-symbol="现金钱包"], .account-badge[data-symbol="公积金"] { border-width: 1px; }
 .account-badge[data-symbol="其他银行"] {
   background: #f1c863;
 }

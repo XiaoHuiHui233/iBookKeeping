@@ -1,0 +1,34 @@
+<script setup lang="ts">
+defineProps<{
+  balance?: string;
+  currency: string;
+  money: (amount: number, currency: string) => string;
+  available?: number | null;
+  loan?: boolean;
+  loanTotal?: number;
+  masked?: boolean;
+}>();
+</script>
+
+<template>
+  <span class="asset-amount-lines">
+    <span v-if="balance !== undefined" class="asset-row-balance">{{ balance }}</span>
+    <span v-if="!masked && loan" class="asset-row-secondary">总贷款：{{ loanTotal == null ? '暂无本息资料' : money(loanTotal, currency) }}</span>
+    <span v-else-if="!masked && available != null" class="asset-row-secondary">可用额度 {{ money(available, currency) }}</span>
+  </span>
+</template>
+
+<style scoped>
+.asset-amount-lines {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+  text-align: end;
+  overflow-wrap: anywhere;
+  font-family: var(--amount-font);
+  font-variant-numeric: tabular-nums;
+}
+.asset-row-balance { font-size: 15px; font-weight: 400; line-height: 20px; word-spacing: -.18em; }
+.asset-row-secondary { color: light-dark(var(--muted), #929292); font-size: 11.5px; font-weight: 400; line-height: 16px; }
+@media (max-width: 360px) { .asset-row-balance { font-size: 14px; } }
+</style>

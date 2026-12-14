@@ -3,6 +3,7 @@ import { computed, ref, useId } from "vue";
 import Icon from "./Icon.vue";
 import type { Row } from "./store";
 import AssetGestureRow from "./AssetGestureRow.vue";
+import AssetRowAmounts from "./AssetRowAmounts.vue";
 import AssetRowContent from "./AssetRowContent.vue";
 import { orderedAssetRows, useAssetRowGestures, type AssetRowOperation, type AssetRowOrders } from "./useAssetRowGestures";
 
@@ -21,7 +22,6 @@ const props = defineProps<{
 }>();
 const emit = defineEmits<{
   open: [account: Row, trigger: EventTarget | null];
-  adjust: [account: Row];
   action: [operation: AssetRowOperation, accounts: Row[], trigger?: HTMLElement];
   reorder: [group: string, ids: number[]];
 }>();
@@ -53,25 +53,25 @@ function toggle(name: string) {
       <AssetGestureRow v-for="{ first: a, members } in displayed.get(name)" :key="a.id" as="div" class="mobile-asset-swipe"
         :group="name" :members="members" :gestures="gestures" :inactive="inactive"
         @action="(...args) => emit('action', ...args)" v-slot="{opened, activate}">
-      <AssetRowContent layout="phone" :members="members" :type-for="typeFor" :as-of="asOf" :opened="opened"
+      <AssetRowContent layout="phone" :members="members" :type-for="typeFor" :as-of="asOf" :opened="opened" :credit="credit"
         :currency-prompt="currencyPrompt === a.id"
-        @open="activate(() => members.length > 1 ? currencyPrompt = a.id : emit('open', a, $event.currentTarget))">
-      <template #figures="{ describeMember, scheduleFor }">
+        @open="activate(() => members.length > 1 ? currencyPrompt = a.id : emit('open', a, $event))">
+      <template #figures="{ describeMember, scheduleFor, amountsFor, hasSecondary }">
         <div v-if="!masked || members.length > 1" class="asset-row-ledger">
-          <span v-if="!masked && members.length > 1" class="asset-row-balance">{{ balance(members) }}</span>
-          <button v-for="member in members" :key="member.id" type="button" class="asset-row-money"
-            :aria-label="members.length > 1 ? `${member.name} ${member.currency}详情` : `调整余额 ${member.name}`"
-            :aria-describedby="members.length === 1 ? `${listId}-balance-${member.id}`
-              : describeMember(member)"
-            @click="activate(() => { currencyPrompt = undefined; members.length > 1
-              ? emit('open', member, $event.currentTarget) : emit('adjust', member); })">
-            <span v-if="members.length === 1" :id="`${listId}-balance-${member.id}`" class="asset-row-balance">{{ balance(members) }}</span>
-            <span class="asset-row-credit" v-if="members.length > 1 || credit[member.id]?.available != null">
-              <span v-if="members.length > 1">{{ member.currency }} ›</span>
-              <span v-if="!masked && credit[member.id]?.available != null">可用额度 {{ money(credit[member.id].available, member.currency) }}</span>
-              <span v-if="members.length > 1 && scheduleFor(member)" class="asset-row-hint">{{ scheduleFor(member) }}</span>
-            </span>
-          </button>
+          <AssetRowAmounts v-if="!masked" :balance="balance(members)" :currency="a.currency" :money="money"
+            v-bind="members.length === 1 ? amountsFor(a) : {}" />
+          <template v-if="members.length > 1">
+            <button v-for="member in members" :key="member.id" type="button" class="asset-row-money"
+              :aria-label="`${member.name} ${member.currency}详情`" :aria-describedby="describeMember(member)"
+              @click="activate(() => { currencyPrompt = undefined; emit('open', member, $event.currentTarget); })">
+              <span class="asset-row-credit">
+                <span>{{ member.currency }} ›</span>
+                <span v-if="scheduleFor(member)" class="asset-row-hint">{{ scheduleFor(member) }}</span>
+              </span>
+              <AssetRowAmounts v-if="!masked && hasSecondary(member)" v-bind="amountsFor(member)"
+                :currency="member.currency" :money="money" />
+            </button>
+          </template>
         </div>
       </template>
       </AssetRowContent>
@@ -174,10 +174,9 @@ function toggle(name: string) {
   text-align: end;
 }
 .asset-row-money { display: grid; justify-items: end; align-content: center; gap: 3px; text-align: end; }
-.asset-row-balance { font-size: 15px; font-weight: 400; word-spacing: -.18em; min-width: 0; overflow-wrap: anywhere; }
+
 @media (max-width: 360px) {
   .asset-account-group.asset-phone-group .asset-row-list .row { padding-inline: 12px; }
   .asset-phone-group .mobile-asset-swipe + .mobile-asset-swipe .row::before { inset-inline-start: 12px; }
-  .asset-row-balance { font-size: 14px; }
 }
 </style>

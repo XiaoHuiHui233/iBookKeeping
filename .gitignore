@@ -7285,6 +7285,7 @@
 !/ui/AssetAccountActions.vue
 !/ui/AssetAccountDetail.vue
 !/ui/AssetGestureRow.vue
+!/ui/AssetRowAmounts.vue
 !/ui/AssetRowContent.vue
 !/ui/AssetSettings.vue
 !/ui/Attachments.vue
@@ -7436,9 +7437,6 @@
 !/ui/RevolvingCreditActivity.vue
 !/ui/RevolvingCreditCards.vue
 !/ui/revolvingCredit.ts
-!/dist/assets/BillMap-9HDEy25s.js
-!/dist/assets/index-BRptCJfo.js
-!/dist/assets/index-BcMnPqPa.css
 !/docs/historical-loan-plan.md
 !/ledger/historical_loan_plan.py
 !/ledger/management/commands/historical_loan_plan.py
@@ -7447,3 +7445,6 @@
 !/ui/LoanAdjustmentRow.vue
 !/ui/LoanPlanView.vue
 !/ui/loanPlan.ts
+!/dist/assets/BillMap-DhpwWWqm.js
+!/dist/assets/index-Cf2cfWKJ.css
+!/dist/assets/index-pQCB8uLu.js

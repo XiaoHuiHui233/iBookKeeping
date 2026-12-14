@@ -43,6 +43,7 @@ import { phone, readPreference, tablet, writePreference } from "./appearance";
 import MobileAssetGroups from "./MobileAssetGroups.vue";
 import HiddenAssetsList from "./HiddenAssetsList.vue";
 import AssetRowContent from "./AssetRowContent.vue";
+import AssetRowAmounts from "./AssetRowAmounts.vue";
 import type { AssetRowOperation, AssetRowOrders, AssetRowView } from "./useAssetRowGestures";
 import LoanManagement from "./LoanManagement.vue";
 import AssetAccountDetail from "./AssetAccountDetail.vue";
@@ -1285,12 +1286,18 @@ const folderDialog = ref<HTMLDialogElement>();
 const organizing = ref(false);
 const fundsSection = "资金账户";
 const wideFundsCollapsed = ref(false);
+const wideAssetCurrencyPrompt = ref<number>();
+function selectWideAsset(account: Row) {
+  wideAssetCurrencyPrompt.value = undefined;
+  accountId.value = account.id;
+}
 watch([assetHomeRoute, book, profileId], () => {
   assetPanel.value = "";
   assetDetailOrigin = undefined;
   folderDialog.value?.close();
   folderName.value = "";
   wideFundsCollapsed.value = false;
+  wideAssetCurrencyPrompt.value = undefined;
 });
 const archivedIds = computed(() => new Set<number>(prefs.value.archivedAccounts ?? []));
 const folders = computed<Record<string, number[]>>(() => prefs.value.folders ?? {});
@@ -2609,8 +2616,7 @@ window.addEventListener("keydown", (e) => {
           :names="orderedGroups.filter(name => phoneAssetRows.has(name))" :rows="phoneAssetRows" :subtotal="sectionSubtotal" :money="assetMoney" :balance="assetRowBalance"
           :credit="credit" :as-of="today()" :type-for="accountType" :row-orders="assetRowOrders.visible" :masked="hidden"
           :inactive="!!visibleAssetAction || hiddenAssetsOpen || assetOrderPending || !!editor" @open="openPhoneAssetDetail"
-          @action="quickVisibleAssetAction" @reorder="(group, ids) => saveAssetRowOrder('visible', group, ids)"
-          @adjust="a=>open('adjust',{account:a.id,assetScope:true})" />
+          @action="quickVisibleAssetAction" @reorder="(group, ids) => saveAssetRowOrder('visible', group, ids)" />
         <template v-else><section
           class="asset-account-group" :key="k" v-for="k in orderedGroups"
         >
@@ -2629,38 +2635,45 @@ window.addEventListener("keydown", (e) => {
           <AssetRowContent layout="wide"
             v-show="k !== fundsSection || !wideFundsCollapsed"
             v-for="{ first: a, members } in shownAssetRows.get(k)" :key="a.id"
-            :members="members" :type-for="accountType" :as-of="today()"
-            :pressed="accountId === a.id" @open="accountId = a.id"
+            :members="members" :type-for="accountType" :as-of="today()" :credit="credit"
+            :pressed="accountId === a.id" :currency-prompt="wideAssetCurrencyPrompt === a.id"
+            @open="members.length > 1 ? wideAssetCurrencyPrompt = a.id : selectWideAsset(a)"
           >
             <template #under-name="{ describeMember }">
               <template v-if="members.length > 1">
                 <div v-for="member in members" :key="member.id">
                   <button class="account-name" :aria-label="member.name+' '+member.currency+'详情'" :aria-pressed="accountId===member.id"
-                    :aria-describedby="describeMember(member)" @click="accountId=member.id">{{ member.currency }} ›</button>
+                    :aria-describedby="describeMember(member)" @click="selectWideAsset(member)">{{ member.currency }} ›</button>
                   <button class="account-edit" :aria-label="'编辑'+member.name+' '+member.currency" @click="open('editAccount', { ...member })"><Icon name="edit" :size="16" /></button>
                   <small v-if="member.note">{{ member.note }}</small>
-                  <small v-if="credit[member.id]">欠款 {{ display(credit[member.id].debt,member.currency) }} · {{ month }} 账单 {{ display(credit[member.id].statement,member.currency) }} · 可用额度 {{ credit[member.id].available === null ? "未设置" : display(credit[member.id].available,member.currency) }}</small>
+                  <small v-if="credit[member.id] && accountCreditProfile(member) === 'revolving'">欠款 {{ display(credit[member.id].debt,member.currency) }} · {{ month }} 账单 {{ display(credit[member.id].statement,member.currency) }}</small>
                 </div>
               </template>
               <template v-else>
                 <small v-if="a.note">{{ a.note }}</small>
-                <small v-if="credit[a.id]">欠款 {{ display(credit[a.id].debt,a.currency) }} · {{ month }} 账单
-                  {{ display(credit[a.id].statement,a.currency) }} · 可用额度
-                  {{ credit[a.id].available === null ? "未设置" : display(credit[a.id].available,a.currency) }}</small>
+                <small v-if="credit[a.id] && accountCreditProfile(a) === 'revolving'">欠款 {{ display(credit[a.id].debt,a.currency) }} · {{ month }} 账单
+                  {{ display(credit[a.id].statement,a.currency) }}</small>
               </template>
             </template>
-            <template #figures="{scheduleFor}">
-              <div v-if="members.length > 1">
-                <span class="asset-row-balance">{{ assetRowBalance(members) }}</span>
-                <small v-for="member in members.filter(scheduleFor)" :key="member.id" class="asset-row-hint">
-                  {{ member.currency }} {{ scheduleFor(member) }}
-                </small>
+            <template #figures="{describeMember, scheduleFor, amountsFor, hasSecondary}">
+              <div v-if="members.length > 1" class="asset-wide-multi">
+                <AssetRowAmounts :balance="assetRowBalance(members)" :currency="a.currency" :money="assetMoney" />
+                <template v-for="member in members" :key="member.id">
+                  <button v-if="(!hidden && hasSecondary(member)) || scheduleFor(member)" type="button"
+                    :aria-label="`${member.name} ${member.currency}金额详情`" :aria-describedby="describeMember(member)"
+                    @click="selectWideAsset(member)">
+                    <AssetRowAmounts v-if="!hidden && hasSecondary(member)" v-bind="amountsFor(member)"
+                      :currency="member.currency" :money="assetMoney" />
+                    <small v-if="scheduleFor(member)" class="asset-row-hint">{{ member.currency }} {{ scheduleFor(member) }}</small>
+                  </button>
+                </template>
               </div>
               <template v-else>
                 <button class="account-edit" :aria-label="'编辑' + a.name" @click="open('editAccount', { ...a })"><Icon name="edit" :size="16" /></button>
-                <button @click="tablet ? accountId=a.id : open('adjust', { account: a.id, assetScope:true })">
-                  <span class="asset-row-balance">{{ assetRowBalance(members) }}</span> <span aria-hidden="true">›</span>
-                </button>
+                <span class="asset-wide-amount">
+                  <AssetRowAmounts v-bind="amountsFor(a)" :balance="assetRowBalance(members)" :currency="a.currency" :money="assetMoney" :masked="hidden" />
+                  <span aria-hidden="true">›</span>
+                </span>
               </template>
             </template>
           </AssetRowContent>
@@ -2748,8 +2761,8 @@ window.addEventListener("keydown", (e) => {
           <HiddenAssetsList v-if="hiddenAssetsOpen" v-show="hiddenAssetId === undefined"
             :key="profileId+'/'+book" :accounts="hiddenAssetAccounts" :groups="s.accountPresentationGroups ?? []"
             :order="prefs.enabled ? prefs.groups : assetGroups" :group-for="groupFor" :type-for="accountType" :subtotal="hiddenAssetSubtotal"
-            :balance="hiddenAssetBalance" :money="hiddenAssetMoney" :credit="credit" :as-of="today()"
-            :mortgages="(s.mortgages ?? []).filter(m => m.book === book)" :row-orders="assetRowOrders.hidden"
+            :balance="hiddenAssetBalance" :money="assetMoney" :credit="credit" :as-of="today()" :masked="hidden"
+            :row-orders="assetRowOrders.hidden"
             :inactive="!!hiddenQuick || hiddenAssetId !== undefined || assetOrderPending"
             :inert="!!hiddenQuick" @open="openHiddenAccount" @action="quickHiddenAction"
             @reorder="(group, ids) => saveAssetRowOrder('hidden', group, ids)" />

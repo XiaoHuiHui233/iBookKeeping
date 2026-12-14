@@ -1,7 +1,7 @@
 <script setup lang="ts">
-import { computed, useId } from "vue";
+import { computed, ref, useId } from "vue";
 import AccountBadge from "./AccountBadge.vue";
-import { accountGroup, assetRowExclusion, assetRowScheduleHint } from "./assetPreferences";
+import { accountGroup, assetRowExclusion, assetRowSchedule } from "./assetPreferences";
 import type { Row } from "./store";
 
 const props = defineProps<{
@@ -12,8 +12,19 @@ const props = defineProps<{
   opened?: boolean;
   pressed?: boolean;
   currencyPrompt?: boolean;
+  credit?: Row;
 }>();
-const emit = defineEmits<{open: [event: MouseEvent]}>();
+const emit = defineEmits<{open: [trigger: EventTarget | null]}>();
+const heading = ref<HTMLElement>();
+const wideName = ref<HTMLElement>();
+function openFrom(event?: MouseEvent) {
+  emit("open", wideName.value ?? heading.value ?? event?.currentTarget ?? null);
+}
+function openRowBackground(event: MouseEvent) {
+  // A child button owns its own action and, for currency members, its focus.
+  // Both the card background and amounts without a member go to the name control.
+  if (!event.defaultPrevented && !(event.target as Element | null)?.closest?.("button")) openFrom(event);
+}
 const first = computed(() => props.members[0]);
 const grouped = computed(() => props.members.length > 1);
 const wide = computed(() => props.layout === "wide");
@@ -21,45 +32,65 @@ const label = computed(() => assetRowExclusion(props.members));
 const exclusionId = `${useId()}-asset-exclusion`;
 const description = computed(() => label.value ? exclusionId : undefined);
 const detailLabel = computed(() => `${first.value.name}${grouped.value ? ' 账户组' : ''}详情`);
-const typeLabel = computed(() => props.typeFor(first.value));
-const scheduleFor = (member: Row) => assetRowScheduleHint(member, props.asOf);
+const presentations = computed(() => new Map(props.members.map(member => [member.id, assetRowSchedule(member, props.asOf)])));
+const firstPresentation = computed(() => presentations.value.get(first.value.id));
+const typeLabel = computed(() => firstPresentation.value?.loan ? "[贷款]" : props.typeFor(first.value));
+const scheduleFor = (member: Row) => {
+  const presentation = presentations.value.get(member.id);
+  return [presentation?.hint, presentation?.reference].filter(Boolean).join(" · ");
+};
+const amountsFor = (member: Row) => {
+  const presentation = presentations.value.get(member.id);
+  return presentation?.loan ? { loan:true, loanTotal:presentation.total }
+    : { available:props.credit?.[member.id]?.available };
+};
+const hasSecondary = (member: Row) => {
+  const amounts = amountsFor(member);
+  return amounts.loan || amounts.available != null;
+};
 // A multi-currency row has no single member's schedule. When a surface shows
 // currency-specific hints, they stay with that currency's control.
-const rowHint = computed(() => grouped.value ? "" : scheduleFor(first.value));
+const rowHint = computed(() => grouped.value ? "" : firstPresentation.value?.hint);
+const rowReference = computed(() => grouped.value ? "" : firstPresentation.value?.reference);
 const describeMember = (member: Row) => member.included === false ? description.value : undefined;
 </script>
 
 <template>
-  <div class="asset-row-content" :class="[`asset-row-${layout}`, layout === 'hidden' ? 'hidden-asset-row' : 'row']">
-    <component :is="wide ? 'div' : 'button'"
+  <div class="asset-row-content" :class="[`asset-row-${layout}`, layout === 'hidden' ? 'hidden-asset-row' : 'row']"
+    @click="openRowBackground">
+    <component :is="wide ? 'div' : 'button'" ref="heading"
       class="asset-row-heading" :class="wide ? undefined : layout === 'hidden' ? 'hidden-asset-open' : 'account-name'"
       :type="wide ? undefined : 'button'" :data-asset-detail="wide ? undefined : ''"
       :aria-label="wide ? undefined : detailLabel" :aria-describedby="wide ? undefined : description"
       :aria-expanded="wide ? undefined : opened" :aria-keyshortcuts="wide ? undefined : 'ArrowLeft ArrowRight Escape'"
       :title="wide ? undefined : layout === 'hidden' ? '左滑或按左方向键显示操作' : first.name"
-      @click="!wide && emit('open', $event)">
-      <AccountBadge :account="first" />
+      @click="!wide && openFrom($event)">
+      <AccountBadge :account="first" :members="grouped ? members : undefined" />
       <component :is="wide ? 'div' : 'span'" class="asset-row-identity">
         <span class="asset-list-title">
-          <button v-if="wide && !grouped" type="button" class="account-name asset-list-name" :title="first.name"
-            :aria-label="detailLabel" :aria-pressed="pressed" :aria-describedby="description" @click="emit('open', $event)">{{ first.name }}</button>
+          <button v-if="wide" ref="wideName" type="button" class="account-name asset-list-name" :title="first.name"
+            :aria-label="detailLabel" :aria-pressed="grouped ? undefined : pressed" :aria-describedby="description" @click="openFrom">{{ first.name }}</button>
           <strong v-else class="asset-list-name" :class="layout === 'phone' ? 'asset-row-name' : layout === 'hidden' ? 'hidden-asset-name' : undefined"
             :title="first.name">{{ first.name }}</strong>
           <span v-if="label" :id="exclusionId" class="asset-row-excluded" title="不计入总资产">{{ label }}</span>
         </span>
-        <span v-if="!wide || accountGroup(first) === '信用账户'" class="asset-row-meta">
-          <span class="asset-row-type">{{ typeLabel }}</span>
+        <span v-if="!wide || accountGroup(first) === '信用账户' || (currencyPrompt && grouped)" class="asset-row-meta">
+          <span v-if="!wide || accountGroup(first) === '信用账户'" class="asset-row-type">{{ typeLabel }}</span>
           <small v-if="currencyPrompt && grouped" role="status">请选择账户币种</small>
           <span v-if="rowHint" class="asset-row-hint">{{ rowHint }}</span>
+          <small v-if="rowReference" class="asset-loan-reference"
+            title="每月约定还款日，仅作日历参考，不是实际待还">{{ rowReference }}</small>
         </span>
         <slot name="under-name" :describe-member="describeMember" />
       </component>
     </component>
-    <slot name="figures" :describe-member="describeMember" :schedule-for="scheduleFor" />
+    <slot name="figures" :describe-member="describeMember" :schedule-for="scheduleFor"
+      :amounts-for="amountsFor" :has-secondary="hasSecondary" />
   </div>
 </template>
 
 <style scoped>
+.asset-row-content { cursor: pointer; }
 .asset-row-heading { text-align: start; min-width: 0; }
 .asset-row-identity { display: grid; min-width: 0; gap: var(--asset-identity-gap, 0); }
 .asset-list-title { display: grid; grid-template-columns: minmax(0, max-content); align-items: center; min-width: 0; }
@@ -77,6 +108,7 @@ const describeMember = (member: Row) => member.included === false ? description.
 }
 .asset-row-type { min-width: 0; overflow-wrap: anywhere; }
 .asset-row-content :deep(.asset-row-hint) { color: light-dark(#666872, #b6b6ba); white-space: nowrap; }
+.asset-loan-reference { font-size: inherit; white-space: nowrap; }
 .asset-row-heading:has(.asset-row-excluded) { min-width: min-content; }
 
 .asset-row-phone { --asset-identity-gap: 3px; --asset-meta-size: 11.5px; --asset-meta-leading: 16px; }
@@ -104,7 +136,7 @@ const describeMember = (member: Row) => member.included === false ? description.
 .asset-row-phone .account-badge { width: 36px; height: 36px; flex-basis: 36px; }
 
 .asset-row-hidden { --asset-identity-gap: 3px; --asset-meta-size: 11.5px; --asset-meta-leading: 16px; }
-.asset-row-hidden:has(.asset-row-excluded) { grid-template-columns: minmax(min-content, 1fr) minmax(0, max-content); }
+.asset-row-hidden:has(.asset-row-excluded) { grid-template-columns: minmax(min-content, 1fr) minmax(0, max-content) auto; }
 .asset-row-hidden .asset-row-heading {
   display: grid;
   grid-template-columns: 36px minmax(0, 1fr);
@@ -116,13 +148,14 @@ const describeMember = (member: Row) => member.included === false ? description.
   background: none;
 }
 .asset-row-hidden .asset-row-heading:has(.asset-row-excluded) { grid-template-columns: 36px minmax(min-content, 1fr); }
-.asset-row-hidden .asset-row-heading::after { content: ""; position: absolute; inset: 0; }
 .asset-row-hidden .account-badge { width: 36px; height: 36px; }
 .asset-row-hidden .hidden-asset-name { font-size: 15px; line-height: 20px; font-weight: 600; }
 
 .asset-row-wide .asset-row-heading { display: flex; align-items: center; gap: inherit; flex: 1; }
 .asset-row-wide .asset-row-identity { flex: 1; }
 .asset-row-wide .asset-row-meta { margin-block-start: 2px; }
+.asset-row-wide :slotted(.asset-wide-amount) { display: flex; align-items: center; gap: 5px; min-width: 0; }
+.asset-row-wide :slotted(.asset-wide-multi) { display: grid; gap: 3px; min-width: 0; text-align: end; }
 
 @media (max-width: 360px) {
   .asset-row-phone .asset-row-heading { gap: 8px; }

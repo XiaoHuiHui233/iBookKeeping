@@ -22,6 +22,10 @@ const snapshot = await build({
   stdin: {resolveDir: process.cwd(), contents: `
     export {default as Visible} from './ui/MobileAssetGroups.vue';
     export {default as Hidden} from './ui/HiddenAssetsList.vue';
+    export {default as Badge} from './ui/AccountBadge.vue';
+    export {accountGroup, accountType} from './ui/assetPreferences.ts';
+    export {accountSymbols} from './ui/accountSymbols.ts';
+    export {book, s} from './ui/store.ts';
   `}, bundle: true, platform: 'node', format: 'cjs', write: false,
   external: ['vue'], loader: {'.css':'empty', '.svg':'text'},
   plugins: [{name:'components', setup(b) {
@@ -60,7 +64,7 @@ globalThis.sessionStorage = globalThis.localStorage = {getItem:()=>null, setItem
 globalThis.matchMedia = () => ({matches:false, addEventListener(){}, removeEventListener(){}});
 const mod = {exports:{}};
 new Function('module', 'exports', 'require', snapshot.outputFiles[0].text)(mod, mod.exports, createRequire(import.meta.url));
-const {Visible, Hidden} = mod.exports;
+const {Visible, Hidden, Badge, accountGroup, accountType, accountSymbols, book, s} = mod.exports;
 const initialWindowListeners = [...windowEvents.keys()];
 const classes = el => String(el.props.class ?? '').split(' ');
 class ElementNode {
@@ -120,21 +124,57 @@ function fire(node, handler, fields = {}) {
   for (const fn of Array.isArray(cb) ? cb : cb ? [cb] : []) fn(event);
   return event;
 }
-const text = el => (el.text + el.children.map(text).join('')).trim();
+const text = el => el.type === 'comment' ? '' : (el.text + el.children.map(text).join('')).trim();
+{
+  const imported = label => ({type:'preset', label});
+  const legacy = {kind:'借入', importedBadge:imported('借入')};
+  const badgeRoot = new ElementNode('root');
+  for (const [fields, attr, value] of [
+    [{...legacy, legacyCredit:true}, 'data-symbol', '其他信用'],
+    [{...legacy, subtype:'公积金房贷'}, 'data-symbol', '贷款'],
+    [legacy, 'data-symbol', '借入'],
+    [{...legacy, legacyCredit:true, accountDisplay:{icon:'wallet'}}, 'data-user-icon', 'wallet'],
+    [{...legacy, legacyCredit:true, presentationLogo:'bank-icbc', accountDisplay:{icon:'wallet'}}, 'data-user-icon', 'wallet'],
+    [{...legacy, legacyCredit:true, presentationLogo:'bank-icbc'}, 'data-logo', 'bank-icbc'],
+    [{...legacy, legacyCredit:true, subtype:'京东白条'}, 'data-logo', 'reference-preset-645f6ff9738808a8'],
+    [{...legacy, importedBadge:imported('美团月付')}, 'data-logo', 'preset-meituan'],
+    [{kind:'交通卡', subtype:'八达通'}, 'data-logo', 'reference-preset-9909fade19c7c039'],
+    [{kind:'钱包', subtype:'微信零钱通'}, 'data-logo', 'reference-preset-e2396c7833f78170'],
+    [{kind:'钱包', subtype:'现金钱包', currency:'HKD'}, 'data-symbol', '现金钱包'],
+    [{kind:'其他', importedBadge:imported('公积金')}, 'data-symbol', '公积金'],
+    [{kind:'钱包', subtype:'其他资产'}, 'data-symbol', '其他资产'],
+  ]) {
+    renderer.render(h(Badge, {account:fields}), badgeRoot);
+    const mark = badgeRoot.children[0];
+    assert.equal(mark.props[attr], value, `${accountType(fields)}: ${attr}`);
+    if (attr === 'data-symbol') {
+      assert.ok(classes(mark).includes('gold'));
+      assert.equal(mark.querySelector('path').props.d, accountSymbols[value]);
+      if (value === '公积金') assert.match(mark.querySelector('path').props.d, /C8\.6 15 7 13\.6/, 'the house contains the centered heart cut-out');
+    }
+  }
+  const debit = {kind:'银行', subtype:'储蓄卡'};
+  renderer.render(h(Badge, {account:debit, members:[debit, {...debit,presentationLogo:'bank-icbc'}]}), badgeRoot);
+  assert.equal(badgeRoot.children[0].props['data-logo'], 'bank-icbc', 'a verified sibling brand can identify a merged currency row');
+  renderer.render(h(Badge, {account:debit, members:[debit, {...debit,presentationLogo:'bank-icbc'},
+    {...debit,presentationLogo:'bank-boc'}]}), badgeRoot);
+  assert.equal(badgeRoot.children[0].props['data-logo'], undefined, 'two different verified brands cannot identify the same merged row');
+  renderer.render(null, badgeRoot);
+}
 for (const [Component, middle, operation] of [[Visible, '隐藏', 'hide'], [Hidden, '取消隐藏', 'unhide']]) {
   const calls = {open:[], action:[], reorder:[]};
   const prefs = reactive({rowOrders:{}, inactive:false});
   const props = {
     names: [...grouped.keys()], rows: new Map([...grouped].map(([g,m]) => [g,makeRows(m)])),
-    accounts, order:[...grouped.keys()], groups:[[2,3]], groupFor: a => a.id === 5 ? '信用账户' : '资金账户', mortgages:[],
+    accounts, order:[...grouped.keys()], groups:[[2,3]], groupFor: a => a.id === 5 ? '信用账户' : '资金账户',
     subtotal: () => '余额：¥100', balance: m => m.length > 1 ? '¥100' : m[0].currency + '1.00',
     money: () => '', typeFor: () => '储蓄卡', credit:{}, asOf:'2026-12-03',
     onOpen: a => calls.open.push(a.id), onAction: (kind, members) => calls.action.push([kind,members.map(a=>a.id)]),
     onReorder: (group, ids) => calls.reorder.push([group, ids]),
   };
   const root = new ElementNode('root');
-  const {names, rows: visibleRows, accounts: hidden, order, groups, groupFor, mortgages, ...common} = props;
-  const list = Component === Visible ? {names, rows:visibleRows} : {accounts:hidden, order, groups, groupFor, mortgages};
+  const {names, rows: visibleRows, accounts: hidden, order, groups, groupFor, ...common} = props;
+  const list = Component === Visible ? {names, rows:visibleRows} : {accounts:hidden, order, groups, groupFor};
   const app = renderer.createApp({render:() => h(Component, {...common, ...list, ...prefs})});
   app.mount(root);
   const rows = () => flatten(root).filter(el => el.props['data-asset-row'] !== undefined);
@@ -142,6 +182,23 @@ for (const [Component, middle, operation] of [[Visible, '隐藏', 'hide'], [Hidd
   const [first, merged, last] = rows();
   const actions = row => row.querySelector('.asset-swipe-actions');
   const detail = row => flatten(row).find(el => el.type === 'button' && el.props['aria-expanded'] !== undefined);
+  const clickTarget = (row, target) => {
+    const captured = fire(row, 'onClickCapture', {target});
+    if (captured.stopped) return;
+    for (let node = target; node && node !== row; node = node.parent) {
+      if (fire(node, 'onClick', {target}).stopped) break;
+    }
+  };
+  clickTarget(first, first.querySelector('.asset-row-balance'));
+  clickTarget(first, first.querySelector('.account-badge'));
+  clickTarget(first, first.querySelector('.asset-row-content'));
+  assert.deepEqual(calls.open.splice(0), [1,1,1], 'balance, badge and the row background all open the same account');
+  clickTarget(merged, merged.querySelector('.asset-row-balance'));
+  await nextTick();
+  assert.match(text(merged), /请选择账户币种/);
+  assert.deepEqual(calls.open, [], 'the combined amount never guesses a currency');
+  clickTarget(merged, flatten(merged).find(el => el.props['aria-label'] === '合成乙 USD详情'));
+  assert.deepEqual(calls.open.splice(0), [2], 'the currency control opens the corresponding child once');
   const swipe = row => {
     fire(row, 'onPointerdown');
     fire(row, 'onPointermove', {clientX:170});
@@ -151,7 +208,7 @@ for (const [Component, middle, operation] of [[Visible, '隐藏', 'hide'], [Hidd
   await nextTick();
   assert.deepEqual(actions(first).children.filter(el=>el.type==='button').map(text), ['删除',middle,'编辑']);
   assert.equal(actions(first).props.inert, false);
-  assert.equal(fire(first, 'onClickCapture', {target:detail(first)}).stopped, true);
+  clickTarget(first, first.querySelector('.asset-row-balance'));
   assert.deepEqual(calls.open, []);
   assert.deepEqual(calls.action, []);
   swipe(merged);
@@ -209,6 +266,16 @@ assert.deepEqual([...windowEvents.keys()], initialWindowListeners);
 assert.equal(docEvents.size, 0);
 // The same fixed date exercises the actual subtitle of both account lists.
 const subtitleCases = [
+  ['借入', undefined, {statementMode:'monthEnd'}, ['其他信用', '17天后出账'], true],
+  ['借入', undefined, {statementDay:5, repaymentMode:'afterStatement', repaymentOffsetDays:10}, ['其他信用', '1天后还款'], true],
+  ['信贷', '其他信用', {statementDay:15}, ['其他信用', '1天后出账']],
+  ['信贷', '贷款', {firstRepaymentDate:'2026-10-11', loanTotalPeriods:2, loanPaidPeriods:2, loanPrincipal:'200'}, ['[贷款]', '28天后还款'], undefined, '已结清 · 参考'],
+  ['信贷', '贷款', {repaymentDay:11}, ['[贷款]', '28天后还款'], undefined, '参考'], // zero balance and no principal are not settlement evidence
+  ['信贷', '贷款', {loanTotalPeriods:1, loanPaidPeriods:1, repaymentDay:14}, ['[贷款]', '今日还款'], undefined, '已结清 · 参考'],
+  ['信贷', '贷款', {loanTotalPeriods:1, loanPaidPeriods:1}, ['[贷款]'], undefined, '已结清'],
+  ['信贷', '贷款', {firstRepaymentDate:'2025-10-11', loanTotalPeriods:2, loanPaidPeriods:1}, ['[贷款]', '28天后还款'], undefined, '参考'],
+];
+const earlierCases = [
   ['信贷', '信用卡', {statementDay: 14, repaymentDay: 4}, ['信用卡', '1天后还款']],
   ['信贷', '信用卡', {statementDay: 4, repaymentDay: 14}, ['信用卡', '1天后出账']],
   ['信贷', '信用卡', {statementDay: 3, repaymentDay: 3}, ['信用卡', '今日出账／还款']],
@@ -217,32 +284,77 @@ const subtitleCases = [
   ['银行', '储蓄卡', {statementDay: 4, repaymentDay: 4}, ['储蓄卡']],
   ['借入', undefined, {statementMode: 'monthEnd', repaymentMode: 'afterStatement', repaymentOffsetDays: 4,
     repaymentReminder: false}, ['其他信用', '1天后还款'], true],
-  ['信贷', '贷款', {firstRepaymentDate: '2026-11-04', loanTotalPeriods: 2, loanPaidPeriods: 1}, ['贷款', '1天后还款']],
-  ['信贷', '贷款', {firstRepaymentDate: '2026-11-04', loanTotalPeriods: 2, loanPaidPeriods: 2,
-    repaymentDay: 5}, ['贷款']],
+  ['信贷', '贷款', {firstRepaymentDate: '2026-11-04', loanTotalPeriods: 2, loanPaidPeriods: 1}, ['[贷款]', '1天后还款'], undefined, '参考'],
 ];
-for (const Component of [Visible, Hidden]) {
-  const rows = subtitleCases.map(([kind, subtype, accountDisplay, , legacyCredit], i) => ({
+const shortMonth = [['房贷', undefined, {firstRepaymentDate:'2024-01-31', loanTotalPeriods:1, loanPaidPeriods:1}, ['[贷款]', '今日还款'], undefined, '已结清 · 参考']];
+for (const [cases, asOf] of [[subtitleCases, '2026-12-14'], [earlierCases, '2026-12-03'], [shortMonth, '2026-02-28']]) for (const Component of [Visible, Hidden]) {
+  const rows = cases.map(([kind, subtype, accountDisplay, , legacyCredit], i) => ({
     ...account(20 + i, `排版样例${i}`), kind, subtype, accountDisplay, legacyCredit,
+    importedBadge:legacyCredit ? {type:'preset', label:'借入'} : undefined,
     included: i !== 0, visible: Component === Visible, balance: 0,
   }));
   const names = ['自定义账户组'];
   const props = {
     balance: () => 'CNY 1.00', subtotal: () => '¥1.00', money: () => '',
-    credit: {}, asOf: '2026-12-03', typeFor: a => a.legacyCredit ? '其他信用' : a.subtype,
+    credit: {}, asOf, typeFor: accountType,
     ...(Component === Visible ? {names, rows: new Map([[names[0], makeRows(rows.map(a => [a]))]])}
-      : {accounts: rows, groups: [], order: names, groupFor: () => names[0], mortgages: []}),
+      : {accounts: rows, groups: [], order: names, groupFor: () => names[0]}),
   };
   const root = new ElementNode('root');
   const app = renderer.createApp({render: () => h(Component, props)});
   app.mount(root);
-  for (const [i, [, , , expected]] of subtitleCases.entries()) {
+  for (const [i, [, , , expected, , reference]] of cases.entries()) {
     const row = flatten(root).find(el => el.props['data-asset-row'] === rows[i].id);
     const subtitle = row?.querySelector('.asset-row-content')?.querySelector('.asset-row-meta');
     assert.ok(subtitle, `list subtitle for ${rows[i].name}`);
-    assert.deepEqual(subtitle.children.filter(el => el.type === 'span').map(text), expected, rows[i].name);
+    assert.deepEqual(subtitle.children.filter(el => el.type === 'span').map(text), expected, `${Component === Visible ? 'visible' : 'hidden'} ${rows[i].name}`);
+    const note = subtitle.querySelector('.asset-loan-reference');
+    assert.equal(note ? text(note) : undefined, reference);
+    if (rows[i].legacyCredit) assert.equal(row.querySelector('.account-badge').props['data-symbol'], '其他信用');
     if (i === 0) assert.equal(text(row.querySelector('.asset-row-excluded')), '不计入');
   }
   app.unmount();
 }
-console.log('Visible and hidden asset rows: subtitle rendering, swipe, tap, scroll, long press, cancellation and grouped ordering passed.');
+book.value = 71;
+s.historicalLoanPlans = [{version:1, book:71, account:49, currency:'HKD', principal:120000,
+  totalPeriods:4, paidPeriods:1, settledOn:'2026-11-20', installments:[], payments:[], adjustments:[],
+  totals:{paidPrincipal:120000, paidInterest:30000, paidComplete:true, remainingPrincipal:0, remainingInterest:0, total:150000}}];
+for (const Component of [Visible, Hidden]) {
+  const revolving = {...account(48, '合成外币信用', 'HKD'), kind:'借入', legacyCredit:true, importedBadge:{type:'preset', label:'借入'}};
+  const mortgage = {...account(49, '合成贷款', 'HKD'), kind:'房贷', balance:0,
+    accountDisplay:{firstRepaymentDate:'2026-11-11', loanPrincipal:'1200', loanTotalPeriods:4, loanPaidPeriods:1}};
+  const unknown = {...account(50, '合成本息未提供'), kind:'房贷', balance:0, accountDisplay:{repaymentDay:14}};
+  const accounts = [revolving, mortgage, unknown];
+  const props = {
+    balance: () => 'HKD -12.34', subtotal: () => '', money: (n, currency) => `${currency} ${(n/100).toFixed(2)}`,
+    credit: {48:{available:0}, 49:{available:500}}, asOf:'2026-12-14', typeFor:accountType,
+    ...(Component === Visible ? {names:['信用账户'], rows:new Map([['信用账户', makeRows(accounts.map(a => [a]))]])}
+      : {accounts, groups:[], order:['信用账户'], groupFor:accountGroup}),
+  };
+  const prefs = reactive({masked:false});
+  const root = new ElementNode('root');
+  const app = renderer.createApp({render:() => h(Component, {...props, ...prefs, balance:prefs.masked ? () => '••••'
+    : ([a]) => a === revolving ? props.balance() : `${a.currency} 0.00`})});
+  app.mount(root);
+  const row = root.querySelector('.asset-row-content');
+  const balance = row.querySelector('.asset-row-balance');
+  const quota = balance.parent.children.find(el => text(el) === '可用额度 HKD 0.00');
+  assert.ok(quota, 'a zero credit amount shares the same right-hand stack as its native balance');
+  assert.ok(quota.parent.children.indexOf(quota) > quota.parent.children.indexOf(balance));
+  if (Component === Hidden) {
+    const arrow = row.querySelector('.hidden-asset-chevron');
+    assert.equal(arrow?.props['aria-hidden'], 'true');
+  }
+  const mortgageRow = flatten(root).find(el => el.props['data-asset-row'] === 49);
+  assert.match(text(mortgageRow), /\[贷款\]28天后还款已结清 · 参考HKD 0\.00总贷款：HKD 1500\.00/);
+  assert.doesNotMatch(text(mortgageRow), /可用额度|1200\.00/);
+  const unknownRow = flatten(root).find(el => el.props['data-asset-row'] === 50);
+  assert.match(text(unknownRow), /\[贷款\]今日还款参考.*总贷款：暂无本息资料/);
+  assert.doesNotMatch(text(unknownRow), /已结清/);
+  prefs.masked = true;
+  await nextTick();
+  assert.doesNotMatch(text(root), /HKD (?:0\.00|1500\.00|-12\.34)|总贷款：/);
+  app.unmount();
+}
+s.historicalLoanPlans = [];
+console.log('Visible and hidden asset rows: badges, reference dates, native amounts, masking, swipe, tap, scroll, long press and grouped ordering passed.');

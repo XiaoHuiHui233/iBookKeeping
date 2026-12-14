@@ -369,14 +369,11 @@ try {
       await expect(page).toHaveURL(/#assets$/);
     }
     const named = button("示例资金 1详情",funds);
-    if (phone && !baseline) {
-      await button("调整余额 示例资金 1", funds).tap();
-      const adjustment = page.getByRole("dialog", {name:"调整余额",exact:true});
-      await expect(adjustment.getByRole("heading", {name:"调整余额",exact:true})).toBeVisible();
-      await expect(adjustment.getByRole("combobox",{name:"资金账户"})).toHaveValue("101");
-      await adjustment.getByRole("button", {name:"返回",exact:true}).tap();
-    }
-    await named.tap();
+    if (!baseline) {
+      const fundRow = rows(funds).filter({has:button("示例资金 1详情")});
+      await fundRow.locator(".asset-row-balance").tap();
+      await expect(page.getByRole("dialog", {name:"调整余额",exact:true})).toHaveCount(0);
+    } else await named.tap();
     await expect(main.locator(".account-flow .hero")).toContainText("示例资金 1");
     if (phone && !baseline) {
       await expect(main.locator(".account-flow .hero")).toBeInViewport();

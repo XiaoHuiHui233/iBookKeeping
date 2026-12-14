@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, useId } from "vue";
 import AssetGestureRow from "./AssetGestureRow.vue";
+import AssetRowAmounts from "./AssetRowAmounts.vue";
 import AssetRowContent from "./AssetRowContent.vue";
 import Icon from "./Icon.vue";
 import { groupAssetRows } from "./assetPreferences";
@@ -17,8 +18,8 @@ const props = defineProps<{
   balance: (members: Row[]) => string;
   money: (amount: number, currency: string) => string;
   credit: Row;
-  mortgages: Row[];
   asOf: string;
+  masked?: boolean;
   inactive?: boolean;
   rowOrders?: AssetRowOrders;
 }>();
@@ -48,11 +49,6 @@ const sections = computed(() => {
   });
 });
 
-const activeMortgages = computed(() => new Map(props.mortgages.filter(m => m.remaining > 0).map(m => [m.liability, m])));
-const originalLoan = (a: Row) => {
-  const plan = activeMortgages.value.get(a.id);
-  return plan && plan.currency === a.currency && Number.isSafeInteger(plan.original) ? plan.original : undefined;
-};
 </script>
 
 <template>
@@ -63,34 +59,33 @@ const originalLoan = (a: Row) => {
         <button type="button" class="hidden-asset-group-toggle" :aria-controls="`${listId}-${i}`"
           :aria-expanded="!collapsed.has(name)" @click="toggle(name)">
           <span class="hidden-group-name">{{ name }}</span>
-          <span v-if="name === '资金账户'" class="asset-group-total">余额：{{ subtotal(items.flat()) }}</span>
+          <span v-if="name === '资金账户' && !masked" class="asset-group-total">余额：{{ subtotal(items.flat()) }}</span>
           <Icon name="down" :size="13" />
         </button>
       </h3>
       <ul v-show="!collapsed.has(name)" class="hidden-asset-list" :id="`${listId}-${i}`" role="list">
         <AssetGestureRow v-for="members in items" :key="members[0].id" as="li" hidden class="hidden-asset-swipe"
           :group="name" :members="members" :gestures="gestures" :inactive="inactive" @action="action" v-slot="{opened, activate}">
-          <AssetRowContent layout="hidden" :members="members" :type-for="typeFor" :as-of="asOf" :opened="opened"
+          <AssetRowContent layout="hidden" :members="members" :type-for="typeFor" :as-of="asOf" :opened="opened" :credit="credit"
             :currency-prompt="currencyPrompt === members[0].id"
-            @open="activate(() => members.length > 1 ? currencyPrompt = members[0].id : emit('open', members[0], $event.currentTarget))">
-          <template #figures="{ describeMember }">
+            @open="activate(() => members.length > 1 ? currencyPrompt = members[0].id : emit('open', members[0], $event))">
+          <template #figures="{ describeMember, scheduleFor, amountsFor, hasSecondary }">
             <div class="hidden-asset-figures">
-              <span class="asset-row-balance">{{ balance(members) }}</span>
-              <template v-for="member in members" :key="member.id">
-                <button v-if="members.length > 1" type="button" class="hidden-asset-member"
+              <AssetRowAmounts :balance="balance(members)" :currency="members[0].currency" :money="money" :masked="masked"
+                v-bind="members.length === 1 ? amountsFor(members[0]) : {}" />
+              <template v-if="members.length > 1">
+                <button v-for="member in members" :key="member.id" type="button" class="hidden-asset-member hidden-asset-currency"
                   :aria-label="`${member.name} ${member.currency}详情`"
                   :aria-describedby="describeMember(member)"
                   @click="activate(() => { currencyPrompt = undefined; emit('open', member, $event.currentTarget); })">
-                  {{ member.currency }} ›
+                  <span>{{ member.currency }} ›</span>
+                  <AssetRowAmounts v-if="!masked && hasSecondary(member)" v-bind="amountsFor(member)"
+                    :currency="member.currency" :money="money" />
+                  <small v-if="scheduleFor(member)" class="asset-row-hint">{{ scheduleFor(member) }}</small>
                 </button>
-                <span v-if="credit[member.id]?.available != null" class="hidden-asset-secondary">
-                  可用额度 {{ money(credit[member.id].available, member.currency) }}
-                </span>
-                <span v-if="originalLoan(member) != null" class="hidden-asset-secondary">
-                  总贷款 {{ money(originalLoan(member), member.currency) }}
-                </span>
               </template>
             </div>
+            <Icon v-if="members.length === 1" name="right" :size="12" class="hidden-asset-chevron" />
           </template>
           </AssetRowContent>
         </AssetGestureRow>
@@ -111,7 +106,7 @@ const originalLoan = (a: Row) => {
   margin: 0;
   border: 0;
 }
-.hidden-asset-group + .hidden-asset-group { margin-top: 16px; }
+.hidden-asset-group + .hidden-asset-group { margin-top: 18px; }
 .hidden-asset-group h3 { margin: 0 0 8px; padding: 0; }
 .hidden-asset-group-toggle {
   display: flex;
@@ -153,11 +148,11 @@ const originalLoan = (a: Row) => {
 .hidden-asset-row {
   position: relative;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, max-content);
+  grid-template-columns: minmax(0, 1fr) minmax(0, max-content) auto;
   align-items: center;
   gap: 6px;
   min-height: 65px;
-  padding: 12px 18px 12px 20px;
+  padding: 12px 14px 12px 20px;
 }
 
 .hidden-asset-swipe + .hidden-asset-swipe .hidden-asset-row::before {
@@ -177,18 +172,17 @@ const originalLoan = (a: Row) => {
   align-content: center;
   gap: 2px;
   min-width: 0;
-  max-width: min(37vw, 190px);
+  max-width: min(43vw, 190px);
   text-align: end;
   overflow-wrap: anywhere;
   font-family: var(--amount-font);
   font-variant-numeric: tabular-nums;
 }
-.hidden-asset-figures:has(.hidden-asset-secondary) { align-content: start; }
-.hidden-asset-figures .asset-row-balance { font-size: 15px; line-height: 20px; font-weight: 400; }
-.hidden-asset-secondary { color: light-dark(#62646b, #929292); font-size: 11.5px; line-height: 16px; }
+.hidden-asset-chevron { color: light-dark(var(--muted), #929292); pointer-events: none; }
+.hidden-asset-currency { display: grid; justify-items: end; }
+.hidden-asset-currency .asset-row-hint { font-size: 11.5px; }
 @media (max-width: 360px) {
   .hidden-asset-row { padding-inline: 12px; gap: 8px; }
   .hidden-asset-swipe + .hidden-asset-swipe .hidden-asset-row::before { inset-inline-start: 12px; }
-  .hidden-asset-figures .asset-row-balance { font-size: 14px; }
 }
 </style>

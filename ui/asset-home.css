@@ -139,6 +139,7 @@
     align-items: center;
     min-height: calc(var(--hidden-assets-top) + 54px);
     padding: var(--hidden-assets-top) max(16px, env(safe-area-inset-right)) 10px max(16px, env(safe-area-inset-left));
+    background: light-dark(var(--bg), #111);
   }
   .hidden-assets-dialog.hidden-assets-scrolled > header {
     background: light-dark(var(--bg), #202020);

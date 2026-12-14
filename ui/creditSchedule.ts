@@ -23,6 +23,13 @@ function nextMonthly(anchor: Date, day: number) {
   return current < +anchor ? monthDay(anchor, 1, day) : current;
 }
 
+// Calendar reference only. Do not add it to nextCreditDates: a finished plan
+// has no payable period, regardless of its old calendar day or current balance.
+export function monthlyDayCountdown(day: string, monthlyDay?: number) {
+  const today = dateOnly(day);
+  if (today && integer(monthlyDay, 1, 31)) return (nextMonthly(today, monthlyDay) - +today) / DAY;
+}
+
 export function nextCreditDates(fields: Row, day: string, profile: "loan" | "revolving") {
   const today = dateOnly(day);
   if (!today) return {};
