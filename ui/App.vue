@@ -43,6 +43,7 @@ import { phone, readPreference, tablet, writePreference } from "./appearance";
 import MobileAssetGroups from "./MobileAssetGroups.vue";
 import HiddenAssetsList from "./HiddenAssetsList.vue";
 import ArchivedAccounts from "./ArchivedAccounts.vue";
+import { accountOpening, accountPostingOrder } from "./historicalOpening";
 import AssetRowContent from "./AssetRowContent.vue";
 import AssetRowAmounts from "./AssetRowAmounts.vue";
 import type { AssetRowOperation, AssetRowOrders, AssetRowView } from "./useAssetRowGestures";
@@ -288,8 +289,8 @@ function accountReceiptVisible(account: Row, event: Row, archived = false) {
 function accountFlows(account: Row, archived = false) {
   let balance = account.balance;
   const groups: Record<string, {event: Row, delta: number, balance: number}[]> = {};
-  const events = s.events.filter(e => e.book===book.value && e.postings.some(([id]: number[]) => id === account.id))
-    .sort((a,b) => b.date.localeCompare(a.date) || (b.time || "00:00").localeCompare(a.time || "00:00") || b.id-a.id);
+  const own = s.events.filter(e => e.book===book.value && e.postings.some(([id]: number[]) => id === account.id));
+  const events = accountPostingOrder(own, accountOpening(s.historicalAccountOpenings, book.value, account.id));
   for (const event of events) {
     const delta = event.postings.reduce((sum: number, [id, amount]: number[]) => sum + (id === account.id ? amount : 0), 0);
     if (accountReceiptVisible(account, event, archived))
@@ -2083,6 +2084,11 @@ type AccountTransactionOrigin = {
 };
 const accountTransaction = shallowRef<AccountTransactionOrigin>();
 const archiveTransactionReadOnly = computed(() => accountTransaction.value?.view === "archive");
+const accountTransactionNote = computed(() => {
+  const event = detail.value, origin = accountTransaction.value;
+  if (!event || !origin) return event?.note;
+  return accountOpening(s.historicalAccountOpenings, book.value, origin.account)?.notes[event.id] ?? event.note;
+});
 const accountTransactionError = ref("");
 const transactionUnavailable = "流水不存在或当前不可查看";
 function currentBookTransaction(id: number) {
@@ -3122,8 +3128,8 @@ window.addEventListener("keydown", (e) => {
             <div v-if="leg.id != null && !unassignedDetail"><dt>账户</dt><dd>{{ acct(leg.id) }}<template v-if="leg.kind"> ({{ leg.kind }})</template></dd></div>
           </template>
         </dl>
-        <dl v-if="detail.note || detail.tags?.length">
-          <div v-if="detail.note"><dt>备注</dt><dd>{{ detail.note }}</dd></div>
+        <dl v-if="accountTransactionNote || detail.tags?.length">
+          <div v-if="accountTransactionNote"><dt>备注</dt><dd>{{ accountTransactionNote }}</dd></div>
           <div v-if="detail.tags?.length"><dt>标签</dt><dd class="bill-detail-tags"><TransactionTags :event="detail" /></dd></div>
         </dl>
       </template>
@@ -3153,7 +3159,7 @@ window.addEventListener("keydown", (e) => {
         <template v-if="!unassignedDetail">{{ acct(id) }}　</template><span class="bookkeeping-number" :data-flow="billFlow(detail,devicePrefs.bills)">{{ detailAmount(n,s.accounts.find(a=>a.id===id)?.currency) }}</span>
         {{ s.accounts.find((a) => a.id === id)?.currency }}
       </p>
-      <p v-if="detail.note">{{ detail.note }}</p>
+      <p v-if="accountTransactionNote">{{ accountTransactionNote }}</p>
       <TransactionTags :event="detail" />
       </template>
       <small v-if="phoneBill" class="bill-reference">流水详情 #{{ detail.id }}<template v-if="billClock(detail.time) && detail.timezone"> · {{ detail.timezone }}</template></small>

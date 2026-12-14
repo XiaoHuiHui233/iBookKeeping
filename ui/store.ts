@@ -22,6 +22,7 @@ interface State {
   mortgages?: Row[];
   historicalInstallments?: {book: number; cards: Row[]};
   historicalLoanPlans?: import("./loanPlan").HistoricalLoanPlan[];
+  historicalAccountOpenings?: import("./historicalOpening").HistoricalOpening[];
   claims: Row[];
   savings: Row[];
   settings: Row;
@@ -171,7 +172,7 @@ export async function reload(checkVersion = false, expectedOwner?: number) {
   if (base && (!sameOwner() || base !== fxPrefs.value.base)) {
     currency.value = state.currencyUnits?.quoteOnly.includes(base) ? "CNY" : base;
   }
-  Object.assign(s, { accountPresentationGroups: [], mortgages: [], historicalInstallments: undefined, historicalLoanPlans: [], currencyPrefs: undefined }, state);
+  Object.assign(s, { accountPresentationGroups: [], mortgages: [], historicalInstallments: undefined, historicalLoanPlans: [], historicalAccountOpenings: [], currencyPrefs: undefined }, state);
   const resolvedBook = selectableBooks.value.some((b) => b.id === selected) ? selected : s.books[0]?.id || 0;
   loaded.value = {user: owner, profile, version, scope: scoped ? String(resolvedBook) : ""};
   book.value = resolvedBook;

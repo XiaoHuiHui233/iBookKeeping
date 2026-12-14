@@ -15,7 +15,8 @@ import { describe } from "./currencyCatalog";
 import { bounds } from "./ledgerRange";
 import { billClock, book, month, profileId, s, timePrefs, type Row } from "./store";
 import { isTopUpAccount, topUpPosting, transferLegs } from "./topUpAccount";
-import { unassignedTransferRoute } from "./transferProjection";
+import { unassignedEndpoints, unassignedTransferRoute } from "./transferProjection";
+import { accountOpening } from "./historicalOpening";
 
 type Posting = { event: Row; delta: number; balance: number };
 const props = defineProps<{
@@ -131,8 +132,8 @@ const months = computed(() => Object.entries(props.flows).map(([month, rows]) =>
   }
   return {month, rows, days};
 }));
-const incoming = (rows: Posting[]) => rows.reduce((sum, row) => sum + Math.max(row.delta, 0), 0);
-const outgoing = (rows: Posting[]) => rows.reduce((sum, row) => sum - Math.min(row.delta, 0), 0);
+const incoming = (rows: Posting[]) => rows.reduce((sum, row) => sum + (row.event.kind === "opening" ? 0 : Math.max(row.delta, 0)), 0);
+const outgoing = (rows: Posting[]) => rows.reduce((sum, row) => sum - (row.event.kind === "opening" ? 0 : Math.min(row.delta, 0)), 0);
 const flowIn = (rows: Posting[]) => props.display(incoming(rows), props.account.currency);
 const flowOut = (rows: Posting[]) => props.display(outgoing(rows), props.account.currency);
 const monthRange = (date: string) => bounds(date, "按月查看", timePrefs.value)
@@ -148,6 +149,9 @@ function saveToggle(period: string, index: number, event: Event) {
   if (open !== isOpen(period, index)) monthExpanded.value.set(period, open);
 }
 const currentAccounts = computed(() => new Map(s.accounts.filter(a => !a.placeholder).map(a => [a.id, a])));
+const opening = computed(() => accountOpening(s.historicalAccountOpenings, book.value, props.account.id));
+const discounts = computed(() => new Map(opening.value?.discounts.map(row => [row.event, row.discount] as const)));
+const bonuses = computed(() => new Set(opening.value?.discounts.map(row => row.bonusEvent)));
 function postingView({event, delta, balance}: Posting) {
   const {showSigns, account} = props;
   const mobile = nativeLayout.value;
@@ -156,13 +160,27 @@ function postingView({event, delta, balance}: Posting) {
   const from = legs && currentAccounts.value.get(legs.source[0]);
   const to = legs && currentAccounts.value.get(legs.target[0]);
   const projection = legs && to ? topUpPosting(event, account, to, legs) : undefined;
+  const partial = unassignedEndpoints(event);
+  const accountName = (id: number) => currentAccounts.value.get(id)?.name;
+  const create = event.id === opening.value?.event;
+  const bonus = bonuses.value.has(event.id);
+  const discount = discounts.value.get(event.id);
+  const label = create ? "账户创建" : bonus ? "充值优惠" :
+    topUp.value && event.kind === "transfer" && (discount || (opening.value && partial?.in?.[0] === account.id))
+      ? "充值" : projection?.label;
+  const note = opening.value?.notes[event.id];
   return {
-    event: projection ? {...event, operationLabel: projection.label} : event, mobile, disabled: props.blocked,
+    event: label || note !== undefined ? {...event, operationLabel: label ?? event.operationLabel, note: note ?? event.note} : event,
+    mobile, disabled: props.blocked,
     time: mobile ? [event.date.slice(5), clock].filter(Boolean).join(" ") : clock || (timePrefs.value.billTime ? "—" : ""),
-    route: unassignedTransferRoute(event, id => currentAccounts.value.get(id)?.name, props.archived ? "[外部账户]" : "") ??
+    route: unassignedTransferRoute(event, accountName, props.archived || opening.value ? "[外部账户]" : "") ??
       (from?.name && to?.name ? `${from.name} → ${to.name}` : undefined),
-    amount: money(projection?.delta ?? delta, showSigns, mobile, projection?.currency),
+    amount: money(projection?.delta ?? delta, showSigns && !create, mobile, projection?.currency),
     balance: money(balance, false, mobile) + (mobile ? "" : ` ${account.currency}`),
+    systemIcon: create ? "账户创建" : bonus ? "优惠" : label === "充值" ? "转账" : undefined,
+    discount: discount === undefined ? undefined : money(discount),
+    originalAmount: discount !== undefined && event.kind === "expense" ? money(-delta + discount) : undefined,
+    initialBalance: create ? money(delta) : undefined,
   };
 }
 </script>
@@ -236,8 +254,8 @@ function postingView({event, delta, balance}: Posting) {
         <div class="account-day-heading">
           <h3>{{ dayHeading(date) }}</h3>
           <div class="account-day-totals">
-            <span v-if="!topUp || incoming(postings)">流入 {{ money(incoming(postings)) }}</span>
-            <span v-if="!topUp || outgoing(postings)">流出 {{ money(outgoing(postings)) }}</span>
+            <span v-if="!topUp || incoming(postings) || postings.some(row => row.event.id === opening?.event)">流入 {{ money(incoming(postings)) }}</span>
+            <span v-if="!topUp || outgoing(postings) || postings.some(row => row.event.id === opening?.event)">流出 {{ money(outgoing(postings)) }}</span>
           </div>
         </div>
         <AccountPostingRow v-for="row in postings" :key="row.event.id" v-bind="postingView(row)" @transaction="viewTransaction" />

@@ -6,7 +6,7 @@ import { catalog, eventCategoryLabel, categoryOperation } from "./categoryCatalo
 import CategorySymbol from "./CategorySymbol.vue";
 import SystemSymbol from "./SystemSymbol.vue";
 import Icon from "./Icon.vue";
-const props = defineProps<{ event: Row; noteFirst?:boolean }>();
+const props = defineProps<{ event: Row; noteFirst?:boolean; systemIcon?:string }>();
 const operation = computed(() => categoryOperation(props.event.kind));
 const path = computed(
   () => props.event.categoryPath ?? props.event.category ?? "",
@@ -23,7 +23,7 @@ const title = computed(() => {
     ? eventCategoryLabel(props.event) + " · " + kind
     : kind;
 });
-const flowIcon = computed(() => eventSystemIcon(props.event));
+const flowIcon = computed(() => props.systemIcon ?? eventSystemIcon(props.event));
 </script>
 <template>
   <SystemSymbol v-if="flowIcon" :name="flowIcon" />

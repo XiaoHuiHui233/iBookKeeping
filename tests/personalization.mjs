@@ -5,6 +5,7 @@ import { createRequire } from "node:module";
 import { build } from "esbuild";
 import { parse, compileScript, compileStyle } from "@vue/compiler-sfc";
 import { createRenderer, nextTick, ref, h, markRaw } from "vue";
+import { assertOpeningView, openingFixture } from "./historical-opening.mjs";
 const storage = new Map();
 globalThis.localStorage = {
   getItem: (k) => storage.get(k) ?? null,
@@ -193,6 +194,7 @@ globalThis.fetch = async (url, opts) => {
       break;
     case "/api/v1/receipts/7018":
     case "/api/v1/receipts/854":
+    case "/api/v1/receipts/927":
       assert.equal(opts.method, "GET");
       result = {items: []};
       break;
@@ -514,7 +516,7 @@ for (const mobile of [true, false]) {
   const tagList = asset.all().find(el => el.props.class === "transaction-tags");
   assert.equal(tagList.parent.children[tagList.parent.children.indexOf(tagList) - 1].text, `${mobile ? "01-02 " : ""}12:31 · 样例备注`);
   const amounts = asset.all().find(el => el.props.class === "account-posting-amount");
-  assert.deepEqual(descendants(amounts).map(el => el.text).filter(Boolean), mobile ? ["-¥12.34", "余额 ¥45.67"] : ["-12.34", "余额 45.67 CNY"]);
+  assert.deepEqual(descendants(amounts).filter(el => el.type !== "comment").map(el => el.text).filter(Boolean), mobile ? ["-¥12.34", "余额 ¥45.67"] : ["-12.34", "余额 45.67 CNY"]);
   const button = asset.all().find(el => el.props["data-event-id"] === expenseTags.id);
   button.props.onClick({currentTarget: button});
   assert.deepEqual(opened, [expenseTags.id]);
@@ -1820,6 +1822,48 @@ for (const target of [row => descendants(row).find(e => e.props["data-symbol"] =
   assert.equal(contents(archiveDetailTitle()), "账户详情");
   history.back();
   await settle();
+}
+
+{
+  // Actual App -> archived list -> account row -> detail. Supply raw events
+  // out of presentation order; App must calculate the resulting balances.
+  const {account: phone, source, events, binding} = openingFixture(book.value);
+  const saved = s.historicalAccountOpenings;
+  const prefs = s.settings.assetBooks[book.value];
+  const archiveIds = prefs.archivedAccounts;
+  const writeCount = writes.length;
+  s.accounts.push(source, phone);
+  s.events.push(...events);
+  prefs.archivedAccounts = [...archiveIds, phone.id];
+  s.historicalAccountOpenings = [binding];
+  set("minimumDecimals", 2);
+  await settle();
+  await clickAssetTarget(archiveBalance(archiveRow(phone.name)));
+  assert.equal(contents(archiveDetailTitle()), "账户详情");
+  await assertOpeningView({all:archiveDetailNodes, descendants, contents, settle});
+  const disallowed = archiveDetailNodes().filter(e => e.type === "button" &&
+    (['记一笔', '调整余额'].includes(e.props['aria-label']) || textButton("充值")(e)));
+  assert.equal(disallowed.length, 3);
+  for (const control of disallowed) {
+    assert.equal(control.props.disabled, true);
+    await control.props.onClick({currentTarget:control});
+  }
+  await openArchivePosting(927);
+  assert.match(contents(archiveBill()), /保留通讯备注.*对账夹具/);
+  assert.doesNotMatch(contents(archiveBill()), /原优惠：|（元数据）/);
+  await click(e => archiveBill() && descendants(archiveBill()).includes(e) && textButton("关闭")(e));
+  assert.ok(document.activeElement === archivePosting(927));
+  assert.equal(s.events.find(e => e.id === 927).note, "保留通讯备注\n原优惠：1.25（元数据）");
+  assert.equal(writes.length, writeCount);
+  await click(archiveDetailBack);
+  assert.ok(document.activeElement === archiveRow(phone.name));
+  s.historicalAccountOpenings = saved;
+  prefs.archivedAccounts = archiveIds;
+  s.events.splice(-events.length, events.length);
+  s.accounts.splice(-2, 2);
+  set("minimumDecimals", 5);
+  await settle();
+  console.log("Archived opening: actual detail and original transaction, frozen postings, two tie orders, monthly flows and archived write guards passed.");
 }
 
 // This account was hidden before being archived. Its own full history is reachable.

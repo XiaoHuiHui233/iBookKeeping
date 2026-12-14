@@ -53,6 +53,7 @@ def api(request, path):
             from .transfers import display_rule, TRANSFER_TITLES
             from .currency_catalog import preferences, QUOTE_ONLY, WHOLE
             from .historical_loan_plan import projection as historical_loan_plans
+            from .historical_opening import projection as historical_openings
             state = load_books(user)
             full = state
             category_catalogs = catalogs(full)
@@ -70,6 +71,7 @@ def api(request, path):
                 **state,
                 "transactionTemplates": state.get("transactionTemplates", []),
                 "historicalLoanPlans": historical_loan_plans(full, selected),
+                "historicalAccountOpenings": historical_openings(full, selected),
                 "settings": {"claims": True, "allClaims": True, "showReceipts": True, **FEATURE_DEFAULTS, **REFUND_DEFAULTS, **TEMPLATE_DEFAULTS, **BILL_IMAGE_DEFAULTS, **state["settings"]},
                 "transferTitles": TRANSFER_TITLES,
                 "currencyPrefs": preferences(state),

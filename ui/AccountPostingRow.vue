@@ -10,6 +10,10 @@ const props = defineProps<{
   route?: string;
   amount: string;
   balance: string;
+  originalAmount?: string;
+  discount?: string;
+  initialBalance?: string;
+  systemIcon?: string;
   mobile?: boolean;
   disabled?: boolean;
 }>();
@@ -22,7 +26,7 @@ function open(event: MouseEvent) {
 <template>
   <button type="button" class="account-transaction" :class="mobile ? 'account-posting' : 'row'"
     :data-event-id="event.id" aria-haspopup="dialog" :disabled="disabled" @click="open">
-    <LedgerCategory :event="event" v-slot="{ title }">
+    <LedgerCategory :event="event" :system-icon="systemIcon" v-slot="{ title }">
       <template v-if="route">
         <small v-if="time">{{ time }}</small>
         <small>{{ route }}</small>
@@ -31,8 +35,10 @@ function open(event: MouseEvent) {
       <small v-else-if="time || (event.note && event.note !== title)">{{ [time, event.note !== title && event.note].filter(Boolean).join(' · ') }}</small>
       <TransactionTags :event="event" />
       <PostingBadges :event="event" />
+      <small v-if="initialBalance">初始余额为 {{ initialBalance }}</small>
+      <small v-if="discount" class="account-posting-discount">优惠 {{ discount }}</small>
     </LedgerCategory>
-    <b class="account-posting-amount">{{ amount }}<small>余额 {{ balance }}</small></b>
+    <b class="account-posting-amount"><del v-if="originalAmount">{{ originalAmount }}</del>{{ amount }}<small>余额 {{ balance }}</small></b>
   </button>
 </template>
 
@@ -57,4 +63,12 @@ function open(event: MouseEvent) {
 .account-posting .account-posting-amount { font-family: var(--amount-font); font-weight: 400; }
 .account-posting-amount small { font-weight: 400; }
 .account-posting .account-posting-amount small { margin-top: 2px; }
+.account-posting-amount del { display: block; color: var(--detail-quiet, var(--muted)); font-size: .8em; }
+.account-posting-discount {
+  display: inline-block;
+  padding: 2px 6px;
+  border-radius: 99px;
+  background: var(--detail-control, var(--line));
+  color: var(--detail-quiet, var(--muted));
+}
 </style>

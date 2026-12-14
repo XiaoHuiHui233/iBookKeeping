@@ -7438,9 +7438,14 @@
 !/ui/RevolvingCreditCards.vue
 !/ui/revolvingCredit.ts
 !/docs/historical-loan-plan.md
+!/docs/historical-opening.md
 !/ledger/historical_loan_plan.py
+!/ledger/historical_opening.py
 !/ledger/management/commands/historical_loan_plan.py
 !/tests/test_historical_loan_plan.py
+!/tests/test_historical_opening.py
+!/tests/historical-opening.mjs
+!/ui/historicalOpening.ts
 !/ui/LoanAccountDetail.vue
 !/ui/LoanAdjustmentRow.vue
 !/ui/LoanPlanView.vue
@@ -7452,6 +7457,6 @@
 !/tests/test_transfer_endpoints.py
 !/dist/assets/BillMap-B_2XlUEk.css
 !/ui/transferProjection.ts
-!/dist/assets/BillMap-CD2dOcsl.js
-!/dist/assets/index-DSLPASDP.css
-!/dist/assets/index-bN9dKT5c.js
+!/dist/assets/BillMap-PHJbkgNH.js
+!/dist/assets/index-BHHpEf4n.js
+!/dist/assets/index-uLjc_y3y.css
