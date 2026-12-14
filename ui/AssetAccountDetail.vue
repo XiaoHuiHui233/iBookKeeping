@@ -8,6 +8,7 @@ import Icon from "./Icon.vue";
 import { describe } from "./currencyCatalog";
 import { bounds } from "./ledgerRange";
 import { billClock, month, s, timePrefs, type Row } from "./store";
+import { isTopUpAccount, topUpPosting, transferLegs } from "./topUpAccount";
 
 type Posting = { event: Row; delta: number; balance: number };
 const props = defineProps<{
@@ -29,6 +30,7 @@ const props = defineProps<{
 }>();
 const emit = defineEmits<{
   edit: []; adjust: [trigger: EventTarget | null]; repayment: [trigger: EventTarget | null];
+  topUp: [trigger: EventTarget | null];
   back: []; entry: [trigger: EventTarget | null]; transaction: [id: number, trigger: HTMLButtonElement];
 }>();
 const summary = ref<HTMLElement>();
@@ -36,21 +38,24 @@ defineExpose({ focusTitle: () => summary.value?.focus({ preventScroll: true }) }
 function viewTransaction(id: number, trigger: HTMLButtonElement) {
   emit("transaction", id, trigger);
 }
-function openEditor(action: "adjust" | "entry" | "repayment", event: MouseEvent) {
-  if (props.blocked || (action === "entry" && !props.canEnter)) return;
+const topUp = computed(() => isTopUpAccount(props.account));
+function openEditor(action: "adjust" | "entry" | "repayment" | "topUp", event: MouseEvent) {
+  if (props.blocked || ((action === "entry" || action === "topUp") && !props.canEnter)) return;
   const button = event.currentTarget as HTMLButtonElement;
   button.focus({ preventScroll: true });
   if (action === "adjust") emit("adjust", button);
   else if (action === "entry") emit("entry", button);
+  else if (action === "topUp") emit("topUp", button);
   else emit("repayment", button);
 }
-const symbol = computed(() => describe(props.account.currency).symbol);
-function money(amount: number, positiveSign = false, withSymbol = true) {
-  const text = props.display(amount, props.account.currency);
+const nativeLayout = computed(() => props.mobile || topUp.value);
+function money(amount: number, positiveSign = false, withSymbol = true, currency = props.account.currency) {
+  const text = props.display(amount, currency);
   if (props.masked) return text;
   const sign = positiveSign && amount > 0 ? "+" : "";
   if (!withSymbol) return sign + text;
-  return text.startsWith("-") ? `-${symbol.value}${text.slice(1)}` : sign + symbol.value + text;
+  const symbol = describe(currency).symbol;
+  return text.startsWith("-") ? `-${symbol}${text.slice(1)}` : sign + symbol + text;
 }
 const months = computed(() => Object.entries(props.flows).map(([month, rows]) => {
   const days = new Map<string, Posting[]>();
@@ -77,33 +82,29 @@ function saveToggle(period: string, index: number, event: Event) {
   const {open} = event.currentTarget as HTMLDetailsElement;
   if (open !== isOpen(period, index)) monthExpanded.value.set(period, open);
 }
-const accountNames = computed(() => new Map(s.accounts.filter(a => !a.placeholder && a.name).map(a => [a.id, a.name])));
-function transferRoute(event: Row) {
-  // Follow signed postings (not array order, global report totals or notes).
-  if (!["transfer", "repayment", "principal"].includes(event.kind) || event.postings?.length !== 2) return;
-  const source = event.postings.find(([, delta]: number[]) => delta < 0)?.[0];
-  const target = event.postings.find(([, delta]: number[]) => delta > 0)?.[0];
-  if (source === target) return;
-  const from = accountNames.value.get(source), to = accountNames.value.get(target);
-  if (from && to) return `${from} → ${to}`;
-}
+const currentAccounts = computed(() => new Map(s.accounts.filter(a => !a.placeholder).map(a => [a.id, a])));
 function postingView({event, delta, balance}: Posting) {
-  const {mobile = false, showSigns, account} = props;
+  const {showSigns, account} = props;
+  const mobile = nativeLayout.value;
   const clock = billClock(event.time);
+  const legs = transferLegs(event);
+  const from = legs && currentAccounts.value.get(legs.source[0]);
+  const to = legs && currentAccounts.value.get(legs.target[0]);
+  const projection = legs && to ? topUpPosting(event, account, to, legs) : undefined;
   return {
-    event, mobile, disabled: props.blocked,
+    event: projection ? {...event, operationLabel: projection.label} : event, mobile, disabled: props.blocked,
     time: mobile ? [event.date.slice(5), clock].filter(Boolean).join(" ") : clock || (timePrefs.value.billTime ? "—" : ""),
-    route: transferRoute(event),
-    amount: money(delta, showSigns, mobile),
+    route: from?.name && to?.name ? `${from.name} → ${to.name}` : undefined,
+    amount: money(projection?.delta ?? delta, showSigns, mobile, projection?.currency),
     balance: money(balance, false, mobile) + (mobile ? "" : ` ${account.currency}`),
   };
 }
 </script>
 
 <template>
-  <div v-if="mobile" class="mobile-account-detail">
+  <div v-if="nativeLayout" class="mobile-account-detail" :class="{'wide-top-up-detail': !mobile}">
     <header class="account-detail-header">
-      <button type="button" aria-label="返回" @click="emit('back')"><Icon name="back" :size="23" /></button>
+      <button v-if="mobile" type="button" aria-label="返回" @click="emit('back')"><Icon name="back" :size="23" /></button>
       <h1 :id="titleId" ref="summary" tabindex="-1">账户详情</h1>
       <button type="button" aria-label="记一笔" :disabled="!canEnter || blocked"
         :title="canEnter ? '记一笔' : '此账户当前不可用于记账'" @click="openEditor('entry', $event)"><Icon name="plus" :size="23" /></button>
@@ -112,6 +113,7 @@ function postingView({event, delta, balance}: Posting) {
       <div class="account-balance-identity">
         <AccountBadge :account="account" />
         <h2>{{ account.name }}<span v-if="account.included === false" class="asset-row-excluded" title="不计入总资产">不计入</span></h2>
+        <button v-if="topUp" class="account-detail-top-up" type="button" :disabled="!canEnter || blocked" @click="openEditor('topUp', $event)">充值</button>
         <slot name="more" />
       </div>
       <div class="account-balance-caption">账户余额 ({{ account.currency }})</div>
@@ -148,8 +150,8 @@ function postingView({event, delta, balance}: Posting) {
         <div class="account-day-heading">
           <h3>{{ dayHeading(date) }}</h3>
           <div class="account-day-totals">
-            <span>流入 {{ money(incoming(postings)) }}</span>
-            <span>流出 {{ money(outgoing(postings)) }}</span>
+            <span v-if="!topUp || incoming(postings)">流入 {{ money(incoming(postings)) }}</span>
+            <span v-if="!topUp || outgoing(postings)">流出 {{ money(outgoing(postings)) }}</span>
           </div>
         </div>
         <AccountPostingRow v-for="row in postings" :key="row.event.id" v-bind="postingView(row)" @transaction="viewTransaction" />
@@ -209,6 +211,9 @@ function postingView({event, delta, balance}: Posting) {
 }
 .account-detail-header h1 { margin: 0; text-align: center; font-size: 17px; font-weight: 650; line-height: 1.25; }
 .account-detail-header h1:focus { outline: none; }
+.wide-top-up-detail { --detail-left: 0px; --detail-right: 0px; }
+.wide-top-up-detail .account-detail-header { grid-template-columns: minmax(0, 1fr) 44px; }
+.wide-top-up-detail .account-detail-header h1 { text-align: start; }
 .account-detail-header button {
   display: grid;
   place-items: center;
@@ -226,7 +231,7 @@ function postingView({event, delta, balance}: Posting) {
 .account-balance-identity .account-badge { width: 34px; height: 34px; flex-basis: 34px; }
 .account-balance-identity .asset-row-excluded { display: inline-block; vertical-align: middle; margin-left: 5px; font-size: 10px; }
 .account-balance-identity h2 { display: block; flex: 1; min-width: 0; margin: 0; font-size: 17px; line-height: 1.3; overflow-wrap: anywhere; }
-.account-balance-identity :slotted(.account-detail-more) {
+.account-balance-identity :slotted(.account-detail-more), .account-detail-top-up {
   flex: none;
   position: relative;
   min-height: 22px;
@@ -235,7 +240,7 @@ function postingView({event, delta, balance}: Posting) {
   background: light-dark(#e9e9ec, #252525);
   font-size: 12px;
 }
-.account-balance-identity :slotted(.account-detail-more)::after { content: ""; position: absolute; inset: -11px 0; }
+.account-balance-identity :slotted(.account-detail-more)::after, .account-detail-top-up::after { content: ""; position: absolute; inset: -11px 0; }
 .account-balance-caption { margin-top: 12px; color: light-dark(var(--muted), #7f7f7f); font-size: 14px; font-weight: 600; line-height: 20px; }
 .account-balance-display { display: flex; align-items: center; gap: 2px; }
 .account-balance-display strong {

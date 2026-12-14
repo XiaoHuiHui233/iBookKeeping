@@ -102,6 +102,39 @@ class Adjustment(TestCase):
         self.assertFalse(next(a for a in before["accounts"] if a["id"] == hidden)["visible"])
         self.assertFalse(before["settings"]["assetBooks"][str(self.book)]["chooseHidden"])
 
+    def test_top_up_and_credit_repayment_preserve_both_native_legs_on_replay(self):
+        from ledger.month import month_page
+
+        prepaid = self.make_account("HKD", "0", kind="钱包", visible=False)
+        funding = self.make_account("CNY", "100", kind="银行")
+        scope = dict(owner=self.user.pk, book=self.book)
+        credit = self.post("credit-account", "account", dict(**scope, date=self.day, name="合成信用卡",
+                           currency="CNY", kind="信贷", amount="0"))["id"]
+        self.post("top-up-settings", "assetPreferences", {**scope, "changes": {"chooseHidden": False, "hiddenBills": True}})
+        top_up = dict(**scope, account=funding, to=prepaid, currency="CNY", date=self.day,
+                      time="08:12", amount="8", received="9.12")
+        loaded = self.post("top-up", "transfer", top_up)["id"]
+        self.assertEqual(self.post("top-up", "transfer", top_up)["id"], loaded)
+        paid = self.post("top-up-repay", "transfer", dict(**scope, account=prepaid, to=credit,
+                         currency="HKD", date=self.day, time="08:13", amount="3.21", received="2.69"))["id"]
+        state: dict[str, Any] = snapshot(self.user)
+        self.assertEqual([(e["id"], e["kind"], e["postings"], e["expense"], e["income"])
+                          for e in state["events"] if e["kind"] == "transfer"], [
+            (loaded, "transfer", [[funding, -800], [prepaid, 912]], 0, 0),
+            (paid, "transfer", [[prepaid, -321], [credit, 269]], 0, 0),
+        ])
+        for code, ident in (("CNY", loaded), ("HKD", paid)):
+            page: dict[str, Any] = month_page(state, self.book, {"month": self.day[:7], "currency": code}, self.user)
+            self.assertTrue(any(row["id"] == ident for row in page["rows"]))
+            self.assertEqual((page["expense"], page["income"], page["budgetExpense"]), (0, 0, 0))
+        restored = get_user_model().objects.create(username="restored-top-up")
+        restore(restored, backup(self.user))
+        self.assertEqual(snapshot(restored), state)
+        self.post("top-up-archive", "assetPreferences", {**scope, "changes": {"organize": {
+            "operation": "archive", "account": prepaid}}})
+        self.assertIn("已归档", self.post("top-up-denied", "transfer", top_up, 400)["error"])
+        self.assertEqual(snapshot(self.user)["events"], state["events"])
+
     def test_archiving_after_draft_rejects_new_postings_but_keeps_history(self):
         other = self.make_account("CNY", "50")
         scope = dict(owner=self.user.pk, book=self.book)

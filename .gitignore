@@ -7361,6 +7361,7 @@
 !/ui/asset-home.css
 !/ui/assetLoans.ts
 !/ui/assetPreferences.ts
+!/ui/topUpAccount.ts
 !/ui/bankCatalogs.json
 !/ui/billMap.ts
 !/ui/bottom-tabs.css
@@ -7419,9 +7420,6 @@
 !/dist/assets/BillMap-CZ0NXuGW.css
 !/dist/assets/maplibre-gl-csp-worker-IWcPH1Lr.js
 !/dist/assets/world-land-D8MPixL-.svg
-!/dist/assets/BillMap-iIPz5_z_.js
-!/dist/assets/index-Yrdp3tup.css
-!/dist/assets/index-kfTl5PSg.js
 !/ledger/credit_accounts.py
 !/ui/AccountBalanceField.vue
 !/ui/CreditAccountFields.vue
@@ -7433,3 +7431,6 @@
 !/tests/category-manager-browser.mjs
 !/tests/report-chart-regression.mjs
 !/tests/installment-picker-tag.mjs
+!/dist/assets/BillMap-CDik1LxN.js
+!/dist/assets/index-B7Krnjne.css
+!/dist/assets/index-D9B8lK7E.js

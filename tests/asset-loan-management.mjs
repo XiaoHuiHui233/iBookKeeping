@@ -75,7 +75,7 @@ const { outputFiles } = await build({
     export {default as AssetSettings} from './ui/AssetSettings.vue';
     export {default as AccountBadge} from './ui/AccountBadge.vue';
     export {default as App} from './ui/App.vue';
-    export {phone} from './ui/appearance';
+    export {phone, tablet} from './ui/appearance';
     export {accountGroup, groups, preferences} from './ui/assetPreferences';
     export {accountGroups} from './ui/accountTemplates';
     export {s, book, reload} from './ui/store';
@@ -92,14 +92,16 @@ const { outputFiles } = await build({
 });
 const bundle = { exports: {} };
 new Function('module', 'exports', 'require', outputFiles[0].text)(bundle, bundle.exports, createRequire(import.meta.url));
-const { LoanManagement, LedgerRow, App, AssetSettings, AccountBadge, phone, accountGroup, groups, preferences, accountGroups, s, book, reload } = bundle.exports;
+const { LoanManagement, LedgerRow, App, AssetSettings, AccountBadge, phone, tablet, accountGroup, groups, preferences, accountGroups, s, book, reload } = bundle.exports;
 
 globalThis.HTMLElement = class {};
 function node(tag, text = '') {
   return markRaw(Object.setPrototypeOf({ tag, text, props: {}, children: [], style: {}, classList: { add() {}, remove() {} },
     get options() { return this.children.filter(child => child.tag === 'option'); },
     ownerDocument: document, getRootNode() { return document; },
-    focus() { document.activeElement = this; }, scrollTo() {}, addEventListener() {}, removeEventListener() {},
+    focus() { document.activeElement = this; }, scrollTo() {},
+    addEventListener(type, listener) { (this.listeners ??= new Map()).set(type, listener); },
+    removeEventListener(type) { this.listeners?.delete(type); },
     setSelectionRange(start, end) { this.selectionStart = start; this.selectionEnd = end; },
     get isConnected() { return !!this.parent; },
     get parentElement() { return this.parent; },
@@ -1004,6 +1006,146 @@ test('eligible hidden account prefills native currency and a changed book cannot
     assert.equal(flatten(portal).some(el=>el.props['aria-modal']==='true'),false);
     assert.equal(v.writes.length,1);
   } finally { v.app.unmount(); }
+});
+
+test('top-up opens the native transfer from ordinary and hidden details, with no write on cancel', async () => {
+  const v = await mountHiddenAssets([
+    a(107,'钱包','卡片甲',{currency:'HKD',importedBadge:badge('公交卡')}),
+    a(108,'钱包','卡片乙',{currency:'HKD',importedBadge:badge('公交卡'),visible:false}),
+    a(109,'银行','合成付款卡',{subtype:'储蓄卡'}),
+    a(110,'钱包','已归档充值样本',{currency:'HKD',importedBadge:badge('公交卡'),visible:false}),
+  ]);
+  try {
+    v.saved.archivedAccounts = [110];
+    v.saved.chooseHidden = false;
+    v.currencyPrefs = {base:'CNY',default:'CNY',mode:'跟随本位币',order:['CNY','HKD'],enabled:['CNY','HKD']};
+    await reload();
+    const within = el => flatten(v.all().find(node => node.props['data-mode'] === 'transfer') ?? {children:[]}).includes(el);
+    for (const [name, hidden] of [['卡片甲', false], ['卡片乙', true]]) {
+      if (hidden) {
+        await v.open();
+        assert.ok(!v.find('button','已归档充值样本详情',v.inside()));
+      }
+      v.click(`${name}详情`, hidden ? v.inside() : undefined);
+      await v.settle();
+      const area = () => hidden ? v.inside() : v.all();
+      const card = area().find(el => el.props.class === 'account-balance-card');
+      assert.match(text(card), /账户余额 \(HKD\)HK\$0\.00/);
+      assert.ok(v.find('button','记一笔',area()));
+      assert.ok(v.find('button','更多',flatten(card)));
+      const topUp = v.find('button','充值',flatten(card));
+      assert.ok(topUp && !topUp.props.disabled, 'classified account has an enabled card action');
+      const start = async () => {
+        v.click('充值',area());
+        await v.settle();
+        if (hidden) assert.ok(!v.dialog(), 'hidden native dialog is suspended');
+        const transfer = v.all().filter(within);
+        assert.equal(text(v.find('button','转入账户',transfer)).trim(),name);
+        assert.equal(text(v.find('button','转出账户',transfer)).trim(),'请选择转出账户');
+        return transfer;
+      };
+      const transfer = await start();
+      v.click('返回',transfer);
+      await v.settle();
+      assert.equal(v.writes.length,0);
+      assert.ok(!v.all().some(within));
+      if (hidden) {
+        assert.ok(v.dialog()?.open);
+        assert.equal(document.activeElement === topUp,true);
+        break;
+      }
+      v.click('返回',area());
+      await v.settle();
+    }
+    const transfer = await (async () => {
+      v.click('充值',v.inside());
+      await v.settle();
+      return v.all().filter(within);
+    })();
+    v.click('转出账户',transfer);
+    await v.settle();
+    const picker = v.all().find(e => e.tag === 'dialog' && e.props['data-tool'] === 'account');
+    const payer = flatten(picker).find(e => e.tag === 'button' && e.props.class === 'account-row' && text(e).includes('合成付款卡'));
+    payer.props.onClick();
+    flatten(picker).find(e => e.props.class === 'confirm').props.onClick();
+    await v.settle();
+    const received = v.all().find(e => e.tag === 'label' && e.props.class === 'entry-received');
+    assert.match(text(received), /对方实收（HKD）/);
+    const receivedInput = flatten(received).find(e => e.tag === 'input');
+    v.click('8',v.all().filter(within));
+    receivedInput.value = '9.12';
+    receivedInput.listeners.get('input')({ target: receivedInput });
+    receivedInput.props.onInput();
+    await v.settle();
+    v.handleWrite = () => ({ok:true,json:async()=>({id:9002})});
+    v.click('完成',v.all().filter(within));
+    v.click('完成',v.all().filter(within));
+    await v.settle();
+    assert.deepEqual(v.writes.map(({action,data}) => [action,data.book,data.account,data.to,data.currency,Number(data.amount),Number(data.received)]),
+      [['transfer',7,109,108,'CNY',8,9.12]]);
+    assert.ok(v.dialog()?.open);
+  } finally { v.app.unmount(); }
+});
+
+test('top-up history displays booked counterpart amounts without changing native flows or balances', async () => {
+  const accounts = [
+    a(107,'钱包','港币样本',{currency:'HKD',importedBadge:badge('公交卡')}),
+    a(108,'钱包','隐藏港币样本',{currency:'HKD',importedBadge:badge('公交卡'),visible:false}),
+    a(109,'银行','存入来源',{subtype:'储蓄卡'}),
+    a(110,'借入','现行合并信用名称',{legacyCredit:true}),
+    a(111,'钱包','普通钱包'),
+  ];
+  for (const view of ['ordinary','hidden','wide']) {
+    phone.value = view !== 'wide';
+    tablet.value = view === 'wide';
+    const v = await mountHiddenAssets(accounts);
+    try {
+      const target = view === 'hidden' ? 108 : 107;
+      const event = (id,date,kind,postings,note,extra) => ({id,date,kind,postings,note,time:'08:12',
+        book:7,currency:'CNY',tags:[],operationLabel:'转账',...extra});
+      v.events.push(event(41,'2025-06-01','transfer',[[target,9134],[109,-8000]],'异币充值样本'),
+        event(42,'2025-06-02','transfer',[[110,2689],[target,-3207]],'异币还款样本',{currency:'HKD',confirmedRate:'999'}),
+        event(43,'2025-06-03','transfer',[[target,-1023],[111,823]],'普通转出',{currency:'HKD'}),
+        event(44,'2025-05-01','opening',[[target,1000]],'上月余额',{currency:'HKD',operationLabel:undefined}));
+      await reload();
+      if (view === 'hidden') await v.open();
+      v.click(`${accounts[target - 107].name}详情`,view === 'hidden' ? v.inside() : undefined);
+      await v.settle();
+      const area = view === 'hidden' ? v.inside() : v.all();
+      const row = id => area.find(e => e.tag === 'button' && e.props['data-event-id'] === id);
+      const name = accounts[target - 107].name;
+      assert.match(text(row(41)),new RegExp(`^充值.*08:12.*存入来源 → ${name}.*异币充值样本.*HK\\$91\\.34.*余额 HK\\$101\\.34`));
+      assert.match(text(row(42)),new RegExp(`^还款.*${name} → 现行合并信用名称.*异币还款样本-¥26\\.89余额 HK\\$69\\.27`));
+      assert.match(text(row(43)),/转账.*普通转出-HK\$10\.23余额 HK\$59\.04/);
+      const periods = area.filter(e => e.tag === 'details');
+      assert.deepEqual(periods.map(e => e.props.open),[true,false]);
+      assert.match(text(periods[0].children.find(e => e.tag === 'summary')), /流出 HK\$42\.30流入 HK\$91\.34/);
+      const days = flatten(periods[0]).filter(e => e.props.class === 'account-day-heading');
+      assert.match(text(days[1]), /06-02 星期一流出 HK\$32\.07$/);
+      assert.doesNotMatch(text(days[1]), /流入|¥/);
+      if (view === 'wide') {
+        const card = area.find(e => e.props.class === 'account-balance-card');
+        const more = v.click('更多',flatten(card));
+        await v.settle();
+        assert.equal(more.props['aria-expanded'],true);
+        assert.ok(v.find('button','修改'));
+        v.click('更多',flatten(card));
+        await v.settle();
+        v.click('充值',flatten(card));
+        await v.settle();
+        const editor = v.all().find(e => e.props['data-mode'] === 'transfer');
+        assert.equal(text(v.find('button','转入账户',flatten(editor))).trim(),name);
+        v.click('返回',flatten(editor));
+        await v.settle();
+        assert.ok(!v.all().some(e => e.props['data-mode'] === 'transfer'));
+      }
+      assert.equal(v.writes.length,0);
+    } finally {
+      v.app.unmount();
+      phone.value = true;
+      tablet.value = false;
+    }
+  }
 });
 
 test('eye tap masks amounts and a hold opens the list without toggling them', async () => {

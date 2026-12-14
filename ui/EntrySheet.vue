@@ -52,8 +52,9 @@ if (!prefilled) {
   f.currency=draftCurrency(f.account);
   if(s.accounts.find(a=>a.id===f.account)?.currency!==f.currency) f.account=null;
 }
+const entryTarget = assetEntry && seed.operation === "transfer" ? seed.to : seed.repayTo;
 const source = ref<number|undefined>(prefilled || assetEntry ? seed.account : undefined),
-  target = ref<number|undefined>(prefilled ? seed.to : seed.repayTo);
+  target = ref<number|undefined>(prefilled ? seed.to : entryTarget);
 const selectedAccount = computed(() => s.accounts.find(a => a.id === f.account));
 const outgoingAccount = computed(() => s.accounts.find(a => a.id === source.value));
 const incomingAccount = computed(() => s.accounts.find(a => a.id === target.value));
@@ -451,7 +452,7 @@ async function save(again: boolean) {
     accountManual.value=seed.account!=null;
     suggest();
     source.value=assetEntry ? seed.account : undefined;
-    target.value=seed.repayTo;
+    target.value=entryTarget;
     claim.value = false;
     if (!seed.copied) captureDraftLocation();
     panel.value = "";

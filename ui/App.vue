@@ -46,6 +46,7 @@ import AssetRowContent from "./AssetRowContent.vue";
 import type { AssetRowOperation, AssetRowOrders, AssetRowView } from "./useAssetRowGestures";
 import LoanManagement from "./LoanManagement.vue";
 import AssetAccountDetail from "./AssetAccountDetail.vue";
+import { isTopUpAccount } from "./topUpAccount";
 import AssetHeadline from "./AssetHeadline.vue";
 import AssetAccountActions from "./AssetAccountActions.vue";
 import BalanceAdjustmentSheet from "./BalanceAdjustmentSheet.vue";
@@ -808,6 +809,9 @@ const hiddenAccount = computed(() => hiddenAssetsOpen.value && hiddenScope.value
 const hiddenFlows = computed(() => hiddenAccount.value ? accountFlows(hiddenAccount.value) : {});
 const hiddenCanEnter = computed(() => canPostToAccount(book.value, hiddenAccount.value || undefined));
 const selectedCanEnter = computed(() => canPostToAccount(book.value, selectedAccount.value));
+const selectedTopUp = computed(() => isTopUpAccount(selectedAccount.value));
+const wideTopUpActions = (account: Row | undefined) => route.value === "assets" && !assetPanel.value && isTopUpAccount(account);
+const selectedAssetActions = computed(() => phoneAssetDetail.value || wideTopUpActions(selectedAccount.value));
 type AssetAccountOperation = "hide" | "unhide" | "archive" | "delete";
 type HiddenQuickOperation = "edit" | "unhide" | "delete";
 const hiddenQuick = ref<{operation: HiddenQuickOperation; ids: number[]; selected?: number; scroll: number; trigger?: HTMLElement}>();
@@ -816,7 +820,7 @@ const quickMembers = computed(() => hiddenQuick.value && hiddenAssetsOwner === h
 const actionAccount = computed(() => hiddenQuick.value
   ? quickMembers.value.find(a => a.id === hiddenQuick.value?.selected)
   : hiddenAssetsOpen.value ? hiddenAccount.value
-  : phoneAssetDetail.value && hiddenScope.value ? selectedAccount.value : undefined);
+  : selectedAssetActions.value && hiddenScope.value ? selectedAccount.value : undefined);
 const assetAction = ref<"" | "menu" | "archive" | "delete">("");
 const assetActionError = ref("");
 const assetActionBusy = ref(false);
@@ -978,7 +982,7 @@ async function changeAssetAccount(operation: AssetAccountOperation) {
       (operation === "delete" && inHidden !== (account.visible === false))) return;
   const current = () => hiddenScope.value === scope && (inHidden
     ? hiddenAssetsOpen.value && hiddenAssetsOwner === scope && (quick ? hiddenQuick.value === quick : hiddenAssetId.value === account.id)
-    : !hiddenAssetsOpen.value && phoneAssetHome.value && accountId.value === account.id);
+    : !hiddenAssetsOpen.value && (phoneAssetHome.value || wideTopUpActions(account)) && accountId.value === account.id);
   if (!current()) return;
   if (assetOperationKey?.operation !== operation) assetOperationKey = {operation, key: randomUUID()};
   assetActionBusy.value = true;
@@ -1013,21 +1017,23 @@ function editAssetAction() {
   open("editAccount", {...account, book: book.value});
 }
 const accountActionEvents = {change: showAssetAction, confirm: changeAssetAccount, edit: editAssetAction};
-function assetEntrySeed(account: Row, kind: "entry" | "repayment") {
+type AssetEntryKind = "entry" | "repayment" | "topUp";
+function assetEntrySeed(account: Row, kind: AssetEntryKind) {
   return {book: book.value, currency: account.currency, scopedAssetEntry: true,
-    ...(kind === "repayment" ? {repayTo: account.id} : {account: account.id, operation: "expense"})};
+    ...(kind === "repayment" ? {repayTo: account.id} : kind === "topUp" ? {to: account.id, operation: "transfer"}
+      : {account: account.id, operation: "expense"})};
 }
-function openHiddenEditor(kind: "editAccount" | "entry" | "repayment", trigger?: EventTarget | null) {
+function openHiddenEditor(kind: "editAccount" | AssetEntryKind, trigger?: EventTarget | null) {
   const account = kind === "editAccount" ? actionAccount.value : hiddenAccount.value;
   const dialog = hiddenAssetsDialog.value;
-  if (!account || !dialog?.open || hiddenEditor.value || assetActionBusy.value ||
+  if (!account || !dialog?.open || hiddenEditor.value || editor.value || detail.value || balanceAdjustment.value || assetActionBusy.value ||
       (kind === "editAccount" ? assetAction.value !== "menu" : !!assetAction.value) ||
-      ((kind === "entry" || kind === "repayment") && !hiddenCanEnter.value)) return;
+      (kind !== "editAccount" && !hiddenCanEnter.value) || (kind === "topUp" && !isTopUpAccount(account))) return;
   resetAssetAction();
   const data = kind === "editAccount" ? {...account, book:book.value} : assetEntrySeed(account, kind);
   suspendHiddenAssets(dialog, editorGeneration.value + 1, kind === "editAccount"
     ? hiddenQuick.value?.trigger ?? hiddenAssetsMore.value : (trigger as HTMLElement | null) ?? undefined);
-  open(kind === "repayment" ? "entry" : kind, data);
+  open(kind === "editAccount" ? kind : "entry", data);
 }
 function suspendHiddenAssets(dialog: HTMLDialogElement, key: number, trigger?: HTMLElement) {
   // The body-teleported editor must not be inert behind the native modal.
@@ -1169,12 +1175,13 @@ function backFromPhoneAssetDetail() {
   if (assetAction.value) void showAssetAction("");
   else void closePhoneAssetDetail();
 }
-watch([phoneAssetDetail, accountId, hiddenScope], () => {
+watch([selectedAssetActions, accountId, hiddenScope], () => {
   if (!hiddenAssetsOpen.value) resetAssetAction();
 });
-function openSelectedAssetEntry(kind: "entry" | "repayment") {
+function openSelectedAssetEntry(kind: AssetEntryKind) {
   const account = selectedAccount.value;
-  if (route.value !== "assets" || !account || !selectedCanEnter.value || assetAction.value || assetActionBusy.value) return;
+  if (route.value !== "assets" || !account || !selectedCanEnter.value || assetAction.value || assetActionBusy.value ||
+      hiddenAssetsOpen.value || editor.value || detail.value || balanceAdjustment.value || (kind === "topUp" && !selectedTopUp.value)) return;
   open("entry", assetEntrySeed(account, kind));
 }
 function showAssetPanel(panel: "groups" | "archive") {
@@ -2229,7 +2236,7 @@ window.addEventListener("keydown", (e) => {
           <span v-if="ruleBillsPage" id="rule-bills-tools"></span>
           <button v-if="tablet && route === 'books' && monthList && !calendar" @click="if(!personal.retainSearchFilters) keyword=''; monthList=false">账本首页</button><template v-if="home"><button @click="receiptDialog?.showModal()">记账小票</button><button @click="monthList=true; nextTick(() => searchField?.focus())">搜索账单</button><button @click="nav('reports')">按月统计</button></template>
           <template v-if="settingsSplit || route==='rules'"><button class="round" :aria-label="t('新增周期')" @click="open('rule')"><Icon name="plus"/></button></template>
-          <button v-if="tablet && route==='assets' && selectedCanEnter" @click="openSelectedAssetEntry('entry')">记一笔</button>
+          <button v-if="tablet && route==='assets' && selectedCanEnter && !selectedTopUp" @click="openSelectedAssetEntry('entry')">记一笔</button>
           <button v-if="!tablet && ledgerPage" class="round" :aria-label="t('更多')" data-menu-trigger aria-haspopup="dialog" :aria-expanded="menu === 'ledger'" @click="toggleMenu('ledger', $event)"><Icon name="more"/></button>
           <button v-if="phoneAssetMenuAllowed && !assetPanel" ref="phoneAssetMenuTrigger" class="round" type="button"
             :aria-label="t('更多')" aria-haspopup="dialog" aria-controls="asset-home-menu" :aria-expanded="phoneAssetOverlay === 'menu'"
@@ -2646,9 +2653,9 @@ window.addEventListener("keydown", (e) => {
           <template v-if="selectedAccount">
           <AssetAccountDetail ref="assetDetail" :account="selectedAccount" :flows="accountFlows(selectedAccount)"
             :display="display" :credit="credit[selectedAccount.id]" :mobile="phoneAssetDetail" :show-signs="personal.showSigns"
-            :masked="hidden" :can-enter="phoneAssetDetail && selectedCanEnter" :blocked="assetActionBusy || !!assetAction"
+            :masked="hidden" :can-enter="selectedCanEnter" :blocked="assetActionBusy || !!assetAction"
             :transaction-error="accountTransactionError" @transaction="(id, trigger) => openAccountTransaction(id, trigger, selectedAccount?.id)"
-            @back="backFromPhoneAssetDetail" @entry="openSelectedAssetEntry('entry')"
+            @back="backFromPhoneAssetDetail" @entry="openSelectedAssetEntry('entry')" @top-up="openSelectedAssetEntry('topUp')"
             :repay="selectedCanEnter && selectedAccount.kind==='信贷' && prefs.enabled && prefs.repayment"
             @repayment="openSelectedAssetEntry('repayment')" @adjust="openBalanceAdjustment('visible', selectedAccount, $event)">
             <template #more>
@@ -2726,7 +2733,7 @@ window.addEventListener("keydown", (e) => {
                 mobile daily title-id="hidden-assets-title" :show-signs="personal.showSigns" :masked="hidden"
                 :can-enter="hiddenCanEnter" :blocked="assetActionBusy || !!assetAction || !!hiddenEditor"
                 :transaction-error="accountTransactionError" @transaction="(id, trigger) => openAccountTransaction(id, trigger, hiddenAccount?.id, true)"
-                @back="dismissHiddenAssets" @entry="openHiddenEditor('entry', $event)" @repayment="openHiddenEditor('repayment', $event)"
+                @back="dismissHiddenAssets" @entry="openHiddenEditor('entry', $event)" @repayment="openHiddenEditor('repayment', $event)" @top-up="openHiddenEditor('topUp', $event)"
                 @adjust="openBalanceAdjustment('hidden', hiddenAccount, $event)">
                 <template #more>
                   <button ref="hiddenAssetsMore" type="button" class="account-detail-more" aria-label="更多" aria-haspopup="dialog" :aria-expanded="assetAction === 'menu'"
