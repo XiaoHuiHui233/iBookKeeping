@@ -76,6 +76,14 @@ const groups = computed(() => {
   }
   return groups;
 });
+const showYear = computed(() => {
+  if (field.value !== "time") return false;
+  const firstYear = groups.value.keys().next().value?.slice(0, 4);
+  for (const date of groups.value.keys()) {
+    if (date.slice(0, 4) !== firstYear) return true;
+  }
+  return false;
+});
 const closed = ref(new Set<string>());
 </script>
 <template>
@@ -108,35 +116,25 @@ const closed = ref(new Set<string>());
   <section
     v-for="[key, group] in groups"
     :key="key"
-    :class="{ 'category-day': categoryEvents }"
+    :class="categoryEvents ? 'category-day' : 'rule-day'"
   >
     <button
-      v-if="categoryEvents"
       class="date-heading"
       :aria-expanded="!closed.has(key)"
       @click="closed.has(key) ? closed.delete(key) : closed.add(key)"
     >
-      {{
+      <span :title="key">{{
         field === "time"
-          ? key.slice(5).replace("-", "/") + " " + weekday.format(new Date(key))
+          ? key.slice(showYear ? 0 : 5).replaceAll("-", "/") + " " + weekday.format(new Date(key))
           : key
-      }}
+      }}</span>
       <span
         ><small v-for="[code, total] in group.totals" :key="code"
-          >{{ fmt(total, code) }} {{ code }} </small
+          >{{ (categoryEvents ? "" : "合计 ") + fmt(total, code) + " " + code }} </small
         >⌄</span
       >
     </button>
-    <h3 v-else>
-      {{ field === "time" ? key + " " + weekday.format(new Date(key)) : key }}
-    </h3>
-    <small
-      v-if="!categoryEvents"
-      v-for="[code, total] in group.totals"
-      :key="code"
-      >合计 {{ fmt(total) }} {{ code }}
-    </small>
-    <div v-if="!categoryEvents || !closed.has(key)" class="transaction-list">
+    <div v-if="!closed.has(key)" class="transaction-list">
       <LedgerRow
         v-for="row in group.rows"
         :key="row.id"
@@ -153,10 +151,12 @@ const closed = ref(new Set<string>());
 </template>
 
 <style scoped>
+.rule-day,
 .category-day {
   padding: 0;
   background: none;
 }
+.rule-day .transaction-list,
 .category-day .transaction-list {
   background: var(--card);
   padding: 0 12px;
@@ -177,4 +177,21 @@ const closed = ref(new Set<string>());
   gap: 4px;
   flex-wrap: wrap;
 }
+.rule-day {
+  margin: 0 0 17px;
+}
+.rule-day .date-heading {
+  font-size: 12px;
+  font-weight: 400;
+  min-height: 38px;
+  padding: 6px 0;
+  text-align: left;
+}
+.rule-day .date-heading span:last-child { justify-content: end; }
+.rule-day .transaction-list {
+  padding: 0 16px;
+  overflow: hidden;
+}
+.rule-day :deep(.row) { min-height: 84px; align-items: flex-start; padding-block: 10px; }
+.rule-day :deep(.amount) { font-size: 15px; font-weight: 400; }
 </style>

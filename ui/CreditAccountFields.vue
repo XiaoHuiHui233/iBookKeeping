@@ -24,49 +24,87 @@ function repaymentMode(event: Event) {
   if (mode === "afterStatement") props.fields.repaymentDay = undefined;
   else props.fields.repaymentOffsetDays = undefined;
 }
+const statementCaption = computed(() => props.fields.statementMode === "monthEnd" ? "月末（31）"
+  : props.fields.statementDay ? `每月${props.fields.statementDay}日` : "未设置");
+const repaymentCaption = computed(() => props.fields.repaymentMode === "afterStatement"
+  ? props.fields.repaymentOffsetDays != null ? `账单日后${props.fields.repaymentOffsetDays}天` : "账单日后"
+  : props.fields.repaymentDay ? `每月${props.fields.repaymentDay}日` : "未设置");
 </script>
 
 <template>
   <section :data-credit-fields="profile" aria-label="账户还款配置">
-    <slot name="balance" />
     <template v-if="profile === 'revolving'">
-      <button type="button" @click="emit('amount', $event)">总额度<span class="tail arrow" :class="{muted: !amount}">{{ amount || '未设置' }}</span></button>
-      <label>账单日<select aria-label="账单日" :value="fields.statementMode ?? 'fixed'" @change="statementMode">
-        <option value="fixed">每月固定日</option><option value="monthEnd">每月最后一天</option>
-      </select></label>
-      <label v-if="fields.statementMode !== 'monthEnd'">每月出账日<select aria-label="每月出账日" :value="fields.statementDay ?? ''" @change="optionalNumber('statementDay', $event)">
-        <option value="">未设置</option><option v-for="n in days" :key="n" :value="n">{{ n }} 日</option>
-      </select></label>
-      <label>还款日期<select aria-label="还款日期" :value="fields.repaymentMode ?? 'fixed'" @change="repaymentMode">
-        <option value="fixed">每月固定日</option><option value="afterStatement">账单日后</option>
-      </select></label>
-      <label v-if="fields.repaymentMode === 'afterStatement'">账单后天数<input type="number" min="0" max="366" step="1" required
-        aria-label="账单后天数" :value="fields.repaymentOffsetDays ?? ''" @change="optionalNumber('repaymentOffsetDays', $event)"></label>
-      <label v-else>每月还款日<select aria-label="每月还款日" :value="fields.repaymentDay ?? ''" @change="optionalNumber('repaymentDay', $event)">
-        <option value="">未设置</option><option v-for="n in days" :key="n" :value="n">{{ n }} 日</option>
-      </select></label>
+      <slot name="balance" />
+      <button type="button" @click="emit('amount', $event)">总信用额度<span class="tail arrow" :class="{muted: !amount}">{{ amount || '未设置' }}</span></button>
+      <details class="schedule-choice">
+        <summary>账单日<span class="tail arrow">{{ statementCaption }}</span></summary>
+        <label>出账方式<select aria-label="账单日" :value="fields.statementMode ?? 'fixed'" @change="statementMode">
+          <option value="fixed">每月固定日</option><option value="monthEnd">每月最后一天</option>
+        </select></label>
+        <label v-if="fields.statementMode !== 'monthEnd'">每月出账日<select aria-label="每月出账日" :value="fields.statementDay ?? ''" @change="optionalNumber('statementDay', $event)">
+          <option value="">未设置</option><option v-for="n in days" :key="n" :value="n">{{ n }} 日</option>
+        </select></label>
+      </details>
+      <details class="schedule-choice">
+        <summary>还款日期<span class="tail arrow">{{ repaymentCaption }}</span></summary>
+        <label>还款规则<select aria-label="还款日期" :value="fields.repaymentMode ?? 'fixed'" @change="repaymentMode">
+          <option value="fixed">每月固定日</option><option value="afterStatement">账单日后</option>
+        </select></label>
+        <label v-if="fields.repaymentMode === 'afterStatement'">账单后天数<input type="number" min="0" max="366" step="1" required
+          aria-label="账单后天数" :value="fields.repaymentOffsetDays ?? ''" @change="optionalNumber('repaymentOffsetDays', $event)"></label>
+        <label v-else>每月还款日<select aria-label="每月还款日" :value="fields.repaymentDay ?? ''" @change="optionalNumber('repaymentDay', $event)">
+          <option value="">未设置</option><option v-for="n in days" :key="n" :value="n">{{ n }} 日</option>
+        </select></label>
+      </details>
       <label class="long-setting">出账日账单计入当期<input type="checkbox" role="switch" aria-label="出账日账单计入当期"
         :checked="fields.statementIncludesDay !== false" @change="fields.statementIncludesDay = ($event.target as HTMLInputElement).checked"></label>
     </template>
     <template v-else>
-      <button type="button" @click="emit('amount', $event)">本金<span class="tail arrow" :class="{muted: !amount}">{{ amount || '未设置' }}</span></button>
-      <label>年利率 (%)<input aria-label="年利率" inputmode="decimal" v-model.trim="fields.loanRate" maxlength="120" placeholder="未设置"></label>
-      <label>还款方式<select aria-label="还款方式" :value="fields.repaymentMethod ?? ''" @change="fields.repaymentMethod = value($event)">
+      <label class="with-unit">贷款年利率<input aria-label="年利率" inputmode="decimal" v-model.trim="fields.loanRate" maxlength="120" placeholder="未设置"><span class="arrow">{{ fields.loanRate && !/[%％]$/.test(fields.loanRate) ? '%' : '' }}</span></label>
+      <label class="with-unit">还款方式<select aria-label="还款方式" :value="fields.repaymentMethod ?? ''" @change="fields.repaymentMethod = value($event)">
         <option value="">未设置</option><option v-if="legacyMethod" :value="legacyMethod">{{ legacyMethod }}</option>
         <option v-for="method in methods" :key="method">{{ method }}</option>
-      </select></label>
+      </select><span class="arrow"></span></label>
       <label v-if="fields.loanTerm != null">原贷款期<input aria-label="原贷款期" v-model.trim="fields.loanTerm" maxlength="120"></label>
-      <label>总期数<input type="number" min="1" max="600" step="1" aria-label="总期数"
-        :value="fields.loanTotalPeriods ?? ''" @change="optionalNumber('loanTotalPeriods', $event)"></label>
-      <label>已还期数<input type="number" min="0" :max="fields.loanTotalPeriods ?? 600" step="1" aria-label="已还期数"
-        title="记录实际已还期数，不会创建还款流水" :value="fields.loanPaidPeriods ?? ''" @change="optionalNumber('loanPaidPeriods', $event)"></label>
-      <label>首次还款日<input type="date" aria-label="首次还款日" v-model="fields.firstRepaymentDate"></label>
+      <label class="with-unit">贷款期数<input type="number" min="1" max="600" step="1" aria-label="总期数"
+        :value="fields.loanTotalPeriods ?? ''" @change="optionalNumber('loanTotalPeriods', $event)" placeholder="未设置"><span v-if="fields.loanTotalPeriods != null">期</span><span class="arrow"></span></label>
+      <label class="with-unit">已还期数<input type="number" min="0" :max="fields.loanTotalPeriods ?? 600" step="1" aria-label="已还期数"
+        title="记录实际已还期数，不会创建还款流水" :value="fields.loanPaidPeriods ?? ''" @change="optionalNumber('loanPaidPeriods', $event)" placeholder="未设置"><span v-if="fields.loanPaidPeriods != null">期</span></label>
     </template>
   </section>
+  <section v-if="profile === 'loan'">
+    <label class="with-unit">首次还款日<input type="date" aria-label="首次还款日" v-model="fields.firstRepaymentDate"><span class="arrow"></span></label>
+  </section>
   <section aria-label="还款提醒设置">
-    <label>还款提醒<input type="checkbox" role="switch" aria-label="还款提醒" :checked="fields.repaymentReminder === true"
-      @change="fields.repaymentReminder = ($event.target as HTMLInputElement).checked"></label>
-    <label>提醒时间<input type="time" aria-label="提醒时间" v-model="fields.reminderTime"></label>
-    <p class="account-field-note">提前三天及当天 · 仅保存设置，不发送通知</p>
+    <details class="schedule-choice">
+      <summary><span>还款提醒<small class="reminder-note">仅保存设置，不发送通知</small></span><span class="tail arrow">{{ fields.repaymentReminder ? '提前三天＋当天提醒' : '关闭提醒' }}</span></summary>
+      <label>提前三天及当天<input type="checkbox" role="switch" aria-label="还款提醒" :checked="fields.repaymentReminder === true"
+        @change="fields.repaymentReminder = ($event.target as HTMLInputElement).checked"></label>
+    </details>
+    <label class="with-unit">提醒时间<input type="time" aria-label="提醒时间" v-model="fields.reminderTime"><span class="arrow"></span></label>
   </section>
 </template>
+
+<style scoped>
+section > details.schedule-choice {display:block;height:auto;padding-right:0}
+.schedule-choice summary,.schedule-choice label {
+  display:flex;align-items:center;gap:8px;padding:0 18px 0 0;margin:0;height:55px;
+}
+.schedule-choice summary {list-style:none;padding-right:16px}
+.schedule-choice summary::-webkit-details-marker {display:none}
+.reminder-note {display:block;color:var(--muted);font-size:11px;line-height:15px;margin-top:2px}
+.schedule-choice[open] .arrow::after {transform:rotate(135deg)}
+.schedule-choice label {border-top:1px solid var(--form-divider);font-size:15px}
+section > label.with-unit {gap:0;font-variant-numeric:tabular-nums}
+.with-unit span {font-size:15px}
+.with-unit select,.with-unit input[type=number] {appearance:none}
+.with-unit input::-webkit-inner-spin-button {appearance:none;margin:0}
+/* Retain the native picker hit area and keyboard editing under the chevron. */
+.with-unit:has(input:is([type=date],[type=time])) {position:relative}
+.with-unit input::-webkit-calendar-picker-indicator {
+  position:absolute;inset:0 0 0 auto;width:44px;height:100%;margin:0;padding:0;opacity:0;cursor:pointer;
+}
+.with-unit .arrow {pointer-events:none}
+.with-unit input::-webkit-datetime-edit {text-align:right;padding:0}
+.with-unit input::-webkit-date-and-time-value {text-align:right}
+</style>

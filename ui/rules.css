@@ -1,27 +1,31 @@
+/* Shared schedule controls, scoped away from compact template swipes. */
 .rule-group,
-.rule-switch {
+.rule-switch,
+.rule-list {
   background: var(--card);
-  border-radius: 16px;
+  border-radius: 23px;
   overflow: hidden;
 }
 .rule-switch,
-.rule-group label,
-.rule-cell,
-.rule-group summary {
+.rule-group > label,
+.rule-date-row {
   display: flex;
   align-items: center;
   justify-content: space-between;
   min-height: 54px;
-  padding: 0 16px;
+  padding: 0 20px;
+  font-size: 16px;
   margin: 0;
   gap: 8px;
 }
+.rule-switch { min-height: 60px; }
 .rule-caption,
-.rule-copy > span:not(:first-child),
 .rule-group small {
-  color: var(--muted);
-  font-size: 13px;
+  color: light-dark(var(--muted), #818181);
+  font-size: 11px;
+  line-height: 15px;
 }
+.rule-switch .rule-caption { margin-top: 2px; }
 .rule-item {
   display: flex;
   align-items: center;
@@ -34,39 +38,56 @@
   min-height: 109px;
   padding: 8px 16px;
 }
-.rule-group > * + * {
-  border-top: 1px solid var(--line);
-}
-.rule-title {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  width: 100%;
-  font-size: 16px;
+.rule-group > :not(:first-child, .rule-chips),
+.rule-list .rule-shell + .rule-shell .rule-item {
+  background-image: linear-gradient(light-dark(var(--line), #2b2b2b) 0 0);
+  background-size: calc(100% - 20px) 1px;
+  background-position: top right;
+  background-repeat: no-repeat;
 }
 .rule-list {
   display: grid;
-  gap: 2px;
-  margin-top: 14px;
+  grid-template-columns: minmax(0, 1fr);
+  margin-top: 10px;
 }
+.rule-list .rule-shell,
+.rule-list .rule-item {
+  border-radius: 0;
+  min-width: 0;
+}
+.rule-list .rule-shell { background: var(--bg); }
+.rule-list .rule-item {
+  padding: 10px 11px 10px 18px;
+  gap: 4px;
+  line-height: 1.35;
+  background-color: var(--card);
+}
+.rule-list .rule-item:is([aria-expanded="true"], .dragging) { border-radius: 0 22px 22px 0; }
 .rule-copy {
   flex: 1;
   min-width: 0;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 2px;
 }
-.rule-copy > span:not(:first-child) {
+.rule-copy > span:not(:first-child),
+.rule-title strong {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.rule-title {
-  --symbol-size: 26px;
-  font-size: 18px;
+.rule-copy > span:not(:first-child) {
+  color: light-dark(#49494c, #d7d7d7);
+  font-size: 11px;
+  line-height: 16px;
 }
-.rule-title .category-symbol {
-  width: 26px;
-  height: 26px;
+.rule-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 16px;
+  --symbol-size: 26px;
+  margin-bottom: 3px;
 }
 .rule-title > svg {
   flex: none;
@@ -74,13 +95,38 @@
   height: 26px;
   padding: 5px;
   border-radius: 50%;
+  color: white;
   background: #397baf;
+}
+.rule-complete {
+  flex: none;
+  font-size: 10px;
+  border-radius: 5px;
+  padding: 1px 4px;
+  background: light-dark(var(--cell), #2a2a2a);
 }
 .rule-amount {
   white-space: nowrap;
+  font-size: 16px;
+  font-weight: 400;
 }
-.rule-arrow {
+.rule-arrow { color: var(--muted); }
+.rule-list .rule-tray button,
+.inst-page .rule-tray button {
   color: var(--muted);
+  font-size: 13px;
+  line-height: 18px;
+}
+.rule-list .rule-tray button span { width: 50px; height: 50px; background: #86939e; }
+.rule-list .rule-tray button:nth-child(2) span { background: #4984b5; }
+.rule-list .rule-tray button:nth-child(3) span { background: #444; }
+.rule-list .rule-tray button:nth-child(4) span { background: #ff4245; }
+.rule-list .rule-tray svg,
+.inst-page .rule-tray svg {
+  width: 23px;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-width: 1.65;
 }
 dialog.rule-editor {
   position: fixed;
@@ -94,7 +140,7 @@ dialog.rule-editor {
   border-radius: 0;
   background: var(--bg);
   color: var(--text);
-  padding: 0 16px 24px;
+  padding: 0 16px max(24px, env(safe-area-inset-bottom));
   overflow: auto;
 }
 .rule-editor > form > header,
@@ -109,16 +155,18 @@ dialog.rule-editor {
   min-height: 60px;
 }
 .rule-editor > form > header h2 {
-  font-size: 18px;
+  font-size: 17px;
+  margin: 0;
 }
 .rule-editor .round,
 .rules .topline .round {
   width: 44px;
   height: 44px;
   font-size: 24px;
+  background: light-dark(var(--card), #2e2e2e);
 }
 .rule-editor > form > header .round.check {
-  background: #1689ff;
+  background: #0391ff;
   color: white;
 }
 .topline .rule-help {
@@ -133,22 +181,23 @@ dialog.rule-editor {
   padding: 0;
   min-height: 0;
   border-radius: 50%;
-  background: #1689ff;
+  background: #0391ff;
   color: white;
   font: bold 13px/17px sans-serif;
 }
-.topline .tools button[aria-label="新增周期"] {
-  background: #29292d;
-  color: white;
+.rule-editor:has(.schedule-menu[open]) > form > header .round.check,
+.inst-page .inst-form:has(.action[open]) > header > button:last-child {
+  background: light-dark(var(--muted), #555);
 }
 .rule-editor h3 {
-  font-size: 14px;
-  color: var(--muted);
-  margin: 22px 14px 6px;
+  font-size: 12px;
+  line-height: 16px;
+  font-weight: 400;
+  color: light-dark(var(--muted), #777);
+  margin: 18px 0 8px;
 }
-.rule-group {
-  margin: 8px 0 14px;
-}
+.rule-group + .rule-group { margin-top: 12px; }
+.rule-group:empty { display: none; }
 .rule-group input:not([type="checkbox"], [type="radio"]),
 .rule-group select {
   min-width: 0;
@@ -171,91 +220,85 @@ dialog.rule-editor {
 .rule-chips {
   display: grid;
   grid-template-columns: repeat(7, minmax(0, 1fr));
-  padding: 4px 12px 12px;
+  padding: 0 14px 18px 36px;
   justify-items: center;
-  gap: 5px 2px;
+  gap: 5px 0;
 }
+.rule-chips:last-child { padding-bottom: 36px; }
 .rule-chips button {
   font-size: 14px;
   min-height: 0;
-  width: 28px;
-  height: 28px;
+  width: 29px;
+  height: 29px;
   padding: 0;
   border-radius: 50%;
+  background: light-dark(var(--cell), #313035);
 }
-.rule-chips button[aria-pressed="true"] {
-  background: #1689ff;
+.rule-chips button:disabled { opacity: 1; cursor: default; }
+.rule-chips button:enabled[aria-pressed="true"] {
+  background: #0391ff;
   color: white;
 }
 .rule-chips button:last-child:nth-child(32) {
   grid-column: span 2;
   width: 100%;
-  max-width: 74px;
-  border-radius: 14px;
+  max-width: 80px;
+  border-radius: 15px;
 }
 @media not all and (min-width: 960px) and (orientation: landscape) {
+  main.page.rules,
+  main.page:has(.rule-bills-title) { background: var(--bg); }
   main.page.rules {
-    padding: 0 16px 24px;
+    padding: 0 16px max(24px, env(safe-area-inset-bottom));
   }
   .rule-editor > form > header,
   .page.rules > .topline {
-    height: 68px;
-    margin-bottom: 12px;
+    padding: max(10px, env(safe-area-inset-top)) 16px 10px;
+    height: auto;
+    margin: 0 -16px 6px;
+    background: color-mix(in srgb, var(--bg) 78%, transparent);
+    backdrop-filter: blur(16px);
   }
-}
-.rule-item {
-  line-height: 1.3;
-}
-.rule-title strong {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  .page.rules > .topline { margin-bottom: 11px; }
+  dialog.rule-editor { padding-bottom: calc(36px + env(safe-area-inset-bottom)); scroll-padding-top: calc(env(safe-area-inset-top) + 62px); }
 }
 .rule-switch input,
-.rule-group input[type="checkbox"] {
+.rule-group input[type="checkbox"],
+.inst-form .line input[type="checkbox"] {
   appearance: none;
   position: relative;
-  width: 42px;
-  height: 25px;
+  width: 63px;
+  height: 28px;
   min-height: 0;
   flex: none;
-  border-radius: 20px;
+  border-radius: 18px;
   border: none;
-  background: var(--cell);
-  margin: 0;
+  background: light-dark(#e0e0e4, #59595c);
+  margin: 0 0 0 auto;
   padding: 0;
 }
-.rule-switch input::before,
-.rule-group input[type="checkbox"]::before {
+:is(.rule-switch, .rule-group, .inst-form .line) input[type="checkbox"]::before {
   content: "";
   position: absolute;
-  top: 3px;
+  top: 2px;
   left: 3px;
-  width: 19px;
-  height: 19px;
+  width: 37px;
+  height: 24px;
   background: white;
-  border-radius: 50%;
+  border-radius: 16px;
+  box-shadow: 0 1px 3px #0002;
 }
-.rule-switch input:checked,
-.rule-group input[type="checkbox"]:checked {
-  background: var(--switch);
+:is(.rule-switch, .rule-group, .inst-form .line) input[type="checkbox"]:checked {
+  background: light-dark(#34c759, #30d158);
 }
-.rule-switch input:checked::before,
-.rule-group input[type="checkbox"]:checked::before {
-  left: 20px;
+:is(.rule-switch, .rule-group, .inst-form .line) input[type="checkbox"]:checked::before {
+  transform: translateX(20px);
 }
-.rule-group input[type="radio"] {
-  width: 20px;
-  height: 20px;
-  min-height: 0;
-  margin: 0;
-  flex: none;
+@media (prefers-reduced-motion: no-preference) {
+  :is(.rule-switch, .rule-group, .inst-form .line) input[type="checkbox"]::before {
+    transition: transform .16s;
+  }
 }
-.rule-title > svg {
-  color: white;
-}
-
 @media (min-width: 960px) and (orientation: landscape) {
   dialog.rule-editor {
     max-width: 1040px;
@@ -275,76 +318,91 @@ dialog.rule-editor {
   display: flex;
   align-items: center;
   gap: 5px;
-  padding: 0 16px;
+  padding: 0 12px 0 16px;
   min-height: 54px;
+  font-size: 16px;
 }
-.rule-period label {
-  padding: 0;
-  min-height: 0;
+.rule-period label { cursor: pointer; margin: 0; }
+.period-link {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: end;
+  height: 48px;
+  color: var(--muted);
 }
 .rule-period input[type="radio"] {
   appearance: none;
-  border: 1px solid var(--muted);
+  border: 1.5px solid currentColor;
+  width: 22px;
+  height: 22px;
+  min-height: 0;
   border-radius: 50%;
   padding: 0;
   background: transparent;
-  margin-right: 4px;
+  margin: 0 8px 0 0;
 }
 .rule-period input[type="radio"]:checked {
-  background: #1689ff;
-  border-color: #1689ff;
+  background: #0391ff;
+  border-color: #0391ff;
 }
 .rule-period input[type="radio"]:checked::after {
   content: "✓";
   display: block;
   text-align: center;
   color: white;
-  line-height: 18px;
+  line-height: 19px;
 }
-.rule-period input[type="number"],
+.rule-group .rule-period input[type="number"],
 .rule-period .interval-value {
   display: inline-grid;
   place-content: center;
-  width: 3em;
-  height: 28px;
+  width: 2.15em;
+  height: 21px;
   min-height: 0;
   padding: 0;
+  font-size: 14px;
   text-align: center;
-  background: var(--cell);
-  border-radius: 8px;
+  background: light-dark(var(--cell), #383838);
+  color: inherit;
+  border-radius: 5px;
   appearance: textfield;
 }
-.rule-period input::-webkit-inner-spin-button {
-  appearance: none;
-}
-.rule-group label:has(select),
-.rule-group summary {
+.rule-period input::-webkit-inner-spin-button { appearance: none; }
+.rule-group > label:has(select, input[aria-label="周期名称"]),
+.rule-date-row {
   position: relative;
+  padding-right: 34px;
 }
-.rule-group label select {
-  appearance: none;
-  padding-right: 19px;
-}
-.rule-group label:has(select)::after,
-.rule-group summary:has(small)::after {
-  content: "›";
+.rule-group label select { appearance: none; padding-inline: 0; }
+.rule-group > label:has(select, input[aria-label="周期名称"])::after,
+.rule-date-row::after {
+  content: "";
   pointer-events: none;
-  color: var(--muted);
+  border: solid var(--muted);
+  border-width: 1.5px 1.5px 0 0;
+  width: 8px;
+  height: 8px;
+  transform: rotate(45deg);
   position: absolute;
-  right: 16px;
-}
-.rule-group summary:has(small) {
-  padding-right: 35px;
+  right: 17px;
 }
 .rule-date-row {
-  display:flex; align-items:center; justify-content:space-between;
-  width:100%; min-height:54px; padding:0 16px; background:transparent; border-radius:0;
+  width: 100%;
+  background: transparent;
+  border-radius: 0;
 }
-.rule-date-row span { color:var(--muted); font-variant-numeric:tabular-nums }
-.rule-count-row .rule-count-label { color: inherit; text-align: left; }
-.rule-count-label small { display: block; color: var(--muted); }
-.rule-count-row i { margin-left: 5px; font-style: normal; }
-
+.rule-date-row > span:last-child {
+  max-width: 66%;
+  text-align: right;
+  color: var(--muted);
+  font-size: 15px;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.rule-date-row:has(.rule-count-label) { min-height: 64px; }
+.rule-count-label { text-align: left; flex: none; max-width: 53%; }
+.rule-count-label small { display: block; }
 .rule-editor :is(.rule-date-row, .rule-date-dialog, .rule-count-dialog, .rule-catalog, .tool-dialog.recurring) {
   -webkit-tap-highlight-color: transparent;
 }
@@ -358,7 +416,7 @@ dialog.rule-editor {
 .rule-tag-row span {
   flex: 1;
   min-width: 0;
-  margin: 0 8px;
+  margin: 0;
   text-align: end;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -382,7 +440,94 @@ dialog.rule-editor {
     text-overflow: ellipsis;
     overflow: hidden;
   }
-  .rule-copy {
-    grid-template-columns: minmax(0, 1fr);
+
+}
+/* The editor owns the nested surfaces. AmountSheet alone teleports to body. */
+@media (max-width: 600px) {
+  main.page:has(.rule-bills-title) { padding-top: calc(max(10px, env(safe-area-inset-top)) + 2px); }
+  .page:has(.rule-bills-title) > .topline { margin-bottom: 11px; }
+  .page:has(.rule-bills-title) > .topline .round {
+    width: 44px;
+    height: 44px;
+    background: light-dark(var(--card), #2e2e2e);
   }
+}
+:is(.rule-editor, .inst-form) dialog.schedule-menu {
+  position: fixed;
+  inset: 0;
+  margin: auto;
+  box-sizing: border-box;
+  width: min(320px, calc(100vw - 32px));
+  max-height: calc(100dvh - 24px);
+  height: fit-content;
+  padding: 16px;
+  border: 0;
+  border-radius: 32px;
+  background: light-dark(#efeff1eb, #323232d9);
+  color: var(--text);
+  backdrop-filter: blur(18px);
+  box-shadow: 0 12px 55px #0005;
+}
+:is(.rule-editor, .inst-form) dialog.schedule-menu[open] { display: grid; gap: 8px; }
+:is(.rule-editor, .inst-form) dialog.schedule-menu::backdrop { background: #0008; }
+:is(.rule-editor, .inst-form) dialog.schedule-menu > button {
+  width: 100%;
+  min-height: 48px;
+  border-radius: 24px;
+  background: light-dark(#fff, #ffffff1a);
+  color: inherit;
+  font-size: 17px;
+}
+.rule-editor, .inst-page, .schedule-amount { -webkit-tap-highlight-color: transparent; }
+.schedule-amount .amount-display input { font-size: 17px; }
+.schedule-amount.rule-pointer-focus input:focus,
+.inst-form.rule-pointer-focus dialog.sheet :is(input, textarea):focus { outline: none; }
+.rule-list .rule-item { -webkit-tap-highlight-color: transparent; }
+.rule-editor .note-sheet textarea { background: light-dark(var(--cell), #2a2a2a); padding: 12px; height: 80px; }
+.rule-editor .note-sheet::before { height: 3px; background: light-dark(#888, #c3c3c3); opacity: 1; margin-bottom: 0; }
+.rule-editor .note-sheet .field-bar button { padding: 0; font-size: 16px; min-width: 44px; }
+.rule-editor .note-sheet .field-bar button:first-child { font-size: 22px; text-align: left; }
+.rule-editor .note-sheet .field-bar strong { font-size: 16px; }
+:is(.rule-editor, .inst-form) :is(.rule-field-sheet, .tool-dialog.recurring)::backdrop,
+.schedule-amount::backdrop { background: #0005; }
+.rule-editor .tool-dialog.recurring .tool-body {
+  background: var(--card);
+  border-radius: 29px 29px 0 0;
+}
+.rule-editor .recurring .handle {
+  width: 36px;
+  height: 3px;
+  flex: none;
+  margin: 7px auto 0;
+  background: light-dark(#888, #c3c3c3);
+}
+.rule-editor .recurring .tool-body header { padding: 0 16px; border: none; min-height: 44px; }
+.rule-editor .recurring header button { padding: 0; min-width: 44px; font-size: 16px; color: var(--blue); }
+.rule-editor .recurring header button:first-child { text-align: left; color: inherit; font-size: 22px; }
+.rule-editor .recurring .tool-content { padding: 10px 16px; gap: 0; }
+.rule-editor .recurring .tool-content input[type="search"] {
+  background: light-dark(var(--cell), #262626);
+  height: 44px;
+  border-radius: 22px;
+  padding-inline: 16px;
+  margin-bottom: 10px;
+}
+.rule-editor .recurring .account-row {
+  min-height: 65px;
+  padding: 6px 4px;
+  border-radius: 0;
+  background: transparent;
+  border-bottom: 1px solid var(--line);
+  box-shadow: none;
+}
+.rule-editor .recurring .account-row[aria-pressed="true"]::after { content: "✓"; color: var(--blue); }
+.rule-editor .recurring .account-row:not(:has(span))::before,
+.inst-form .option.no-account::before {
+  content: "";
+  width: 36px;
+  height: 36px;
+  flex: none;
+  border-radius: 50%;
+  background: linear-gradient(#ffbf24 0 0) center 43% / 20px 2px no-repeat,
+              linear-gradient(white 0 0) center / 20px 14px no-repeat, #ffbf24;
 }

@@ -10,6 +10,7 @@ import {
   type Tag,
   type TagChange,
 } from "./tagCatalog";
+import Icon from "./Icon.vue";
 import ReorderHandle from "./surfaces/ReorderHandle.vue";
 import { moveRow, useReorderPointer } from "./surfaces/reorder";
 import { reload, write } from "./store";
@@ -211,7 +212,7 @@ function fold(id: number) {
 <template>
   <div class="tag-management" @keydown.esc.stop.prevent="back">
     <header class="tm-bar" :class="{ overlay: !page }">
-      <button aria-label="返回" @click="back">‹</button
+      <button aria-label="返回" @click="back"><Icon name="back" :size="25" stroke-width="2.2"/></button
       ><strong>{{
         page === "sort"
           ? "分组排序"
@@ -227,7 +228,7 @@ function fold(id: number) {
         :disabled="busy"
         @click="save('sort', { order: order.map((g) => g.id) })"
       >
-        ✓
+        <Icon name="check" :size="26"/>
       </button>
     </header>
     <p v-if="error && !mode" role="alert">{{ error }}</p>
@@ -275,8 +276,8 @@ function fold(id: number) {
               :aria-expanded="!folded.includes(g.id ?? 0)"
               @click="fold(g.id ?? 0)"
             >
-              {{ g.name }} ({{ g.tags.length }})
-              {{ folded.includes(g.id ?? 0) ? "›" : "⌄" }}</button
+              <span>{{ g.name }} ({{ g.tags.length }})</span>
+              <Icon :name="folded.includes(g.id ?? 0) ? 'right' : 'down'" :size="15"/></button
             ><button
               v-if="g.id !== null"
               :aria-label="g.name + '操作'"
@@ -316,7 +317,7 @@ function fold(id: number) {
       <form v-if="forms.includes(mode)" @submit.prevent="submit">
         <i class="tm-grip" />
         <div class="tm-formbar">
-          <button type="button" aria-label="关闭" @click="close">×</button
+          <button type="button" aria-label="关闭" @click="close"><Icon name="close" :size="19"/></button
           ><strong>{{ titles[mode] }}</strong
           ><button :disabled="busy">完成</button>
         </div>

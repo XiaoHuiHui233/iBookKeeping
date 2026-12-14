@@ -158,7 +158,7 @@ function close() {
       <button v-else-if="!compact && !installment" @click="emit('bills')">
         <span aria-hidden="true"
           ><svg viewBox="0 0 24 24">
-            <path d="M5 3h14v18H5z M8 8h8 M8 12h8 M8 16h5" /></svg></span
+            <path d="M10 20H6a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v4M8 7h6M8 10h3M19 15a4 4 0 1 1-8 0 4 4 0 0 1 8 0Zm-1 3 4 4" /></svg></span
         >查看账单
       </button>
       <button
@@ -187,7 +187,7 @@ function close() {
       >
         <span aria-hidden="true"
           ><svg viewBox="0 0 24 24">
-            <path d="m4 16 12-12 4 4L8 20l-5 1z M14 6l4 4" /></svg></span
+            <path :d="compact ? 'm4 16 12-12 4 4L8 20l-5 1z M14 6l4 4' : 'M14 4H7a3 3 0 0 0-3 3v10a3 3 0 0 0 3 3h10a3 3 0 0 0 3-3v-7M10 14l1-3 8-8 2 2-8 8z'" /></svg></span
         >编辑
       </button>
       <button

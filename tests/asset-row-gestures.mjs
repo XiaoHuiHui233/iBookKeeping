@@ -158,7 +158,13 @@ for (const [Component, middle, operation] of [[Visible, '隐藏', 'hide'], [Hidd
   await nextTick();
   assert.equal(actions(first).props.inert, true);
   assert.equal(actions(merged).props.inert, false);
-  fire(actions(merged).children.find(el=>text(el)===middle), 'onClick');
+  // A touch drag can end without a compatibility click. Its suppression
+  // must not swallow the first independent tap on an exposed action.
+  const target = actions(merged).children.find(el=>text(el)===middle);
+  fire(merged, 'onPointerdown', {target, pointerId:2});
+  fire(merged, 'onPointerup', {target, pointerId:2});
+  assert.ok(!fire(merged, 'onClickCapture', {target}).stopped, 'first tray tap reaches the action');
+  fire(target, 'onClick');
   assert.deepEqual(calls.action, [[operation, [2,3]]]);
   fire(detail(first), 'onClick');
   assert.deepEqual(calls.open, [1]);
@@ -203,17 +209,17 @@ assert.deepEqual([...windowEvents.keys()], initialWindowListeners);
 assert.equal(docEvents.size, 0);
 // The same fixed date exercises the actual subtitle of both account lists.
 const subtitleCases = [
-  ['信贷', '信用卡', {statementDay: 14, repaymentDay: 4}, ['[信用卡]', '1天后还款']],
-  ['信贷', '信用卡', {statementDay: 4, repaymentDay: 14}, ['[信用卡]', '1天后出账']],
-  ['信贷', '信用卡', {statementDay: 3, repaymentDay: 3}, ['[信用卡]', '今日出账／还款']],
-  ['信贷', '信用卡', {repaymentDay: 3}, ['[信用卡]', '今日还款']],
-  ['信贷', '其他信用', {}, ['[其他信用]']],
+  ['信贷', '信用卡', {statementDay: 14, repaymentDay: 4}, ['信用卡', '1天后还款']],
+  ['信贷', '信用卡', {statementDay: 4, repaymentDay: 14}, ['信用卡', '1天后出账']],
+  ['信贷', '信用卡', {statementDay: 3, repaymentDay: 3}, ['信用卡', '今日出账／还款']],
+  ['信贷', '信用卡', {repaymentDay: 3}, ['信用卡', '今日还款']],
+  ['信贷', '其他信用', {}, ['其他信用']],
   ['银行', '储蓄卡', {statementDay: 4, repaymentDay: 4}, ['储蓄卡']],
   ['借入', undefined, {statementMode: 'monthEnd', repaymentMode: 'afterStatement', repaymentOffsetDays: 4,
-    repaymentReminder: false}, ['[其他信用]', '1天后还款'], true],
-  ['信贷', '贷款', {firstRepaymentDate: '2026-11-04', loanTotalPeriods: 2, loanPaidPeriods: 1}, ['[贷款]', '1天后还款']],
+    repaymentReminder: false}, ['其他信用', '1天后还款'], true],
+  ['信贷', '贷款', {firstRepaymentDate: '2026-11-04', loanTotalPeriods: 2, loanPaidPeriods: 1}, ['贷款', '1天后还款']],
   ['信贷', '贷款', {firstRepaymentDate: '2026-11-04', loanTotalPeriods: 2, loanPaidPeriods: 2,
-    repaymentDay: 5}, ['[贷款]']],
+    repaymentDay: 5}, ['贷款']],
 ];
 for (const Component of [Visible, Hidden]) {
   const rows = subtitleCases.map(([kind, subtype, accountDisplay, , legacyCredit], i) => ({

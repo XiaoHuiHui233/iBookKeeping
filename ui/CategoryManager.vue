@@ -12,6 +12,7 @@ import systemGroups from "../ledger/systemIcons.json";
 import { appearance, systemIcons, systemStyle } from "./systemAppearance";
 import SystemSymbol from "./SystemSymbol.vue";
 import CategorySymbol from "./CategorySymbol.vue";
+import Icon from "./Icon.vue";
 import CategoryFileDialog from "./CategoryFileDialog.vue";
 import ChildCategorySort from "./ChildCategorySort.vue";
 import PrimaryCategoryFlow from "./PrimaryCategoryFlow.vue";
@@ -320,7 +321,7 @@ onBeforeUnmount(() => { clearTimeout(noticeTimer); mounted = false; window.remov
   <dialog
     ref="dialog"
     class="cat-manager"
-    :class="{'icon-editor': editing, 'root-list': !editing && !page}"
+    :class="{'icon-editor': editing, 'root-list': !editing && !page, 'system-list': page === pages[1]}"
     :aria-label="page || '分类管理'"
     aria-modal="true"
     @cancel.prevent="back"
@@ -330,13 +331,14 @@ onBeforeUnmount(() => { clearTimeout(noticeTimer); mounted = false; window.remov
         :aria-label="editing || page ? '返回分类列表' : '返回分类来源'"
         @click="back"
       >
-        ‹
+        <Icon v-if="editing" name="back" :size="24" /><template v-else>‹</template>
       </button>
-      <strong v-if="page">{{ page }}</strong>
-      <strong v-else-if="editing"
-        >{{ path ? "编辑" : "添加"
-        }}{{ op === "income" ? "收入" : "支出" }}类型</strong
-      >
+      <div v-if="page === pages[1]" class="system-heading">
+        <strong>{{ page }}</strong>
+        <small>当前图标风格：{{ systemStyle.label }}</small>
+      </div>
+      <strong v-else-if="page">{{ page }}</strong>
+      <strong v-else-if="editing">{{ path ? `修改类型 "${editOriginal?.name}"` : `添加${op === "income" ? "收入" : "支出"}类型` }}</strong>
       <div v-else class="segments">
         <button
           v-for="(label, k) in { expense: '支出', income: '收入' }"
@@ -355,12 +357,14 @@ onBeforeUnmount(() => { clearTimeout(noticeTimer); mounted = false; window.remov
         :disabled="busy || !draft.name.trim()"
         @click="save()"
       >
-        ✓</button
+        <svg width="24" height="24" viewBox="0 0 24 24" aria-hidden="true">
+          <path d="m3 12 7 8L21 4" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" />
+        </svg></button
       ><button v-else-if="!page" aria-label="添加一级分类" @click="edit()">＋</button><button v-else-if="page === pages[1]" aria-label="系统图标选项" @click="showPanel('menu', $event)">···</button><span v-else style="width:44px" />
     </header>
     <p v-if="error" role="alert">{{ error }}</p>
     <template v-if="editing"
-      ><section class="preview">
+      ><section class="preview" :class="{ linear: draft.icon.startsWith('linear:') }">
         <CategorySymbol :row="draft" :path="path || draft.name" /><input
           v-model="draft.name"
           aria-label="分类名称"
@@ -383,7 +387,8 @@ onBeforeUnmount(() => { clearTimeout(noticeTimer); mounted = false; window.remov
             '#705ada',
             '#47b891',
           ]"
-          :style="{ background: c }"
+          :key="c"
+          :style="{ background: c, '--swatch': c }"
           :aria-label="c"
           :aria-pressed="draft.color === c"
           @click="draft.color = c"
@@ -396,11 +401,14 @@ onBeforeUnmount(() => { clearTimeout(noticeTimer); mounted = false; window.remov
             :aria-pressed="tab === t"
             @click="switchTab(t)"
           >
-            {{ t }}
+            {{ t }}<span v-if="t === '彩色图标'" aria-hidden="true"> (PRO)</span>
           </button>
         </div>
-        <input v-model="search" aria-label="搜索图标" placeholder="搜索图标" />
-        <div class="library" :class="{ 'emoji-library': tab === 'Emoji' }">
+        <div class="icon-search">
+          <Icon name="search" />
+          <input v-model="search" aria-label="搜索图标" placeholder="输入关键词" />
+        </div>
+        <div class="library">
           <aside ref="rail" tabindex="0" aria-label="图标分组">
             <button
               v-for="g in families" :key="g"
@@ -410,7 +418,7 @@ onBeforeUnmount(() => { clearTimeout(noticeTimer); mounted = false; window.remov
               {{ g }}
             </button>
           </aside>
-          <div class="icons" ref="results" tabindex="0" aria-label="图标选择" :class="{ illustrated: tab !== '线性图标' }">
+          <div class="icons" ref="results" tabindex="0" aria-label="图标选择" :class="{ illustrated: tab !== '线性图标', color: tab === '彩色图标' }">
             <button
               v-for="item in options.filter(
                 (i) => i.label.includes(search) || i.token.includes(search),
@@ -421,10 +429,10 @@ onBeforeUnmount(() => { clearTimeout(noticeTimer); mounted = false; window.remov
               @click="draft.icon = item.token"
             >
               <CategorySymbol
-                :row="{ ...draft, icon: item.token, color: tab === '线性图标' ? 'light-dark(#e8e8ed, #45454a)' : tab === 'Emoji' ? '#38383c' : '#39383d' }"
+                :row="{ ...draft, icon: item.token, color: 'light-dark(#e8e8ed, #38383c)' }"
                 :path="item.label"
               />
-              <span class="icon-label">{{ item.label }}</span>
+              <span class="icon-label" :class="{ compact: item.label.length > 8 }">{{ item.label }}</span>
             </button>
           </div>
         </div>
@@ -439,7 +447,6 @@ onBeforeUnmount(() => { clearTimeout(noticeTimer); mounted = false; window.remov
       </div>
     </section>
     <template v-else-if="page === pages[1]">
-      <p>当前图标风格：{{systemStyle.label}}</p>
       <section v-for="group in systemGroups" :key="group.name" class="system-group">
         <h3>{{group.name}}</h3>
         <div><button v-for="item in group.items" :key="item.name" @click="showPanel('icon', $event, item.name)">
@@ -459,7 +466,7 @@ onBeforeUnmount(() => { clearTimeout(noticeTimer); mounted = false; window.remov
             @click="saveAppearance('style',{style:pendingFamily + ':' + background})">{{background === '透明' ? '背景色透明' : '跟随系统配色'}}</button>
         </template>
         <template v-if="panel === 'icon' || panel === 'color'">
-          <div class="system-title"><SystemSymbol :name="selected"/><strong>{{selected}}</strong></div>
+          <div class="system-title"><SystemSymbol v-if="panel === 'color'" :name="selected"/>{{selected}}</div>
           <template v-if="panel === 'icon'">
             <button data-panel="color" :disabled="busy" @click="showPanel('color',$event)">选择颜色</button>
             <button :disabled="busy" @click="fileInput?.click()">选择自定义图片</button>
@@ -490,7 +497,7 @@ onBeforeUnmount(() => { clearTimeout(noticeTimer); mounted = false; window.remov
               :row="row"
               :path="key"
               :has-children="!!children(key).length"
-            />{{ row.name }}</button
+            /><span class="category-name">{{ row.name }}</span></button
           ><button
             class="more"
             :aria-label="'管理' + row.name"
@@ -507,7 +514,7 @@ onBeforeUnmount(() => { clearTimeout(noticeTimer); mounted = false; window.remov
             :key="id" :data-child-key="id"
             @click="openActions(id,$event)"
           >
-            <CategorySymbol :row="child" :path="id" />{{ child.name }}</button
+            <CategorySymbol :row="child" :path="id" /><span class="category-name">{{ child.name }}</span></button
           ><button aria-label="添加子分类" @click="edit(key)">
             <b>＋</b>添加
           </button>
@@ -518,13 +525,32 @@ onBeforeUnmount(() => { clearTimeout(noticeTimer); mounted = false; window.remov
     <ChildCategorySort v-if="sorting" :title="primary ? '一级分类排序' : '[' + (rows[childKey]?.name ?? childKey) + '] 二级分类排序'" :siblings="children(originParent)" :parent="originParent" :book="book" :owner="owner" :operation="op" @close="closeChild"/>
     <PrimaryCategoryFlow v-else-if="workflow && childKey" :initial="workflow" :owner="owner" :book="book" :operation="op" :source="childKey" :rows="rows" @close="closeChild"/>
     <ChildCategoryActions @workflow="startFlow" v-else-if="childKey && anchor && !editing" :owner="owner" :book="book" :operation="op" :primary="primary" :source="childKey" :rows="rows" :anchor="anchor" @sort="openSort" @edit="edit('',childKey)" @close="closeChild"/>
-    <div v-if="notice" role="status" class="category-notice"><b aria-hidden="true">×</b>{{ notice }}</div>
+    <div v-if="notice" role="status" class="category-notice"><b aria-hidden="true">×</b><span>{{ notice }}</span></div>
     <CategoryFileDialog v-if="filesOpen" :owner="owner" :book="book" :operation="op" @close="closeFiles"/>
     <footer v-if="!page && !editing"><template v-for="(name,index) in pages" :key="name"><span v-if="index" aria-hidden="true"> | </span><button @click="openFooter(name,$event)">{{name}}</button></template></footer>
   </dialog>
 </template>
 <style scoped>
-.category-notice{position:fixed;z-index:3;top:max(4px,env(safe-area-inset-top));left:50%;transform:translateX(-50%);width:min(66%,270px);min-height:48px;display:flex;gap:12px;align-items:center;justify-content:center;text-align:center;padding:4px 14px;border-radius:30px;background:light-dark(#ffffffdf,#343435df);backdrop-filter:blur(14px);box-shadow:inset 0 0 0 1px #8885;pointer-events:none}.category-notice b{color:#ff4248;font-size:33px}
+.category-notice {
+  position: fixed;
+  z-index: 3;
+  top: max(2px, calc(env(safe-area-inset-top) - 3px));
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(66%, 260px);
+  min-height: 50px;
+  display: flex;
+  gap: 16px;
+  align-items: center;
+  padding: 6px 16px;
+  border-radius: 30px;
+  background: light-dark(#ffffffdf, #363636c9);
+  backdrop-filter: blur(14px);
+  box-shadow: inset 0 0 0 1px #8885;
+  pointer-events: none;
+}
+.category-notice b { color: #ff4248; font: 700 32px/1 sans-serif; }
+.category-notice span { max-width: 156px; text-align: center; font-size: 14px; line-height: 18px; color: light-dark(var(--text), #ccc); }
 .cat-manager {
   box-sizing: border-box;
   position: fixed;
@@ -541,17 +567,65 @@ onBeforeUnmount(() => { clearTimeout(noticeTimer); mounted = false; window.remov
   overflow: auto;
   color-scheme: inherit;
 }
-footer {text-align:center}
-.cat-manager footer button {background:transparent;color:var(--accent,#1681db);min-height:44px;padding-inline:4px}
-.system-group > div {display:grid;grid-template-columns:repeat(4,1fr)}
-.cat-manager .system-group button {display:grid;justify-items:center;gap:6px;background:transparent;--symbol-size:44px;padding:4px 0;font-size:14px}
+footer { text-align: center; font-size: 12px; color: var(--muted); }
+.cat-manager footer button { background: transparent; min-height: 44px; padding-inline: 5px; }
+.category-name { min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.system-heading { text-align: center; line-height: 21px; font-size: 17px; }
+.system-heading small { font-size: 10px; line-height: 15px; color: light-dark(var(--muted), #888); }
+.cat-manager .system-group {
+  padding: 0;
+  margin: 17px 2px 0;
+  background: transparent;
+}
+.cat-manager .system-group:first-of-type { margin-top: 3px; }
+.system-group h3 { font-size: 14px; line-height: 20px; font-weight: 500; margin: 0 3px 8px; }
+.cat-manager .system-group > div {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 0;
+  padding: 0 5px;
+  background: light-dark(var(--card), #232323);
+  border: 0;
+  border-radius: 26px;
+}
+.cat-manager .system-group button {
+  display: grid;
+  justify-items: center;
+  align-content: start;
+  gap: 8px;
+  background: transparent;
+  --symbol-size: 35px;
+  padding: 16.5px 0 10px;
+  font-size: 12px;
+  line-height: 18px;
+}
 .cat-manager button {-webkit-tap-highlight-color:transparent}
-.system-sheet {position:fixed;inset:0;margin:auto;width:min(320px,calc(100vw - 32px));box-sizing:border-box;padding:16px;border:0;border-radius:24px;background:light-dark(#f8f8f9e8,#303033ed);color:inherit;backdrop-filter:blur(18px);box-shadow:0 12px 48px #0003}
-.system-sheet[open] {display:grid;gap:8px}
-.system-sheet::backdrop {background:#0006}
-.cat-manager .system-sheet button {min-height:48px;border-radius:14px;background:light-dark(#ffffffc9,#ffffff19);font-size:16px}
-.system-sheet button:focus-visible {outline:2px solid currentColor;outline-offset:-4px}
-.system-title {display:flex;align-items:center;justify-content:center;gap:10px;padding:6px}
+.system-sheet {
+  position: fixed;
+  inset: env(safe-area-inset-top) 0 env(safe-area-inset-bottom);
+  margin: auto;
+  width: min(320px, calc(100vw - 32px));
+  max-height: calc(100dvh - env(safe-area-inset-top) - env(safe-area-inset-bottom) - 16px);
+  box-sizing: border-box;
+  padding: 16px;
+  border: 0;
+  border-radius: 36px;
+  background: light-dark(#f8f8f9c9, #39393999);
+  color: inherit;
+  backdrop-filter: blur(9px);
+  box-shadow: inset 0 0 0 1px #8883, 0 8px 28px #0003;
+}
+.system-sheet[open] { display: grid; gap: 8px; }
+.system-sheet::backdrop { background: #0008; }
+.cat-manager .system-sheet button,
+.cat-manager .system-sheet button[aria-pressed="true"] {
+  min-height: 48px;
+  border-radius: 24px;
+  background: light-dark(#ffffffc9, #ffffff22);
+  font-size: 17px;
+}
+.system-sheet button:focus-visible { outline: 2px solid currentColor; outline-offset: -4px; }
+.system-title { display: flex; align-items: center; justify-content: center; gap: 10px; min-height: 38px; font-size: 17px; }
 .system-sheet input[type=color] {width:100%;height:48px}
 .system-sheet p {margin:4px;line-height:1.5}
 
@@ -590,10 +664,6 @@ pre {white-space:pre-wrap;overflow-wrap:anywhere}
   height: 44px;
   font-size: 26px;
   line-height: 1;
-}
-.cat-manager header button[aria-label="保存分类"] {
-  background: #008dff;
-  color: light-dark(var(--text), white);
 }
 .cat-manager section {
   background: light-dark(var(--card), #202021);
@@ -673,8 +743,18 @@ pre {white-space:pre-wrap;overflow-wrap:anywhere}
   background: light-dark(var(--line), #555);
   font-size: 22px;
 }
-.preview {
-  --symbol-size: 48px;
+.icon-editor .preview {
+  --symbol-size: 50px;
+  gap: 13px;
+  padding-inline-start: 13px;
+}
+.icon-editor .preview .category-symbol { border-radius: 34%; }
+.cat-manager .preview input[aria-label="分类名称"] {
+  height: 50px;
+  font-size: 17px;
+  padding-inline: 15px;
+  border-radius: 15px;
+  background: light-dark(var(--cell), #38383c);
 }
 .cat-manager input:not([type="color"]) {
   box-sizing: border-box;
@@ -689,7 +769,22 @@ pre {white-space:pre-wrap;overflow-wrap:anywhere}
 .palette {
   overflow-x: auto;
 }
-.icon-editor .palette { gap: 15px; }
+.icon-editor .palette { gap: 15px; scrollbar-width: none; }
+.icon-editor .palette button { position: relative; }
+.icon-editor .palette button::after { content: none; }
+.icon-editor .palette button:first-of-type::before {
+  content: "系统配色";
+  position: absolute;
+  top: -7px;
+  left: 10px;
+  padding: 0 3px;
+  border-radius: 4px;
+  white-space: nowrap;
+  font-size: 8px;
+  line-height: 12px;
+  background: light-dark(#eeeef0, #38383c);
+  color: light-dark(#666, #aaa);
+}
 .icon-editor .palette > button,
 .color-wheel {
   box-sizing: border-box;
@@ -702,8 +797,7 @@ pre {white-space:pre-wrap;overflow-wrap:anywhere}
 }
 .color-wheel {
   position: relative;
-  background: conic-gradient(#ffce00, #ff8000 45deg, #ff2424 90deg, #ea28b9 135deg,
-    #6535ff 180deg, #008de6 225deg, #20c853 270deg, #9ada19 315deg, #ffce00);
+  background: conic-gradient(#ffc800, #ff972b, #ff402e, #b44fa7, #6058df, #009dff, #31bc52, #9dc72d, #ffc800);
 }
 .cat-manager.icon-editor .color-wheel input[type="color"] {
   border: 0;
@@ -722,100 +816,154 @@ pre {white-space:pre-wrap;overflow-wrap:anywhere}
   outline-offset: 2px;
 }
 .palette button[aria-pressed="true"] {
-  outline: 2px solid white;
-  outline-offset: -4px;
+  box-shadow: inset 0 0 0 4px var(--swatch), inset 0 0 0 7px white;
 }
 .library {
-  display: flex;
-  gap: 8px;
-  margin-top: 12px;
+  gap: 15px;
+  margin-top: 11px;
+  margin-right: -7.5px;
 }
 .library aside {
   display: grid;
   align-content: start;
-  gap: 6px;
+  gap: 15px;
 }
 .icons {
   flex: 1;
   grid-template-columns: repeat(4, minmax(0, 1fr));
-}
-.cat-manager section > .segments {
-  margin-bottom: 10px;
 }
 @media (max-width: 600px) {
   .cat-manager {
     padding-top: env(safe-area-inset-top);
     padding-bottom: max(24px, env(safe-area-inset-bottom));
   }
-  .root-list > header { padding: 3px 0 10px; }
-  .root-list > header .segments { width: min(170px, 48%); height: 37px; box-sizing: border-box; }
-  .root-list > header .segments button { border-radius: 20px; height: 100%; padding: 0; }
-  .root-list > header button[aria-pressed="true"] { background: light-dark(#fff, #191919); }
-  .root-list > header > button { font-size: 32px; padding: 0; }
-  .root-list .parent .more { transform: translateX(12px); }
+  .cat-manager:is(.root-list, .system-list) {
+    padding-top: 0;
+    padding-bottom: calc(18px + env(safe-area-inset-bottom));
+    overscroll-behavior: contain;
+    scrollbar-width: none;
+  }
+  .cat-manager.system-list { padding-bottom: calc(30px + env(safe-area-inset-bottom)); }
+  .cat-manager:is(.root-list, .system-list) > header {
+    padding: max(4px, env(safe-area-inset-top)) 16px 10px;
+    margin-inline: -16px;
+  }
+  .system-list > header {
+    background: light-dark(#ffffffd9, #191919cb);
+    backdrop-filter: blur(10px);
+    box-shadow: inset 0 -1px #8881;
+  }
+  .root-list > header .segments {
+    width: min(170px, 48%);
+    height: 37px;
+    background: light-dark(var(--cell), #303030);
+    box-shadow: inset 0 0 0 1px #8883;
+    padding: 4px;
+  }
+  .root-list > header .segments button { border-radius: 20px; height: 100%; min-height: 0; padding: 0; font-size: 13px; }
+  .root-list > header button[aria-pressed="true"] { background: light-dark(#fff, #191919); font-weight: 600; }
+  .cat-manager:is(.root-list, .system-list) > header > button {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 0;
+    padding: 0;
+    background: light-dark(var(--card), #303030);
+    box-shadow: inset 0 0 0 1px #8883, 0 2px 12px #0001;
+  }
+  .cat-manager:is(.root-list, .system-list) > header > button:first-child::before {
+    content: '';
+    width: 12px;
+    height: 12px;
+    border-left: 2.5px solid;
+    border-bottom: 2.5px solid;
+    transform: translateX(2px) rotate(45deg);
+  }
+  .root-list > header > button:last-child::before, .children b::before {
+    content: '';
+    width: 17px;
+    height: 17px;
+    background: linear-gradient(currentColor 0 0) center/2px 100% no-repeat,
+      linear-gradient(currentColor 0 0) center/100% 2px no-repeat;
+  }
+  .system-list > header > button:last-child::before {
+    content: '';
+    width: 4px;
+    height: 4px;
+    border-radius: 50%;
+    background: currentColor;
+    box-shadow: 8px 0, -8px 0;
+  }
   .cat-manager .roots {
     margin-inline: 2px;
+    margin-bottom: 4px;
     padding: 0 18px;
     background: light-dark(var(--card), #1c1c1c);
+    border-radius: 21px;
   }
   .cat-manager .roots > .parent {
+    position: relative;
     min-height: 65px;
     padding: 0;
+    border: 0;
+  }
+  .roots > .parent:not(:last-child):not(:has(+ .children))::after {
+    content: '';
+    position: absolute;
+    inset: auto -18px 0 2px;
+    height: 1px;
+    background: light-dark(var(--line), #393939);
   }
   .cat-manager .roots > .children {
     display: grid;
     background: light-dark(var(--bg), #161616);
-    padding: 10px;
-    margin-bottom: 12px;
-    grid-auto-rows: minmax(70px, auto);
-    gap: 10px 0;
+    padding: 15.5px 10px;
+    grid-auto-rows: minmax(56.333px, auto);
+    gap: 23.667px 0;
     border: 0;
-    border-radius: 14px;
+    border-radius: 18px;
   }
+  .roots:has(> .children:last-child) { padding-bottom: 10px; }
   .parent { --symbol-size: 35px; }
-  .parent > button:first-child { padding-left: 2px; gap: 11px; }
+  .parent > button:first-child { min-width: 0; padding-left: 2px; gap: 11px; font-size: 16px; }
+  .roots .parent small {
+    width: 6px;
+    flex: none;
+    height: 8px;
+    font-size: 0;
+    background: currentColor;
+    clip-path: polygon(0 0, 100% 50%, 0 100%);
+  }
+  .roots .parent [aria-expanded="true"] small { transform: rotate(90deg); }
   .children { --symbol-size: 30px; }
-  .children b { width: 30px; height: 30px; }
-  .children button { gap: 8px; }
+  .children b {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 30px;
+    height: 30px;
+    background: light-dark(var(--line), #606060);
+    font-size: 0;
+  }
+  .children button { gap: 8px; padding: 0; min-width: 0; grid-template-columns: minmax(0, 1fr); line-height: 18px; }
+  .children .category-name { max-width: min(100%, 4.5em); }
   .parent .more {
+    flex: none;
     width: 44px; height: 44px; border: 0; background: none; position: relative;
+    transform: translateX(12px);
+    font-size: 0;
+    color: light-dark(#0878d4, #009aff);
   }
   .parent .more::before {
     content: ""; position: absolute; inset: 12px; border: 1.5px solid; border-radius: 50%;
   }
-  .cat-manager .preview {
-    margin-top: 44px;
-  }
-  .cat-manager .preview input {
-    height: 48px;
-    background: light-dark(var(--cell), #39383d);
-  }
-  .cat-manager .palette {
-    min-height: 69px;
-    margin-top: 12px;
-  }
-  .cat-manager section > .segments {
-    height: 27px;
-    margin: 3px 0 12px;
-    border: 0;
-    padding: 0 3px;
-  }
-  .cat-manager section > .segments button {
-    min-height: 27px;
-    padding: 2px 4px;
-  }
-  .cat-manager input[aria-label="搜索图标"] {
-    height: 42px;
-    padding-block: 8px;
-  }
-  .cat-manager .library {
-    align-items: flex-start;
-    padding: 0;
-    margin-top: 12px;
-    border: 0;
-  }
-  .cat-manager .palette > button::after {
-    content: none;
+  .parent .more::after {
+    content: '';
+    position: absolute;
+    inset: 21px;
+    border-radius: 50%;
+    background: currentColor;
+    box-shadow: -4px 0, 4px 0;
   }
 }
 /* The modal is in the top layer, but its app ancestors still own scroll offsets. */
@@ -825,6 +973,8 @@ pre {white-space:pre-wrap;overflow-wrap:anywhere}
 }
 .cat-manager.icon-editor {
   container: category-editor / size;
+  padding-inline: 15px;
+  padding-top: max(8px, env(safe-area-inset-top));
   top: var(--editor-top, 0px);
   bottom: auto;
   height: var(--editor-height, 100dvh);
@@ -835,7 +985,53 @@ pre {white-space:pre-wrap;overflow-wrap:anywhere}
   padding-bottom: max(8px, env(safe-area-inset-bottom));
 }
 .icon-editor::backdrop { touch-action: none; }
-.cat-manager.icon-editor :is(.preview, .palette) { margin-bottom: 0; }
+.cat-manager.icon-editor header { padding: 0 1px 5px; }
+.icon-editor header strong { font-size: 17px; font-weight: 550; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.icon-editor header > button {
+  flex: none;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  background: light-dark(var(--cell), #303030);
+  box-shadow: inset 0 0 0 .5px #ffffff28, 0 2px 7px #0002;
+}
+.icon-editor header button[aria-label="保存分类"] { background: #0391ff; color: white; }
+.cat-manager.icon-editor section {
+  margin: 10px 0 0;
+  padding-block: 15px;
+  padding-right: 15px;
+  background: var(--card);
+  border-radius: 16px;
+}
+.cat-manager.icon-editor :is(.palette, .picker) { padding-left: 15px; }
+.cat-manager.icon-editor .picker { padding-bottom: 0; overflow: clip; }
+.icon-editor .picker > .segments {
+  height: 31px;
+  border: 0;
+  margin: 0 0 9px;
+  padding: 2px;
+  background: light-dark(#eeeeef, #313134);
+}
+.icon-editor .segments button {
+  height: 27px;
+  min-height: 0;
+  min-width: 0;
+  padding: 0;
+  font-size: clamp(10px, 3.6cqw, 13px);
+  white-space: nowrap;
+  border-radius: 16px;
+}
+.icon-editor .segments button[aria-pressed=true] { background: light-dark(white, #69696d); }
+.icon-editor .icon-search { position: relative; margin-inline: -2px; padding: 0; width: auto; border: 0; }
+.icon-search svg { position: absolute; left: 12px; top: 50%; transform: translateY(-50%); pointer-events: none; }
+.cat-manager .icon-search input[aria-label="搜索图标"] {
+  height: 44px;
+  padding: 0 12px 0 40px;
+  font-size: 17px;
+  border-radius: 22px;
+  background: light-dark(var(--cell), #262626);
+}
+.icon-search input::placeholder { color: light-dark(#77777c, #9c9ca1); }
 .icon-editor > *, .icon-editor .picker > * { flex: none; }
 .icon-editor header, .icon-editor .preview, .icon-editor .segments { touch-action: none; }
 .icon-editor .palette {
@@ -843,69 +1039,81 @@ pre {white-space:pre-wrap;overflow-wrap:anywhere}
   touch-action: pan-x;
   overscroll-behavior: contain;
 }
-.icon-editor .palette > button::after { content: none; }
 .icon-editor .picker, .icon-editor .picker > .library {
   flex: 1 1 0;
   min-height: 0;
 }
 .icon-editor .picker { display: flex; flex-direction: column; }
 .icon-editor .picker > .library {
+  width: auto;
   display: flex;
   align-items: stretch;
   padding: 0;
   border: 0;
   overflow: clip;
 }
-.icon-editor .library aside { width: 64px; flex: none; gap: 2px; overflow: hidden auto; touch-action: pan-y; overscroll-behavior: contain; scrollbar-width: none; }
+.icon-editor .library aside {
+  width: min(65px, 20cqw);
+  flex: none;
+  padding-bottom: 20px;
+}
+.icon-editor .library aside, .icon-editor .icons {
+  overflow: hidden auto;
+  touch-action: pan-y;
+  overscroll-behavior: contain;
+  scrollbar-width: none;
+}
 .icon-editor .library aside button {
   min-height: 0;
-  height: 32px;
+  height: 35px;
   padding: 0 2px;
-  font-size: 13px;
+  font-size: 15px;
+  background: light-dark(#eeeef0, #38383c);
 }
-.icon-editor .emoji-library aside { gap: 15px; }
-.icon-editor .emoji-library aside button { height: 35px; font-size: 15px; }
-.icon-editor .emoji-library aside button[aria-pressed="true"] { background: linear-gradient(120deg, #0795ff, #69beff); color: white; }
-.icon-editor .icons:not(.illustrated) .category-symbol { color: light-dark(#45454a, white); }
-.icons.illustrated .category-symbol { border-radius: 12px; }
+.icon-editor .library aside button[aria-pressed=true] {
+  background: linear-gradient(140deg, #3296ff, #7bc4ff);
+  color: white;
+}
 .icon-editor .icons {
   min-width: 0;
   min-height: 0;
-  overflow: hidden auto;
-  overscroll-behavior: contain;
-  touch-action: pan-y;
+  margin-left: -7.5px;
   align-content: start;
-  /* Keep intrinsic row heights even when the scrollport is short. */
-  --symbol-size: 45px;
-  grid-auto-rows: max-content;
-  gap: 16px 7px;
-  padding-block: 3px 16px;
+  --symbol-size: min(45px, 16cqw);
+  grid-auto-rows: 69px;
+  gap: 16px 0;
+  padding-bottom: 16px;
 }
 .icon-editor .icons button {
-  display: grid;
   grid-template-columns: minmax(0, 1fr);
-  grid-template-rows: var(--symbol-size) auto;
-  align-content: start;
-  justify-items: center;
-  gap: 8px;
+  grid-template-rows: var(--symbol-size) 16px;
+  gap: 7px;
   min-width: 0;
   height: auto;
   padding: 0;
   background: none;
-  font-size: 12px;
+  font-size: clamp(10px, 3.4cqw, 12px);
   line-height: 16px;
+  color: light-dark(#61616a, #7f7f7f);
 }
-.icon-editor .icons .icon-label {
-  white-space: normal;
-  overflow-wrap: anywhere;
+.icon-editor .icon-label {
+  max-width: 100%;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
-.icon-editor .icons button[aria-pressed="true"] .category-symbol {
-  outline: 2px solid var(--accent, #159aff);
-  outline-offset: 1px;
-}
+.icon-editor .icon-label.compact { font-size: 10px; }
+.icon-editor .icons .category-symbol { color: light-dark(#45454a, #f0f0f0); }
+.icon-editor .icons.illustrated .category-symbol { border-radius: 34%; }
+.icon-editor :deep(.reference-mask) { mask-position: center; }
+.icon-editor .preview.linear :deep(.reference-mask) { mask-size: 76%; }
+.icon-editor .icons :deep(.reference-mask) { mask-size: 73%; }
+.icon-editor .icons.color :deep(img) { width: 64%; height: 64%; }
+/* The preview already mirrors the draft; keep a separate keyboard focus cue. */
+.icon-editor .icons button:focus-visible { outline-offset: -2px; }
 @container category-editor (max-height: 650px) {
   .cat-manager.icon-editor header { padding-block: 4px; }
-  .cat-manager.icon-editor section { margin: 2px 0; padding: 6px; }
+  .cat-manager.icon-editor section { margin: 2px 0; padding-block: 8px; }
   .cat-manager.icon-editor .palette { min-height: 0; }
 }
 @container category-editor (max-height: 400px) {
@@ -913,6 +1121,7 @@ pre {white-space:pre-wrap;overflow-wrap:anywhere}
   .icon-editor header > button { height: 32px; min-height: 32px; }
   .cat-manager.icon-editor section { padding-block: 3px; }
   .icon-editor .preview { --symbol-size: 32px; }
+  .icon-editor .palette button:first-of-type::before { display: none; }
   .cat-manager.icon-editor .preview input,
   .cat-manager.icon-editor input[aria-label="搜索图标"] {
     height: 32px;

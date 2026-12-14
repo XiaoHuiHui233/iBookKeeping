@@ -136,7 +136,7 @@ onMounted(() => dialog.value?.showModal());
 <style scoped>
 dialog {
   position: fixed;
-  inset: 0;
+  inset: env(safe-area-inset-top) 0 env(safe-area-inset-bottom);
   margin: auto;
   box-sizing: border-box;
   width: min(320px, calc(100vw - 32px));
@@ -144,8 +144,8 @@ dialog {
   padding: 16px;
   border: 0;
   border-radius: 36px;
-  background: light-dark(#f4f4f6de, #303032dc);
-  backdrop-filter: blur(18px);
+  background: light-dark(#f4f4f6de, #39393999);
+  backdrop-filter: blur(9px);
   color: inherit;
   box-shadow:
     inset 0 0 0 1px #8885,

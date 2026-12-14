@@ -70,7 +70,54 @@ for (const [style, groups] of [["emoji", emojiItems], ["color", colorItems]] as 
     }
   }
 }
+// Small original food illustrations. Only static geometry is encoded; the
+// persisted category and savings tokens stay independent of the renderer.
+const gold = "#ffd34d", cream = "#ffe69c", red = "#ff6469", pink = "#ff999b";
+const orange = "#ff9558", green = "#00c770", ivory = "#fffae3";
+const shape = (fill: string, d: string) => `<path fill="${fill}" d="${d}"/>`;
+const line = (d: string) => shape("none", d);
+const dot = (fill: string, x: number, y: number, r: number) =>
+  `<circle fill="${fill}" cx="${x}" cy="${y}" r="${r}"/>`;
+const food: Record<string, string> = {
+  米饭: shape("white", "M4 11C6 0 22 0 24 11Z") + shape(red, "M8 19h12q1 7-3 7h-6q-4 0-3-7Z") +
+    shape(pink, "M5 10h18q3 0 2 4C22 26 6 26 3 14q-1-4 2-4Z"),
+  元宵: shape("#008dff", "M10 20h9v5h-9ZM2 13c0-8 24-8 24 0v3H2Z") +
+    dot(gold,14,8,5) + dot(gold,8,14,5) + dot(gold,20,14,5) +
+    shape("#30c4ff", "M2 14q12 7 24 0C25 27 3 27 2 14Z"),
+  面条: shape(orange,"M8 19h10l-1 5H9Z") + shape(gold,"M3 13h18l-2 7q-1 2-4 2H9q-3 0-4-2ZM3 13c0-2 18-2 18 0s-18 2-18 0Z") +
+    shape(cream,"M11 15V5q0-2 2 0v10m0 0V5q0-2 2 0v10m0 0V5q0-2 2 0v9Z") + line("M9 6h16M9 6l16 2"),
+  泡面: shape(pink,"M5 12h17l-2 10q-1 4-6 4t-6-4ZM8 5l16-1q3 1 0 2L8 6Z") +
+    shape(red,"M5 13c0-4 17-4 17 0s-17 4-17 0Z") + shape(gold,"M5 5h4c-2 2 1 2-1 4s2 3 0 6l-3-1q-2-2 0-4-2-2 0-5Z"),
+  鸡蛋: shape(gold,"M10 3c7 0 14 20 0 21S3 3 10 3Z") + shape("white","M18 3c7 0 14 21 0 21S11 3 18 3Z") + dot("#ffbd50",18,16,4.5),
+  煎蛋: shape(ivory,"M11 6c4-9 14-2 14 7 0 11-8 12-14 8-3-2-7 4-9 0-2-3 2-5 2-8 0-6 2-8 7-7Z") + shape(gold,"M20 14c0 6-8 6-8 0s8-7 8 0Z"),
+  牛奶: shape("#18e4d1","M5 9l4-6h10l4 6v14q0 2-2 2H7q-2 0-2-2Z") +
+    shape("#74f1e6","M9 4V2h10v2ZM5 9h11v16H7q-2 0-2-2ZM16 9l3-5") + shape(gold,"M8 17c0-3 6-3 6 0s-6 3-6 0Z"),
+  包子: shape(cream,"M3 12Q5 8 9 6q2-5 4-2 2-3 4 0 2-2 4 2C34 19 21 28 8 24 1 22 0 17 3 12Z") + line("M9 9q2-4 4-1 2-4 5-1m-4 2 1-2"),
+  饺子: shape(gold,"M3 20q-2-2 0-5-1-4 3-5 1-3 4-3 2-3 5-1 3-2 5 1 4 1 4 4 3 2 2 5 3 4-2 5-10-3-19 0Z") +
+    line("M5 17c3-10 16-10 18 1M3 15l3-1m0-4 3 2m1-5 3 3m2-4 1 4m4-3-1 4m5 0-2 3"),
+  馒头: shape("#f9edce","M4 20C-1 13 3 9 11 7q9-3 12 2l3 7q0 6-14 7-6 1-8-3Z") + line("M6 21c1-6 17-10 20-5M6 12h1m4-2h1m4-1h1m3 2h1m-12 3h1m4-2h1"),
+  饭团: shape(cream,"M9 6c2-3 8-3 10 0l5 9q3 8-5 9H9q-8-1-5-9Z") + shape(green,"M9 24v-5q0-3 3-3h4q3 0 3 3v5Z"),
+  三明治: shape("#ffbd50","M4 13 15 3q3-3 8 3l3 4v9q0 2-2 2L6 23q-2 0-2-2Z") + shape(cream,"M4 13 15 3q3-3 8 3l3 4ZM4 16l22-3v5L4 20Z") + shape("#18e4d1","M9 16q1 3 5 1t6 1q2 3 3-4Z"),
+  面包: shape(gold,"M3 17 7 12q0-3 5-3 1-3 5-2 2-3 7 0C31 12-3 29 3 17Z") + line("M7 12q3 0 5 2m0-5 5 2m0-4 4 2"),
+  汉堡: shape(cream,"M3 13C5 0 22 0 25 13q-1 2-5 1t-6 0-6 0-5-1Z") + shape("#ffba57","M4 15h20v6q0 3-4 3H8q-4 0-4-3Z") +
+    shape(red,"M4 18h20v4H4Z") + shape(green,"M5 16h18q4 2 0 3l-3-1q-3 2-6 0-3 2-6 0l-3 1q-4-1 0-3Z") + line("M7 10h.1M11 9h.1M15 7h.1M17 10h.1M20 9h.1"),
+  薯条: shape(gold,"M8 15 5 6q0-2 2-1l3 6-2-8q1-2 2-1l3 10V2q1-2 2 0v10l3-9q2-1 2 1l-2 7 3-6q2-1 2 1l-3 9Z") +
+    shape(red,"M5 12q1-3 4-1 5 5 10 0 3-2 4 1l-1 10q-1 4-4 4h-8q-3 0-4-4Z") + dot(cream,14,20,3),
+  爆米花: shape(cream,"M5 8q-1-4 3-3 1-4 4-2 2-3 4 0 5-2 5 2 3-1 2 4L14 12Z") + shape(red,"M5 8q9 3 18 0l-2 16q-7 3-14 0Z") +
+    '<path d="M9 10l1 14m3-14v15m3-15v15m4-15-1 14" stroke="white"/>' + dot(gold,14,17,2.6),
+  牛角包: shape(orange,"M10 25C-6 23 7-3 23 4q3 1 3 5-8-3-16 10Z") + line("M4 18l6 1M5 13l8 3M13 4l4 8m2-9v7m4-6v4M9 9h.5M12 7h.3"),
+  披萨: shape(gold,"M4 23 10 2q13 4 17 17L14 22q1 4-2 2l-1-2-2 1q1 4-2 1Z") + line("M10 5q9 2 14 14") + dot(green,8,11,3) + dot(orange,16,15,2.7) + dot("#35adff",8,19,1.8),
+  胡萝卜: shape(green,"M15 10q-1-5 2-8 3 2 2 6 3-3 6-1 0 4-5 6Z") + shape(orange,"M6 25C2 24 6 3 18 10S13 25 6 25Z") + line("M17 14l3 3m-5 1 2 2"),
+  南瓜: shape(orange,"M9 23c-8 4-9-10-3-15q3-2 6 0h4q4-3 7 1c5 6 3 17-4 14Z") + shape("#ffb752","M6 19q1-14 8-9 7-5 8 9 0 7-8 4-8 3-8-4Z") +
+    shape(gold,"M11 13c0-6 6-6 6 0v8c0 5-6 5-6 0Z") + line("M14 10q1-8-2-8"),
+};
+const foodArt = new Map(Object.entries(food).map(([name, body]) => {
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 28 28" stroke="#2e1604" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round">${body}</svg>`;
+  return ["art:color:" + name, "data:image/svg+xml," + encodeURIComponent(svg)];
+}));
 export function artwork(token: string) {
+  const illustration = foodArt.get(token);
+  if (illustration) return illustration;
   const path = paths.get(token);
   return path && token.startsWith("art:color:") ? path + "?v=independent-1" : path;
 }

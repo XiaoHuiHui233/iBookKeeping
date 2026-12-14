@@ -35,6 +35,7 @@ function confirm(count: number | null) {
   <dialog
     ref="panel"
     class="rule-count-dialog"
+    :class="{ 'schedule-menu': !editing }"
     :aria-label="editing ? '填写限制次数' : '执行次数'"
     @cancel.prevent="dismiss"
     @click="backdrop"
@@ -72,8 +73,8 @@ function confirm(count: number | null) {
   padding: 16px;
   border: 0;
   border-radius: 24px;
-  color: #f5f5f7;
-  background: #303035ed;
+  color: var(--text);
+  background: light-dark(var(--card), #303035ed);
   backdrop-filter: blur(18px);
   box-shadow: 0 12px 55px #0005;
 }
@@ -91,7 +92,7 @@ function confirm(count: number | null) {
   height: 48px;
   border: 0;
   border-radius: 24px;
-  background: #ffffff12;
+  background: light-dark(var(--cell), #ffffff12);
   color: inherit;
   font: inherit;
   text-align: center;

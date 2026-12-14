@@ -54,9 +54,15 @@ function action(operation: AssetRowOperation, event: MouseEvent) {
     </div>
     <div class="asset-swipe-actions" :style="{width:`${assetTrayWidth}px`}"
       :inert="!opened || swiping" :aria-hidden="!opened || swiping">
-      <button type="button" class="asset-swipe-delete" @click="action('delete', $event)">删除</button>
-      <button type="button" class="asset-swipe-visibility" @click="action(hidden ? 'unhide' : 'hide', $event)">{{ hidden ? '取消隐藏' : '隐藏' }}</button>
-      <button type="button" class="asset-swipe-edit" @click="action('edit', $event)">编辑</button>
+      <button type="button" class="asset-swipe-delete" @click="action('delete', $event)">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18M9 6V4q0-1 1-1h4q1 0 1 1v2M5 6l1 14q0 1 2 1h8q2 0 2-1l1-14M10 9v9m4-9v9" /></svg><span>删除</span>
+      </button>
+      <button type="button" class="asset-swipe-visibility" @click="action(hidden ? 'unhide' : 'hide', $event)">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M1 12Q12-3 23 12 12 27 1 12Z" /><circle cx="12" cy="12" r="4" /><path d="M3 3l18 18" /></svg><span>{{ hidden ? '取消隐藏' : '隐藏' }}</span>
+      </button>
+      <button type="button" class="asset-swipe-edit" @click="action('edit', $event)">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M13 5H6q-3 0-3 3v10q0 3 3 3h10q3 0 3-3v-7m-10 4 1-3L20 2l2 2-10 10Z" /></svg><span>编辑</span>
+      </button>
     </div>
   </component>
 </template>
@@ -67,10 +73,37 @@ function action(operation: AssetRowOperation, event: MouseEvent) {
 .asset-swipe-front, .asset-swipe-front :deep(*) { user-select: none; -webkit-touch-callout: none; }
 .asset-swipe-front.asset-row-swiping { transition: none; }
 .asset-row-lifted { z-index: 2; box-shadow: 0 3px 12px #0003; }
-.asset-swipe-actions { position: absolute; inset: 0 0 0 auto; display: grid; grid-template-columns: 1fr 1.45fr 1fr; }
-.asset-swipe-actions button { border: 0; border-radius: 0; padding: 4px; color: #fff; font-size: 13px; }
-.asset-swipe-delete { background: #c43b38; }
-.asset-swipe-visibility { background: #2268c8; }
-.asset-swipe-edit { background: #595e66; }
+.asset-swipe-actions {
+  position: absolute;
+  inset: 0 0 0 auto;
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  background: var(--bg);
+}
+.asset-swipe-actions button {
+  display: grid;
+  justify-items: center;
+  align-content: center;
+  gap: 3px;
+  padding: 0;
+  background: transparent;
+  color: var(--muted);
+  font-size: 12px;
+}
+.asset-swipe-actions svg {
+  width: 60px;
+  height: 37px;
+  padding: 6px;
+  border-radius: 20px;
+  fill: none;
+  stroke: white;
+  stroke-width: 1.4;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.asset-swipe-actions button:active svg { opacity: .72; }
+.asset-swipe-delete svg { background: #ff454c; }
+.asset-swipe-visibility svg { background: #477ea9; }
+.asset-swipe-edit svg { background: #474747; }
 @media (prefers-reduced-motion: reduce) { .asset-swipe-front { transition: none; } }
 </style>

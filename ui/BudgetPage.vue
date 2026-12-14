@@ -12,6 +12,7 @@ import {
 } from "./store";
 import { groupCategories } from "./categoryCatalog";
 import CategorySymbol from "./CategorySymbol.vue";
+import AssetHeadline from "./AssetHeadline.vue";
 import RuleAmountSheet from "./RuleAmountSheet.vue";
 import Icon from "./Icon.vue";
 import { moveDate } from "./ledgerRange";
@@ -152,7 +153,7 @@ const periodLabel = computed(() =>
 );
 </script>
 <template>
-  <div class="budget-screen">
+  <div class="budget-screen" :class="{ detail }">
     <header>
       <button class="round" aria-label="返回" @click="emit('back')">
         <Icon name="back" />
@@ -173,7 +174,7 @@ const periodLabel = computed(() =>
       </div>
       <button
         v-if="!settings"
-        class="round"
+        class="round" :class="{ sum: detail }"
         :aria-label="detail ? '合计' : '更多'"
         @click="detail ? confirm?.showModal() : more?.showModal()"
       >
@@ -205,9 +206,9 @@ const periodLabel = computed(() =>
       <template v-else>
         <template v-if="!detail">
           <div class="budget-period">
-            <button aria-label="上一期" @click="shift(-1)">⬅</button
+            <button aria-label="上一期" @click="shift(-1)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M17 12H7m4-4-4 4 4 4"/></svg></button
             >{{ periodLabel
-            }}<button aria-label="下一期" @click="shift(1)">➡</button>
+            }}<button aria-label="下一期" @click="shift(1)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 12h10m-4-4 4 4-4 4"/></svg></button>
           </div>
           <div class="budget-total">
             <div>
@@ -226,8 +227,8 @@ const periodLabel = computed(() =>
               aria-label="编辑总预算"
               @click="openAmount('', $event)"
             >
-              {{ view.total == null ? "未设置" : money(view.total) }}
-              <small>✎</small>
+              <span><AssetHeadline :text="view.total == null ? '未设置' : money(view.total)" /></span>
+              <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 21h18M4 17l1-5L16 1l4 4L9 16zM13 4l4 4"/></svg>
             </button>
             <footer>
               已用 {{ money(view.used) }}　　 可用
@@ -289,8 +290,8 @@ const periodLabel = computed(() =>
           </button>
         </template> </template
     ></template>
-    <dialog ref="confirm" class="budget-confirm">
-      <strong>{{ detail ? "合计分类预算" : "合计预算" }}</strong>
+    <dialog ref="confirm" class="budget-confirm" aria-labelledby="sum-budget-title">
+      <strong id="sum-budget-title">{{ detail ? "合计分类预算" : "合计预算" }}</strong>
       <p>
         {{
           detail
@@ -331,8 +332,15 @@ const periodLabel = computed(() =>
   </div>
 </template>
 <style scoped>
+@media not all and (min-width: 960px) and (orientation: landscape) {
+  :global(main.page:has(> .budget-screen)) {
+    background: var(--bg);
+    padding-top: max(16px, env(safe-area-inset-top));
+  }
+}
 .budget-screen {
   max-width: 680px;
+  --caption: light-dark(var(--muted), #868689);
   margin: auto;
 }
 header,
@@ -358,18 +366,32 @@ header > strong,
 }
 header > .round:last-child {
   margin-left: auto;
-  width: auto;
-  min-width: 44px;
 }
+header .round {
+  width: 44px;
+  height: 44px;
+  border-radius: 24px;
+  background: light-dark(var(--card), #303030);
+  border: 1px solid var(--line);
+  font-size: 17px;
+}
+header .round.sum { width: 65px; }
+header > strong { font-size: 17px; font-weight: 500; }
 .segments {
   display: flex;
+  width: min(180px, calc(100% - 98px));
+  height: 36px;
+  justify-content: space-between;
   border-radius: 22px;
-  background: var(--cell);
-  padding: 3px;
+  background: light-dark(var(--card), #303030);
+  padding: 4px;
 }
 .segments button {
   border-radius: 18px;
-  padding: 4px 19px;
+  padding: 0;
+  width: 30%;
+  min-height: 28px;
+  font-size: 13px;
   background: transparent;
 }
 .segments [aria-pressed="true"] {
@@ -384,77 +406,103 @@ header > .round:last-child {
   text-align: left;
 }
 .budget-setting {
-  padding: 15px 20px;
-  border-radius: 22px;
+  padding: 10px 18px 10px 20px;
+  min-height: 52px;
+  font-size: 16px;
+  border-radius: 26px;
   margin-bottom: 22px;
 }
+.budget-setting[role="switch"] { min-height: 65px; }
+.budget-setting small { font-size: 11px; color: var(--caption); }
+.budget-setting svg, .budget-row > svg { color: var(--caption); flex: none; }
 .budget-setting i {
-  width: 54px;
-  height: 29px;
+  flex: none;
+  width: 64px;
+  height: 28px;
   border-radius: 20px;
   background: var(--muted);
-  padding: 3px;
+  padding: 2px;
 }
 .budget-setting i:after {
   content: "";
   display: block;
-  height: 23px;
-  width: 31px;
+  height: 24px;
+  width: 38px;
   border-radius: 15px;
   background: white;
 }
 .budget-setting .on {
-  background: #29c65a;
+  background: #30d158;
 }
 .on:after {
   margin-left: auto;
 }
 .budget-period {
-  margin: -10px 6px 15px;
-  color: var(--muted);
+  margin: -6px 7px 15px;
+  color: var(--caption);
 }
 .budget-period button {
+  position: relative;
   border-radius: 50%;
-  background: #2879ec;
+  background: #3478f6;
   color: white;
   padding: 0;
-  width: 26px;
-  height: 26px;
+  width: 24px;
+  height: 24px;
+  min-height: 24px;
 }
+.budget-period button::after { content: ""; position: absolute; inset: -8px; }
+.budget-period svg, .budget-value svg {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+.budget-period svg { stroke-width: 3; }
 .budget-total {
-  padding: 13px 20px;
+  padding: 11px 17px 10px 20px;
+  margin: 0 2px 15px;
+  width: auto;
+  min-height: 125px;
   border-radius: 24px;
-  color: var(--muted);
-  margin-bottom: 16px;
+  color: var(--caption);
 }
-.budget-total > div {
-  font-size: 13px;
-}
+.budget-total > div { font-size: 13px; }
 .budget-total span button {
   font-size: 11px;
-  padding: 3px 6px;
-  margin-left: 5px;
+  min-height: 20px;
+  padding: 2px 6px;
+  margin-left: 7px;
+  color: var(--text);
+  border-radius: 6px;
+  background: light-dark(var(--cell), #292929);
 }
 .budget-value {
-  font-weight: 750;
-  font-size: 30px;
+  display: flex;
+  max-width: 100%;
+  align-items: center;
+  font: 700 36px/40px var(--amount-font);
   color: var(--text);
   background: transparent;
   padding: 0;
 }
-.budget-value small {
-  display: inline;
-}
-.budget-total footer {
-  margin-top: 20px;
-  font-size: 14px;
-}
+.budget-value span { display: flex; min-width: 0; align-items: center; min-height: 40px; overflow-wrap: anywhere; letter-spacing: -1px; }
+.budget-value svg { flex: none; margin-left: 5px; color: var(--caption); }
+.budget-total footer { margin-top: 23px; font-size: 14px; }
 .budget-row {
-  padding: 10px 15px 10px 20px;
-  gap: 14px;
+  position: relative;
+  padding: 8px 12px 8px 20px;
+  gap: 9px;
   border-radius: 0;
-  min-height: 70px;
-  border-bottom: 1px solid var(--line);
+  min-height: 75px;
+}
+.detail .budget-row { min-height: 70px; }
+.budget-row:not(.last)::after {
+  content: "";
+  position: absolute;
+  inset: auto 0 0 20px;
+  border-bottom: 1px solid light-dark(var(--line), #404040);
 }
 .budget-row.first {
   border-radius: 22px 22px 0 0;
@@ -474,10 +522,14 @@ header > .round:last-child {
 .budget-line {
   flex: 1;
   min-width: 0;
+  margin-left: 5px;
+  overflow-wrap: anywhere;
   display: grid;
-  grid-template-columns: 1fr auto;
+  grid-template-columns: minmax(30%, 1fr) auto;
 }
+.budget-line strong { font-size: 14px; font-weight: 600; }
 .budget-line small {
+  color: var(--caption);
   align-self: center;
 }
 .budget-line small:last-child,
@@ -497,43 +549,29 @@ header > .round:last-child {
 h3 {
   font-size: 14px;
   margin: 24px 4px 8px;
+  font-weight: 500;
 }
 .budget-confirm {
-  border: 0;
-  border-radius: 25px;
-  padding: 21px;
-  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 34px;
+  padding: 19px 15px 15px;
+  background: light-dark(#ffffffdf, #393939b8);
+  backdrop-filter: blur(18px);
   color: var(--text);
   width: min(320px, 90vw);
+  top: calc(env(safe-area-inset-top) - env(safe-area-inset-bottom));
 }
-.budget-confirm p {
-  color: var(--muted);
-  margin: 6px 0 18px;
-}
-.budget-confirm div {
-  gap: 8px;
-}
+.budget-confirm strong { margin-left: 14px; font-size: 17px; font-weight: 500; }
+.budget-confirm p { color: var(--muted); margin: 5px 6px 19px 14px; font-size: 14px; }
+.budget-confirm div { gap: 8px; }
 .budget-confirm button {
   flex: 1;
-  border-radius: 22px;
-}
-.budget-confirm::backdrop {
-  background: #0008;
-}
-
-header .round {
-  height: 44px;
-  min-height: 44px;
-  min-width: 44px;
+  width: 100%;
+  min-height: 48px;
+  background: light-dark(var(--cell), #ffffff24);
+  font-size: 17px;
   border-radius: 24px;
 }
-.budget-period button {
-  min-height: 26px;
-  min-width: 26px;
-  line-height: 26px;
-}
-.budget-period {
-  margin-top: -14px;
-  margin-bottom: 12px;
-}
+.budget-confirm > button + button { margin-top: 8px; }
+.budget-confirm::backdrop { background: #0008; }
 </style>

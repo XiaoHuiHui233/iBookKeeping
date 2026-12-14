@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, useId } from "vue";
 import AccountBadge from "./AccountBadge.vue";
-import { accountGroup, assetRowExclusion, assetRowScheduleHint, assetRowTypeLabel } from "./assetPreferences";
+import { accountGroup, assetRowExclusion, assetRowScheduleHint } from "./assetPreferences";
 import type { Row } from "./store";
 
 const props = defineProps<{
@@ -21,7 +21,7 @@ const label = computed(() => assetRowExclusion(props.members));
 const exclusionId = `${useId()}-asset-exclusion`;
 const description = computed(() => label.value ? exclusionId : undefined);
 const detailLabel = computed(() => `${first.value.name}${grouped.value ? ' 账户组' : ''}详情`);
-const typeLabel = computed(() => assetRowTypeLabel(first.value, props.typeFor(first.value)));
+const typeLabel = computed(() => props.typeFor(first.value));
 const scheduleFor = (member: Row) => assetRowScheduleHint(member, props.asOf);
 // A multi-currency row has no single member's schedule. When a surface shows
 // currency-specific hints, they stay with that currency's control.
@@ -69,7 +69,7 @@ const describeMember = (member: Row) => member.included === false ? description.
   display: flex;
   align-items: baseline;
   flex-wrap: wrap;
-  gap: 1px 5px;
+  gap: 1px 4px;
   min-width: 0;
   color: light-dark(var(--muted), #a7a7a7);
   font-size: var(--asset-meta-size, 12px);
@@ -79,7 +79,15 @@ const describeMember = (member: Row) => member.included === false ? description.
 .asset-row-content :deep(.asset-row-hint) { color: light-dark(#666872, #b6b6ba); white-space: nowrap; }
 .asset-row-heading:has(.asset-row-excluded) { min-width: min-content; }
 
-.asset-row-phone { --asset-identity-gap: 4px; }
+.asset-row-phone { --asset-identity-gap: 3px; --asset-meta-size: 11.5px; --asset-meta-leading: 16px; }
+.asset-row-phone .asset-row-excluded, .asset-row-hidden .asset-row-excluded {
+  font-size: 10px;
+  line-height: 16px;
+  background: light-dark(#e6e6e8, #292929);
+  color: light-dark(#54565e, #aaa);
+}
+.asset-row-phone .asset-row-meta, .asset-row-hidden .asset-row-meta,
+.asset-row-content:not(.asset-row-wide) :deep(.asset-row-hint) { color: light-dark(var(--muted), #929292); }
 .asset-row-phone .asset-row-heading {
   display: flex;
   align-items: center;
@@ -91,17 +99,17 @@ const describeMember = (member: Row) => member.included === false ? description.
   background: none;
   line-height: 1.25;
 }
-.asset-row-phone .asset-row-name { font-size: 18px; font-weight: 600; }
+.asset-row-phone .asset-row-name { font-size: 15px; line-height: 20px; font-weight: 600; }
 .asset-row-phone .asset-row-meta { font-weight: 450; }
 .asset-row-phone .account-badge { width: 36px; height: 36px; flex-basis: 36px; }
 
-.asset-row-hidden { --asset-identity-gap: 2px; --asset-meta-size: 11px; --asset-meta-leading: 16px; }
+.asset-row-hidden { --asset-identity-gap: 3px; --asset-meta-size: 11.5px; --asset-meta-leading: 16px; }
 .asset-row-hidden:has(.asset-row-excluded) { grid-template-columns: minmax(min-content, 1fr) minmax(0, max-content); }
 .asset-row-hidden .asset-row-heading {
   display: grid;
   grid-template-columns: 36px minmax(0, 1fr);
-  align-items: start;
-  gap: inherit;
+  align-items: center;
+  gap: 11px;
   color: inherit;
   padding: 0;
   border: 0;
@@ -110,7 +118,7 @@ const describeMember = (member: Row) => member.included === false ? description.
 .asset-row-hidden .asset-row-heading:has(.asset-row-excluded) { grid-template-columns: 36px minmax(min-content, 1fr); }
 .asset-row-hidden .asset-row-heading::after { content: ""; position: absolute; inset: 0; }
 .asset-row-hidden .account-badge { width: 36px; height: 36px; }
-.asset-row-hidden .hidden-asset-name { font-size: 17px; line-height: 22px; font-weight: 600; }
+.asset-row-hidden .hidden-asset-name { font-size: 15px; line-height: 20px; font-weight: 600; }
 
 .asset-row-wide .asset-row-heading { display: flex; align-items: center; gap: inherit; flex: 1; }
 .asset-row-wide .asset-row-identity { flex: 1; }
@@ -118,6 +126,6 @@ const describeMember = (member: Row) => member.included === false ? description.
 
 @media (max-width: 360px) {
   .asset-row-phone .asset-row-heading { gap: 8px; }
-  .asset-row-phone .asset-row-name, .asset-row-hidden .hidden-asset-name { font-size: 16px; }
+  .asset-row-hidden .asset-row-heading { gap: 8px; }
 }
 </style>

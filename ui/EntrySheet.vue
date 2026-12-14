@@ -8,6 +8,7 @@ import { converted, entryCurrency, useQuotes } from "./currencyCatalog";
 import { currencies, fractionDigits, fxPrefs } from "./store";
 import {bookAccounts,preferences,recommended,billVisible,postingAccount} from "./assetPreferences";
 import NumericKeypad from "./NumericKeypad.vue";
+import { prefs as appearance } from "./deviceAppearance";
 import { editExpression, numericKey } from "./numericInput";
 import {amount} from "./amount";
 import {
@@ -19,7 +20,7 @@ import {
   ref,
   watch,
 } from "vue";
-import { api, reload, locationPreferences, profileId, s, names, type Row } from "./store";
+import { api, reload, locationPreferences, profileId, s, names, today, type Row } from "./store";
 import { randomUUID } from "./uuid";
 import CategoryManager from './CategoryManager.vue'
 import { draftTransferTitle } from "./store";
@@ -85,6 +86,10 @@ watch(()=>[f.book,mode.value,categories.expense,categories.income,s.accounts,s.s
 const notes=computed(()=>prefs.value.recommendNotes ? [...new Set<string>(s.events.filter(e=>e.book===f.book && billVisible(e) && e.kind===mode.value &&
   (mode.value==='transfer' || (e.categoryPath??e.category)===categories[mode.value])).map(e=>e.note).filter(n=>typeof n==='string' && n.trim()))] : []);
 const compactDate=computed({get:()=>f.date+'T'+f.time,set:(value:string)=>{[f.date,f.time]=value.split('T')}});
+const clockLabel = computed(() => {
+  const day = f.date && f.date !== today() ? f.date.slice(5).replace("-", "/") + " " : "";
+  return day + (f.time || "").slice(0, 5);
+});
 const managing = ref(false);
 const pickingCategory = ref(false);
 watch(() => s.catalogs[f.book], () => {
@@ -144,9 +149,7 @@ let key = randomUUID();
 let opener: HTMLElement | null = null;
 const chipIcons: Record<string, string> = {
   账户: "wallet",
-  报销: "receipt",
-  优惠: "tag",
-  位置: "target",
+  优惠: "gift",
   标签: "tag",
   图片: "paperclip",
   手续费: "coins",
@@ -157,12 +160,11 @@ const chips = computed(() => [
   ...(mode.value === "expense"
     ? [...(s.settings.claims ? ["报销"] : []), ...(prefs.value.expenseDiscount || Number(f.discount) ? ["优惠"] : [])]
     : []),
+  ...(mode.value === "transfer" ? ["手续费"] : []),
   ...(locationPreferences.value.enabled ? ["位置"] : []),
   "标签",
   ...(templateAction !== "saveTemplate" && (s.settings.billImagesEnabled !== false || editing || files.value.length || committed.value) ? ["图片"] : []),
-  ...(mode.value === "income"
-    ? []
-    : ["手续费"]),
+  ...(mode.value === "expense" ? ["手续费"] : []),
   ...(prefs.value.billFlags || f.excludeStats || f.excludeBudget ? ["标记"] : []),
 ]);
 function switchMode(m: Mode) {
@@ -184,6 +186,10 @@ async function hidePanel() {
   panel.value = "";
   await nextTick();
   opener?.focus();
+}
+function clearAccount(event: MouseEvent) {
+  opener = (event.currentTarget as HTMLElement).previousElementSibling as HTMLElement;
+  closeTool({account: null});
 }
 async function closeTool(change?:Row) {
   if (change) {
@@ -547,12 +553,12 @@ async function save(again: boolean) {
               aria-label="交换账户"
               @click="[source, target] = [target, source]"
             >
-              <span aria-hidden="true">⇅</span></button
+              <Icon name="transfer" :size="20" /></button
             ><label
               ><button aria-label="转入账户" @click="openPanel('转入账户')"><AccountBadge v-if="incomingAccount" :account="incomingAccount" />{{incomingAccount?.name || '请选择转入账户'}}</button></label
             >
           </div>
-          <output>{{ transferTitle }}</output>
+          <output v-if="source || target">{{ transferTitle }}</output>
           <label v-if="cross" class="entry-received"
             >对方实收（{{
               s.accounts.find((a) => a.id === target)?.currency
@@ -562,40 +568,50 @@ async function save(again: boolean) {
       <div v-if="mode!=='transfer' && !f.account" class="entry-fx"><label>记账币种<CurrencyField label="记账币种" v-model="f.currency" :choices="[...new Set([...currencies,...(editing && seed.currency ? [seed.currency] : [])])]" /></label></div>
       <div v-if="hasPair" class="entry-fx"><label>本笔汇率（{{sourceCode}} → {{targetCode}}）<input v-model="rate" maxlength="23" @input="manual=true" inputmode="decimal" placeholder="未设置"/><AmountCalculator v-model="rate" rate="fx" @update:modelValue="manual=true"/></label><small>{{quoteError || (rate ? '保存即确认本笔汇率' : '未确认汇率')}} {{!manual ? quotes[sourceCode]?.date : ''}}</small></div>
       <p v-if="message" class="entry-error" role="alert">{{ message }}</p>
-      <div class="entry-toolstrip"><nav class="entry-chips" :class="{compact:prefs.entryOptionsStyle==='compact'}" aria-label="交易选项">
-        <button
-          v-for="chip in chips"
-          :disabled="(chip==='标签' && !tagCatalog(f.book).enabled) || busy || (!!committed && chip!=='图片') || (editing && (chip === '报销' || (chip === '手续费' && seed.operation === 'repayment')))"
-          @click="openPanel(chip)"
-          :aria-label="chip"
-        >
-          <AccountBadge v-if="chip === '账户' && selectedAccount" :account="selectedAccount" />
-          <Icon v-else :name="chipIcons[chip]" :size="15" />{{
-            chip === "账户"
-              ? selectedAccount?.name || "无账户"
-              : chip
-          }}<span
-            v-if="
-              (chip === '图片' && files.length) ||
-              (chip === '标记' && (f.excludeBudget || f.excludeStats)) ||
-              (chip === '报销' && claim) ||
-              (chip === '标签' && f.tags.length) ||
-              (chip === '优惠' && f.discount) ||
-              (chip === '位置' && f.location) ||
-              (chip === '手续费' && fees[mode])
-            "
-            >•</span
-          >
+      <div :class="savingTemplate ? 'entry-toolstrip' : 'entry-toolbar'">
+        <nav class="entry-chips" :class="{compact:prefs.entryOptionsStyle==='compact'}" aria-label="交易选项">
+          <span v-for="chip in chips" :key="chip" class="entry-chip">
+            <button
+              :disabled="(chip==='标签' && !tagCatalog(f.book).enabled) || busy || (!!committed && chip!=='图片') || (editing && (chip === '报销' || (chip === '手续费' && seed.operation === 'repayment')))"
+              @click="openPanel(chip)"
+              :aria-label="chip"
+              :aria-pressed="chip === '报销' ? claim : undefined"
+            >
+              <AccountBadge v-if="chip === '账户' && selectedAccount" :account="selectedAccount" />
+              <i v-else-if="chip === '报销'" class="entry-claim" :class="{ checked: claim }" aria-hidden="true"></i>
+              <svg v-else-if="chip === '位置'" width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
+                <path fill="currentColor" d="M1 7 15 1 9 15 8 8Z"/>
+              </svg>
+              <Icon v-else :name="chipIcons[chip]" :size="16" />
+              <span class="entry-chip-label">{{ chip === "账户" ? selectedAccount?.name || "无账户"
+                : chip === "位置" && f.location?.label ? f.location.label : chip }}</span>
+              <span v-if="
+                (chip === '图片' && files.length) ||
+                (chip === '标记' && (f.excludeBudget || f.excludeStats)) ||
+                (chip === '位置' && f.location && !f.location.label) ||
+                (chip === '标签' && f.tags.length) ||
+                (chip === '优惠' && Number(f.discount)) ||
+                (chip === '手续费' && Number(fees[mode]))
+              ">•</span>
+            </button>
+            <button v-if="chip === '账户' && selectedAccount && !savingTemplate" aria-label="清除所选账户"
+              class="entry-clear" :disabled="locked" @click="clearAccount">
+              <Icon name="close" :size="16" />
+            </button>
+          </span>
+        </nav>
+        <button :disabled="locked" :aria-label="savingTemplate ? '模板设置' : '记账设置'" @click="openPanel('设置')">
+          <Icon name="settings" :size="24"/>
         </button>
-      </nav><button v-if="savingTemplate" :disabled="locked" aria-label="模板设置" @click="openPanel('设置')"><Icon name="settings"/></button></div>
+      </div>
       <div class="entry-card">
-        <div class="entry-money"><span>{{ moneySymbol }}</span>
+        <div class="entry-money" :class="{ condensed: !savingTemplate && appearance.font === 'DIN' }"><span>{{ moneySymbol }}</span>
           <input
             aria-label="金额"
             v-model="expression"
             inputmode="none"
             maxlength="96"
-            :placeholder="savingTemplate ? '0.00' : '0.'"
+            :placeholder="savingTemplate ? '0.00' : '0.' + '0'.repeat(prefs.minimumDecimals)"
             :disabled="locked"
             @input="
               expression = expression
@@ -611,7 +627,7 @@ async function save(again: boolean) {
             :disabled="locked"
             @click="openPanel('交易时间')"
           >
-            <Icon name="clock" :size="15" />{{ f.time }}
+            <Icon name="clock" :size="16" />{{ clockLabel }}
           </button>
           <input
             aria-label="备注" :list="notes.length ? 'entry-local-notes' : undefined"

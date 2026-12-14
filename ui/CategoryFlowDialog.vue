@@ -36,13 +36,14 @@ function outside(event: MouseEvent) {
   border: 0;
   margin: auto;
   inset: 0;
-  background: light-dark(#fff, #1e1e1f);
+  background: light-dark(#fff, #1c1c1c);
   max-height: calc(100dvh - 16px);
   overscroll-behavior: contain;
 }
 .flow-dialog::backdrop {
-  background: #0006;
+  background: #0008;
 }
+.bottom::backdrop { background: #0005; }
 .full {
   margin: 0 auto;
   width: min(100%, 660px);
@@ -51,8 +52,7 @@ function outside(event: MouseEvent) {
   max-width: none;
   border-radius: 0;
   background: var(--bg);
-  padding: max(6px, env(safe-area-inset-top)) 16px
-    max(18px, env(safe-area-inset-bottom));
+  padding: 0 16px max(18px, env(safe-area-inset-bottom));
 }
 .bottom {
   inset: auto 0 0;
@@ -60,7 +60,7 @@ function outside(event: MouseEvent) {
   max-width: none;
   margin: 0 auto;
   border-radius: 30px 30px 0 0;
-  padding: 7px 14px max(22px, env(safe-area-inset-bottom));
+  padding: 7px 7px max(22px, env(safe-area-inset-bottom));
 }
 .bottom::before {
   content: "";
@@ -69,14 +69,16 @@ function outside(event: MouseEvent) {
   height: 4px;
   border-radius: 4px;
   background: #aaa;
-  margin: 0 auto 7px;
+  margin: 0 auto;
 }
 .center {
+  inset: env(safe-area-inset-top) 0 env(safe-area-inset-bottom);
+  max-height: calc(100dvh - env(safe-area-inset-top) - env(safe-area-inset-bottom) - 16px);
   width: min(320px, calc(100% - 28px));
   padding: 16px;
-  border-radius: 30px;
-  background: light-dark(#f3f3f3df, #373739cc);
-  backdrop-filter: blur(18px);
+  border-radius: 36px;
+  background: light-dark(#f3f3f3df, #39393999);
+  backdrop-filter: blur(9px);
   box-shadow: inset 0 0 0 1px #8884;
 }
 </style>

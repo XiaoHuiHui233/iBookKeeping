@@ -116,10 +116,26 @@ async function commit() {
 }
 
 const position = ref<Record<string, string>>({}),
-  above = ref(false);
+  above = ref(false),
+  side = ref<"left" | "right" | "">("");
 function place() {
   const r = props.anchor.getBoundingClientRect(),
     w = Math.min(240, innerWidth - 16);
+  const center = (r.left + r.right) / 2;
+  // Prefer a side arrow for edge tiles so even a long menu leaves its source visible.
+  side.value = !props.primary && innerWidth <= 600
+    ? center + 25 + w <= innerWidth - 8 ? "right" : center - 25 - w >= 8 ? "left" : ""
+    : "";
+  above.value = false;
+  if (side.value) {
+    const anchor = r.bottom - 10;
+    position.value = {
+      left: (side.value === "right" ? center + 25 : center - w - 25) + "px",
+      width: w + "px",
+      "--anchor": anchor + "px",
+    };
+    return;
+  }
   const x = Math.max(
     8,
     Math.min(
@@ -157,7 +173,7 @@ onMounted(() => sheet.value?.showModal());
     ref="sheet"
     :aria-label="primary ? '一级分类操作' : '子分类操作'"
     :style="position"
-    :class="{ above, primary }"
+    :class="[side, { above, primary }]"
     @cancel.prevent="dismiss"
     @click="outside"
   >
@@ -272,14 +288,14 @@ dialog {
   overflow: visible;
   max-height: none;
   max-width: none;
-  border-radius: 24px;
-  background: light-dark(#f5f5f8ed, #303036ed);
+  border-radius: 36px;
+  background: light-dark(#f5f5f8d9, #41414188);
   color: light-dark(#19191c, #fff);
-  backdrop-filter: blur(22px);
-  box-shadow: 0 6px 32px #0003;
+  backdrop-filter: blur(8px);
+  box-shadow: inset 0 0 0 1px #8884, 0 6px 32px #0003;
 }
 dialog::backdrop {
-  background: #0002;
+  background: transparent;
 }
 dialog::before {
   content: "";
@@ -296,6 +312,21 @@ dialog.above::before {
   top: 100%;
   transform: translateX(-50%) rotate(180deg);
 }
+dialog:is(.right, .left) {
+  --start: max(8px, env(safe-area-inset-top));
+  --room: calc(100dvh - var(--start) - max(8px, env(safe-area-inset-bottom)));
+  --top: clamp(var(--start), calc(var(--anchor) - 264px), calc(var(--start) + var(--room) - 528px));
+  top: var(--top);
+}
+dialog:is(.right, .left)::before {
+  top: clamp(34px, calc(var(--anchor) - var(--top)), 100% - 34px);
+  left: 0;
+  width: 14px;
+  height: 30px;
+  clip-path: polygon(100% 0, 0 50%, 100% 100%);
+  transform: translate(-96%, -50%);
+}
+dialog.left::before { left: 100%; transform: translate(-4%, -50%) rotate(180deg); }
 .pills {
   position: relative;
   display: grid;
@@ -312,7 +343,8 @@ dialog.above::before {
   border-radius: 24px;
   min-height: 48px;
   font: inherit;
-  background: light-dark(#fff, #46464c);
+  font-size: 17px;
+  background: light-dark(#fff, #ffffff24);
   color: inherit;
   width: 100%;
 }
@@ -328,20 +360,7 @@ dialog.above::before {
   align-items: center;
   min-height: 36px;
 }
-dialog.primary {
-  border-radius: 36px;
-  background: light-dark(#f3f3f4ed, #363638ed);
-  box-shadow:
-    inset 0 0 0 1px #8883,
-    0 6px 24px #0003;
-}
-.primary .pills button {
-  font-size: 17px;
-  background: light-dark(#fff, #535355);
-}
-.primary::backdrop {
-  background: transparent;
-}
+dialog.primary::before { left: clamp(44px, var(--tip), 100% - 44px); }
 @media (prefers-reduced-motion: reduce) {
   dialog,
   .pills {

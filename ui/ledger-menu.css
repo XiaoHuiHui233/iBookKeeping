@@ -1,5 +1,5 @@
 dialog.ledger-overlay {
-  --glass: color-mix(in srgb, var(--cell) 94%, transparent);
+  --glass: light-dark(rgb(248 248 248 / 87%), rgb(51 51 51 / 76%));
   position: fixed;
   inset: 0;
   padding: 0;
@@ -11,36 +11,42 @@ dialog.ledger-overlay {
   max-height: none;
   background: transparent;
   color: var(--text);
+  z-index: 8;
+  pointer-events: none;
+  overflow-y: auto;
+  overscroll-behavior: contain;
 }
 .ledger-overlay::backdrop {
   background: rgb(0 0 0 / 0.16);
 }
 .ledger-overlay.ticketing::backdrop {
-  background: rgb(0 0 0 / 0.65);
+  background: rgb(0 0 0 / 50%);
 }
 .ledger-panel {
   position: absolute;
   top: var(--menu-y);
   left: var(--menu-x);
   width: min(250px, calc(100% - 16px));
-  border-radius: 19px;
+  border-radius: 32px;
   background: var(--glass);
+  -webkit-backdrop-filter: blur(22px);
   backdrop-filter: blur(22px);
-  box-shadow: 0 8px 32px #0004;
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 12%), 0 8px 32px #0003;
+  pointer-events: auto;
   display: grid;
   padding: 6px 0;
   overflow: hidden;
 }
 .root-panel {
   height: 182px;
-  grid-template-rows: 46px 62px 62px;
+  grid-template-rows: 48px 61px 61px;
 }
 .ledger-panel button {
   background: transparent;
   display: flex;
   align-items: center;
-  gap: 13px;
-  padding: 0 18px;
+  gap: 12px;
+  padding: 0 26px 0 30px;
   text-align: left;
   border-radius: 0;
   font-size: 16px;
@@ -53,14 +59,16 @@ dialog.ledger-overlay {
   flex: 1;
 }
 .ledger-panel small {
-  font-size: 13px;
-  margin-top: 2px;
+  font-size: 12px;
+  color: light-dark(var(--muted), #b5b5b5);
 }
 .root-panel.dim {
   opacity: 0.46;
 }
 .child-panel {
-  grid-template-rows: 62px 1fr;
+  grid-template-rows: 74px 1fr;
+  background: light-dark(rgb(250 250 250 / 86%), rgb(72 72 72 / 80%));
+  padding-bottom: 10px;
 }
 .child-panel.time {
   top: min(calc(100% - 233px), calc(var(--menu-y) + 39px));
@@ -72,18 +80,14 @@ dialog.ledger-overlay {
   height: 268px;
 }
 .ledger-panel .child-heading {
-  border-bottom: 1px solid var(--line);
+  border-bottom: 1px solid color-mix(in srgb, var(--text) 10%, transparent);
 }
 .child-panel [role="radiogroup"] {
   display: grid;
   grid-auto-rows: 1fr;
 }
-.tick {
-  width: 22px;
-  text-align: center;
-  color: var(--blue);
-  font-weight: bold;
-}
+.child-panel [role="radio"] { padding-left: 16px; gap: 5px; }
+.ledger-panel .tick { width: 22px; text-align: center; }
 .ticket-wrap {
   position: relative;
   width: min(335px, calc(100% - 28px));
@@ -96,47 +100,51 @@ dialog.ledger-overlay {
   pointer-events: auto;
 }
 .ledger-ticket {
-  padding: 20px 24px;
+  padding: 16px 25px 19px;
   background: var(--card);
-  border-radius: 20px;
+  border-radius: 30px;
   text-align: left;
   box-shadow: 0 12px 44px #0005;
+  overflow-wrap: anywhere;
 }
 .ticket-controls {
   display: flex;
-  gap: 8px;
-  justify-content: center;
-}
-.ticket-controls select,
-.ticket-share {
-  border-radius: 99px;
-  padding: 6px 14px;
-  min-height: 32px;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-inline: -9px;
 }
 .ticket-controls select {
-  max-width: 50%;
-  font-size: 13px;
+  max-width: 48%;
+  font-size: 12px;
+  min-height: 28px;
+  padding: 0 6px;
+  border-radius: 18px;
+  background: light-dark(var(--cell), #262626);
 }
+.ticket-controls small { margin-left: auto; font-size: 10px; }
 .ledger-ticket h2 {
   text-align: center;
-  font-size: 25px;
-  letter-spacing: -1px;
-  margin: 22px 0 0;
+  font: bold 22px/29px system-ui, sans-serif;
+  letter-spacing: -.5px;
+  margin: 17px 0 0;
 }
 .tagline {
   display: block;
   width: 100%;
   text-align: center;
   background: transparent;
-  color: var(--muted);
-  font-size: 13px;
+  font-size: 15px;
+  min-height: 25px;
+  padding: 0;
+  margin-top: 4px;
 }
 .ticket-meta,
 .ledger-ticket dl,
-.ticket-code {
-  border-top: 1px dashed var(--muted);
+.ledger-ticket table {
+  border-top: 1px dashed color-mix(in srgb, var(--text) 24%, transparent);
   padding-top: 12px;
-  margin: 12px 0 0;
+  margin: 14px 0 0;
 }
 .ticket-meta label,
 .ticket-meta div,
@@ -144,70 +152,47 @@ dialog.ledger-overlay {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  min-height: 25px;
 }
-.ticket-meta {
-  font-size: 13px;
-}
+.ticket-meta { font-size: 14px; }
+.ticket-meta label { margin: 0; }
 .ticket-meta label input[type="date"] {
   width: auto;
   margin: 0;
   padding: 0;
-  min-height: 28px;
+  min-height: 25px;
   background: transparent;
 }
 .ledger-ticket table {
   width: 100%;
   border-collapse: collapse;
-  margin-top: 12px;
   font-size: 14px;
-  border-top: 1px dashed var(--muted);
 }
 .ledger-ticket td,
 .ledger-ticket th {
   padding: 7px 0;
   text-align: right;
 }
-.ledger-ticket :is(td, th):first-child {
-  text-align: left;
-}
+.ledger-ticket th { height: 48px; }
+.ledger-ticket :is(td, th):first-child { text-align: left; }
 .ledger-ticket td[colspan] {
+  height: 45px;
+  padding: 0 0 13px;
   text-align: center;
   color: var(--muted);
 }
-.ledger-ticket dl div {
-  padding: 3px 0;
-}
-.ledger-ticket dl div:last-child {
-  font-weight: 700;
-}
-.ticket-code {
-  text-align: center;
-}
-.ticket-code svg {
-  width: 74%;
-  background: white;
-  fill: #171717;
-  padding: 3px;
-}
-.ticket-code small {
-  letter-spacing: 2px;
-}
+.ledger-ticket dl { font-size: 15px; }
+.ledger-ticket dd { margin: 0; }
+.ledger-ticket dl div:last-child { font-weight: 600; margin-top: 11px; font-size: 17px; }
+.ticket-code { margin-top: 20px; text-align: center; }
+.ticket-code svg { display: block; margin: auto; width: 74%; height: 25px; fill: currentColor; }
+.ticket-code small { font-size: 13px; color: inherit; letter-spacing: 1px; }
 .ticket-share {
-  margin-top: 14px;
-  min-width: 90px;
-  background: var(--cell);
-  color: var(--text);
+  margin-top: 22px;
+  min-width: 150px;
+  min-height: 48px;
+  font-size: 16px;
+  border-radius: 24px;
+  background: light-dark(var(--card), #363636);
 }
-dialog.ledger-overlay {
-  z-index: 8;
-  pointer-events: none;
-  background: rgb(0 0 0 / 0.16);
-}
-.ledger-overlay .ledger-panel,
-.ledger-overlay .ledger-ticket {
-  pointer-events: auto;
-}
-dialog.ledger-overlay.ticketing {
-  pointer-events: auto;
-  background: rgb(0 0 0 / 0.65);
-}
+dialog.ledger-overlay.ticketing { pointer-events: auto; }

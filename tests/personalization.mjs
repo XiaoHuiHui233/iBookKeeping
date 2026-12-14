@@ -190,6 +190,7 @@ const bundle = await build({
  export {default as FieldSheet} from './ui/surfaces/FieldSheet.vue';
  export {default as App} from './ui/App.vue';
  export {default as BillSort} from './ui/RuleBillSortMenu.vue';
+ export {default as RuleBills} from './ui/RuleBills.vue';
  export {default as Tags} from './ui/TagManagement.vue';
  export {default as ChildSort} from './ui/ChildCategorySort.vue';
  export {default as Page} from './ui/PersonalizationPage.vue';
@@ -270,8 +271,10 @@ function element(type, text = "") {
     getRootNode() {
       return document;
     },
-    closest(tag) {
-      for (let el = this; el; el = el.parent) if (el.type === tag) return el;
+    closest(selector) {
+      for (let el = this; el; el = el.parent) {
+        if (selector.startsWith("#") ? el.props.id === selector.slice(1) : el.type === selector) return el;
+      }
       return null;
     },
     scrollTo() {},
@@ -824,11 +827,13 @@ async function openPosting(posting, id) {
   assert.ok(!application.all().some(el => el.props.class === "entry-close"));
   return transaction;
 }
+// Read the formatted text, not SVG namespace/comment tokens from this synthetic renderer.
+const metricText = e => contents(e.children.find(child => child.props.class === "sr-only") ?? e);
 const homeExpense = find((e) => e.type === "strong" && e.props["data-flow"] === "expense");
-assert.match(homeExpense.text, /1,200\.50000$/);
+assert.match(metricText(homeExpense), /1,200\.50000$/);
 set("minimumDecimals", 0);
 await settle();
-assert.match(homeExpense.text, /1,201$/);
+assert.match(metricText(homeExpense), /1,201$/);
 set("minimumDecimals", 5);
 const input = find((e) => e.props.type === "search");
 input.props["onUpdate:modelValue"]("样例备注");
@@ -930,7 +935,7 @@ for (const [name, expected, rowAmount, exclusions] of [
   const row = assetContentOf(accountButton);
   assertAssetTitle(row, name, "不计入");
   const meta = descendants(row).find(e => e.props.class === "asset-row-meta");
-  assert.deepEqual(meta?.children.filter(el => el.type === "span").map(contents), ["[信用卡]", "今日还款"]);
+  assert.deepEqual(meta?.children.filter(el => el.type === "span").map(contents), ["信用卡", "今日还款"]);
   s.accounts.splice(index, 1);
 }
 const tab = (label) => (el) =>
@@ -1090,7 +1095,7 @@ async function openActionsMenu(trigger, visibility) {
   const rows = application.all().filter(e => e.type === "button" && e.closest("dialog") === dialog);
   assert.deepEqual(rows.map(contents), ["修改", visibility, "归档账户", "删除账户"]);
   assert.ok(document.activeElement === rows[0], 'opening menu focuses its first action');
-  assert.equal(dialog.props.style.left, "108px");
+  assert.equal(dialog.props.style.left, "88px");
   assert.equal(dialog.props.style.top, "37px");
   return dialog;
 }
@@ -1149,14 +1154,14 @@ const assetRowLabel = row => row.children.filter(el => el.type !== "svg").map(co
 const openAssetMenu = async () => {
   window.innerWidth = 390;
   window.innerHeight = 844;
-  assetMenuTrigger().rect = {right: 314, bottom: 58};
+  assetMenuTrigger().rect = {right: 314, top: 14, bottom: 58};
   assetMenuTrigger().props.onClick();
   await settle();
   const dialog = assetMenu();
   assert.equal(dialog.open, true);
   assert.equal(assetMenuTrigger().props["aria-expanded"], true);
   assert.equal(document.activeElement === assetMenuRows()[0], true);
-  assert.equal(dialog.props.style.top, "63px");
+  assert.equal(dialog.props.style.top, "14px");
   assert.equal(dialog.props.style.left, "66px");
   assert.equal(dialog.props.style.width, "248px");
   assert.deepEqual(assetMenuRows().map(assetRowLabel), ["分组管理", "已归档账户"]);
@@ -1168,7 +1173,7 @@ assert.ok(buttons(homeHeader).some(e => e.props["aria-label"] === "添加账户"
 assert.ok(buttons(assetMenuTrigger().parent).some(e => e.props["aria-label"] === "打开设置"));
 await openAssetMenu();
 const homeMenu = assetMenu();
-homeMenu.rect = {left: 66, right: 314, top: 63, bottom: 169};
+homeMenu.rect = {left: 66, right: 314, top: 14, bottom: 118};
 homeMenu.props.onClick({ target: homeMenu, currentTarget: homeMenu, clientX: 75, clientY: 75 });
 assert.equal(assetMenu().open, true);
 homeMenu.props.onClick({ target: homeMenu, currentTarget: homeMenu, clientX: 340, clientY: 250 });
@@ -1270,7 +1275,7 @@ const summaries = () => {
       .flatMap(e => e.children.filter(child => child.type === "b")),
     ...application.all().filter(e => e.props.class === "asset-loan-amount")];
 };
-const metricsBefore = summaries().map(contents);
+const metricsBefore = summaries().map(metricText);
 assert.equal(metricsBefore.length, 5);
 assert.ok(metricsBefore.every(text => /^¥ -?\d/.test(text)), metricsBefore.join(" | "));
 const groups = () => application.all().filter(e => e.props.class === "asset-group-toggle");
@@ -1310,7 +1315,7 @@ tapEye();
 await settle();
 assert.equal(eye.props["aria-label"], "显示金额");
 assert.equal(eyeStrokeCount(), openEyePaths + 1);
-assert.equal(summaries().map(contents).join("|"), "* * *|* * *|* * *|* * *|* * *");
+assert.equal(summaries().map(metricText).join("|"), "* * *|* * *|* * *|* * *|* * *");
 assert.equal(amountNodes().length, 0);
 assert.equal(groupLabels().join("|"), labelsBefore.join("|"));
 assert.equal(group.props["aria-expanded"], false);
@@ -1356,7 +1361,7 @@ tapEye();
 await settle();
 assert.equal(eye.props["aria-label"], "遮蔽金额");
 assert.equal(eyeStrokeCount(), openEyePaths);
-assert.equal(summaries().map(contents).join("|"), metricsBefore.join("|"));
+assert.equal(summaries().map(metricText).join("|"), metricsBefore.join("|"));
 assert.equal(amountNodes().map(contents).join("|"), originalAmounts.join("|"));
 assert.match(contents(creditRow), /可用额度 USD 87,654\.32000/);
 assert.equal(writes.length, writesBeforeMask);
@@ -1839,7 +1844,7 @@ console.log(
   const field = (view, label) => descendants(formFor(view)).find(e => e.props["aria-label"] === label);
   const revolvingForm = (view) => {
     assert.equal(schedule(view)?.props["data-credit-fields"], "revolving");
-    assert.match(contents(schedule(view)), /当前欠款.*总额度.*账单日.*还款日期.*出账日账单计入当期/);
+    assert.match(contents(schedule(view)), /当前欠款.*总信用额度.*账单日.*还款日期.*出账日账单计入当期/);
     assert.match(contents(formFor(view)), /还款提醒.*提醒时间.*账户币种.*计入总资产.*记账时可被选择/);
   };
   revolvingForm(createCredit);
@@ -1847,7 +1852,7 @@ console.log(
   change(createCredit, "还款日期", "afterStatement");
   await settle();
   change(createCredit, "账单后天数", "11");
-  const limitButton = control(formFor(createCredit), "总额度");
+  const limitButton = control(formFor(createCredit), "总信用额度");
   limitButton.props.onClick({currentTarget: limitButton});
   await settle();
   const limitPanel = createCredit.all().find(e => e.type === "dialog" && e.props["aria-label"] === "总额度");
@@ -1892,7 +1897,8 @@ console.log(
   const configuredLoan = mountAccount("editAccount", {...seed, kind:"信贷", subtype:"贷款",
     accountDisplay: {version: 1, loanTotalPeriods: 38, loanPaidPeriods: 38, firstRepaymentDate:"2020-01-31"}});
   assert.equal(schedule(configuredLoan)?.props["data-credit-fields"], "loan");
-  assert.match(contents(schedule(configuredLoan)), /本金.*年利率.*还款方式.*总期数.*已还期数.*首次还款日/);
+  assert.match(contents(schedule(configuredLoan)), /贷款年利率.*还款方式.*贷款期数.*已还期数/);
+  assert.match(contents(formFor(configuredLoan)), /账户备注.*贷款金额.*贷款年利率.*已还期数.*首次还款日.*还款提醒.*账户币种.*计入总资产.*记账时可被选择.*当前欠款/);
   assert.ok(!field(configuredLoan, "账单日"));
   assert.equal(field(configuredLoan, "已还期数").props.value, 38);
   configuredLoan.unmount();
@@ -1991,12 +1997,17 @@ const beforeSort = writes.length;
 const selectedSort = [];
 let backs = 0;
 history.back = () => { backs++; };
+const sortAnchor = element("button");
+sortAnchor.rect = { right: 100, top: 36, bottom: 80 };
 const menu = mount(mod.exports.BillSort, {
-  anchor: { getBoundingClientRect: () => ({ right: 100, bottom: 80 }) },
+  anchor: sortAnchor,
   field: "time", direction: "desc",
   onSelect: (...args) => selectedSort.push(args),
 });
 const sortButtons = () => menu.all().filter(el => el.type === "button");
+const sortDialog = menu.all().find(el => el.type === "dialog");
+assert.equal(sortDialog.props.class, "rule-sort");
+assert.equal(sortDialog.style.top, "86px");
 await sortButtons()[1].props.onClick();
 assert.deepEqual(selectedSort, []);
 assert.equal(backs, 0);
@@ -2005,6 +2016,44 @@ assert.deepEqual(selectedSort, [["amount", "asc"]]);
 assert.equal(backs, 1);
 menu.unmount();
 assert.equal(writes.length, beforeSort);
+
+// Identical month, day and weekday across years must still be distinguishable.
+{
+  const previousEvents = s.events;
+  const rule = { id: 81, history: [] };
+  s.events = [{ ...source, rule: rule.id, date: "2025-01-02" }];
+  portal.props.id = "rule-bills-tools";
+  const bills = mount(mod.exports.RuleBills, { rule });
+  const headings = () => bills.all().filter(el => el.props.class === "date-heading");
+  const dates = () => headings().map(el => contents(el.children[0]));
+  assert.deepEqual(dates(), ["01/02 星期四"]);
+  s.events.push({ ...source, id: 124, rule: rule.id, date: "2020-01-02" });
+  await nextTick();
+  assert.deepEqual(dates(), ["2025/01/02 星期四", "2020/01/02 星期四"]);
+  headings()[0].props.onClick();
+  await nextTick();
+  assert.deepEqual(headings().map(el => el.props["aria-expanded"]), [false, true]);
+  const trigger = bills.all().find(el => el.props["aria-label"] === "账单排序");
+  trigger.rect = sortAnchor.rect;
+  trigger.props.onClick();
+  await nextTick();
+  const scheduleMenu = bills.all().find(el => el.type === "dialog");
+  assert.equal(scheduleMenu.props.class, "rule-sort schedule");
+  assert.equal(scheduleMenu.style.top, "36px");
+  const actions = () => buttons(scheduleMenu);
+  await actions()[1].props.onClick();
+  actions()[0].props.onClick();
+  await nextTick();
+  assert.deepEqual(dates(), ["CNY"]);
+  assert.equal(writes.length, beforeSort);
+  bills.unmount();
+  const categoryBills = mount(mod.exports.RuleBills, { categoryEvents: s.events, tools: portal });
+  const categoryDates = categoryBills.all().filter(el => el.props.class === "date-heading");
+  assert.deepEqual(categoryDates.map(el => contents(el.children[0])), ["2025/01/02 星期四", "2020/01/02 星期四"]);
+  categoryBills.unmount();
+  delete portal.props.id;
+  s.events = previousEvents;
+}
 
 globalThis.cancelAnimationFrame = clearImmediate;
 const categories = mount(mod.exports.ChildSort, {

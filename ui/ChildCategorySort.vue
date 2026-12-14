@@ -243,25 +243,34 @@ dialog.child-sort {
   justify-content: stretch;
   place-items: center;
   flex: none;
-  padding: env(safe-area-inset-top) 52px 0;
-  min-height: 56px;
+  padding: max(4px, env(safe-area-inset-top)) 64px 20px;
+  min-height: calc(max(4px, env(safe-area-inset-top)) + 64px);
 }
 .chevron {
-  width: 10px;
-  height: 10px;
-  border-left: 2px solid;
-  border-bottom: 2px solid;
-  transform: rotate(45deg);
+  width: 14px;
+  height: 14px;
+  border-left: 2.5px solid;
+  border-bottom: 2.5px solid;
+  transform: translateX(2px) rotate(45deg);
 }
 .child-sort h2 {
-  font-size: 18px;
+  font-size: 17px;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 100%;
   text-align: center;
   margin: 0;
 }
 .child-sort header button {
   position: absolute;
-  left: 8px;
-  bottom: 6px;
+  left: 16px;
+  bottom: 20px;
+  border-radius: 50%;
+  background: light-dark(var(--card), #303030);
+  box-shadow: inset 0 0 0 1px #8883;
+  cursor: pointer;
   display: grid;
   place-items: center;
   padding: 0;
@@ -273,7 +282,6 @@ dialog.child-sort {
   color: inherit;
   border: 0;
 }
-.child-sort header button { cursor: pointer; }
 .child-sort ol {
   overflow: auto;
   overscroll-behavior: contain;
@@ -288,7 +296,8 @@ dialog.child-sort {
   position: relative;
   box-sizing: border-box;
   height: 60px;
-  padding: 0 12px 0 25px;
+  padding: 0 8px 0 25px;
+  font-size: 16px;
   display: flex;
   align-items: center;
   gap: 10px;
@@ -320,16 +329,16 @@ dialog.child-sort {
 }
 .child-sort li i {
   width: 22px;
-  height: 14px;
+  height: 11px;
   box-sizing: border-box;
-  border-block: 2px solid;
+  border-block: 1px solid;
   display: grid;
   align-items: center;
   color: #909095;
 }
 .child-sort li i::after {
   content: "";
-  border-top: 2px solid;
+  border-top: 1px solid;
 }
 .sr-help {
   position: absolute;

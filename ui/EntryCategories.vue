@@ -44,6 +44,7 @@ const tiles = computed(() => {
 });
 const dialog = ref<HTMLDialogElement>();
 const opened = ref("");
+const listView = ref(false);
 const closing = ref(false);
 let opener: HTMLElement | null;
 let choice: string | undefined;
@@ -59,7 +60,7 @@ async function open(key: string, event: MouseEvent) {
   await nextTick();
   dialog.value?.showModal();
   (
-    dialog.value?.querySelector<HTMLElement>('[aria-pressed="true"]') ??
+    dialog.value?.querySelector<HTMLElement>('.picker-grid [aria-pressed="true"]') ??
     dialog.value?.querySelector<HTMLElement>(".picker-grid button")
   )?.focus();
 }
@@ -107,6 +108,7 @@ function keys(event: KeyboardEvent) {
         :aria-expanded="tile.branch ? opened === tile.key : undefined"
         :aria-haspopup="tile.branch && !inline ? 'dialog' : undefined"
         :class="{ active: category === tile.path }"
+        :aria-pressed="category === tile.path"
         @click="tile.branch ? open(tile.key, $event) : emit('select', tile.key)"
       >
         <Transition name="symbol">
@@ -138,12 +140,15 @@ function keys(event: KeyboardEvent) {
     >
       <section v-if="opened" class="picker-content">
         <header>
-          <h3 id="picker-title">{{ rows[opened]?.name }}</h3>
           <button aria-label="关闭分类选择" @click="dismiss()">
-            <Icon name="close" />
+            <Icon name="close" :size="19" />
+          </button>
+          <h3 id="picker-title">{{ rows[opened]?.name }}</h3>
+          <button aria-label="列表显示" :aria-pressed="listView" @click="listView = !listView">
+            <Icon :name="listView ? 'grid' : 'list'" :size="20" />
           </button>
         </header>
-        <div class="picker-grid">
+        <div class="picker-grid" :class="{ 'as-list': listView }">
           <button
             v-for="key in [opened, ...children(opened).map(([path]) => path)]"
             :key="key"
@@ -153,7 +158,7 @@ function keys(event: KeyboardEvent) {
             :aria-pressed="category === key"
             @click="dismiss(key)"
           >
-            <CategorySymbol :row="rows[key]" :path="key" />
+            <CategorySymbol :row="rows[key]" :path="key" :has-children="key === opened" />
             <span class="tile-label">{{ rows[key].name }}</span>
           </button>
         </div>
@@ -185,6 +190,7 @@ function keys(event: KeyboardEvent) {
 }
 .tile-face {
   grid-area: 1/1;
+  grid-template-columns: minmax(0, 1fr);
   width: 100%;
 }
 .tile-label {
@@ -232,6 +238,9 @@ function keys(event: KeyboardEvent) {
   animation: shade-out 155ms ease-in both;
 }
 .picker-content {
+  margin: 0;
+  padding: 0;
+  background: transparent;
   height: 100%;
   display: flex;
   flex-direction: column;
@@ -239,34 +248,50 @@ function keys(event: KeyboardEvent) {
 .picker-content::before {
   content: "";
   flex: none;
-  width: 34px;
-  height: 4px;
+  width: 36px;
+  height: 3px;
   border-radius: 4px;
-  margin: 8px auto 0;
-  background: #777;
+  margin: 7px auto 0;
+  background: light-dark(#999, #bfbfbf);
 }
 .picker-content header {
-  position: relative;
+  display: grid;
+  grid-template-columns: 44px minmax(0, 1fr) 44px;
   text-align: center;
-  padding: 10px 42px;
+  padding: 0 1px 0 10px;
+  flex: none;
+  height: 40px;
 }
 .picker-content h3 {
-  margin: 0;
-  font-size: 16px;
+  margin: 0 9px 0 0;
+  font-size: 15px;
+  font-weight: 500;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
 .picker-content header button {
-  position: absolute;
-  right: 8px;
-  top: 0;
-  width: 40px;
+  width: 44px;
   height: 40px;
   place-content: center;
+  color: light-dark(var(--text), #ccc);
 }
 .picker-grid {
   align-content: start;
-  padding: 8px 10px max(12px, env(safe-area-inset-bottom));
+  padding: 15px 7px max(12px, env(safe-area-inset-bottom));
   overflow: auto;
   overscroll-behavior: contain;
+}
+.picker-content header button:last-child { color: var(--muted); }
+.picker-grid.as-list { grid-template-columns: minmax(0, 1fr); gap: 0; }
+.picker-grid.as-list button {
+  grid-template-columns: 50px minmax(0, 1fr);
+  align-items: center;
+  align-content: center;
+  justify-items: start;
+  padding: 6px 12px;
+  font-size: 15px;
+  border-bottom: 1px solid var(--line);
 }
 .symbol-enter-active {
   animation: symbol-in 170ms ease-out both;
@@ -327,7 +352,19 @@ function keys(event: KeyboardEvent) {
   }
   .category-picker {
     height: 48dvh;
+    border-radius: 34px 34px 0 0;
+    background: var(--card);
   }
+  .picker-grid {
+    --symbol-size: 40px;
+    gap: 9px 0;
+  }
+  .picker-grid:not(.as-list) button { padding: 0; gap: 4px; grid-template-columns: minmax(0, 1fr); }
+  .picker-grid .category-symbol {
+    background-color: light-dark(#707074, #292929) !important;
+  }
+  .picker-grid [aria-pressed="true"] .category-symbol::before { display: none; }
+  .picker-grid [aria-pressed="true"] .tile-label { font-weight: 600; color: var(--text); }
   .category-picker::backdrop {
     background: rgb(0 0 0 / 28%);
   }

@@ -124,7 +124,7 @@ onMounted(() => {
     ref="panel"
     :aria-label="title"
     class="rule-date-dialog"
-    :class="{ menu: choosing }"
+    :class="{ 'schedule-menu': choosing }"
     @cancel.prevent="finish()"
     @click="backdrop"
   >
@@ -150,7 +150,7 @@ onMounted(() => {
         <button type="button" aria-label="下个月" @click="shift(1)">›</button>
       </div>
       <div class="week">
-        <span v-for="day in '一二三四五六日'">{{ day }}</span>
+        <span v-for="day in '一二三四五六日'">周{{ day }}</span>
       </div>
       <div class="days">
         <span v-for="n in offset" :key="'space' + n"></span>
@@ -169,6 +169,7 @@ onMounted(() => {
       <label v-if="!dateOnly" class="clock"
         >时间<input
           aria-label="24 小时时间"
+          :style="clock.length > 5 ? { width: '16ch' } : undefined"
           v-model="clock"
           inputmode="text"
           maxlength="15"
@@ -195,24 +196,24 @@ onMounted(() => {
   box-sizing: border-box;
   width: min(345px, calc(100vw - 24px));
   max-width: none;
-  height: 445px;
+  height: 444px;
   max-height: calc(100dvh - 20px);
   overflow: auto;
-  padding: 18px;
+  padding: 16px 19px;
   border: 0;
   border-radius: 24px;
-  background: #28282c;
-  color: #f5f5f7;
-  color-scheme: dark;
+  background: var(--card);
+  color: var(--text);
+  font-size: 17px;
   box-shadow: 0 12px 55px #0005;
 }
-.rule-date-dialog[open] {
+.rule-date-dialog[open]:not(.schedule-menu) {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 4px;
 }
-.rule-date-dialog::backdrop {
-  background: #0007;
+.rule-date-dialog:not(.schedule-menu)::backdrop {
+  background: #0005;
 }
 .rule-date-dialog button,
 .rule-date-dialog input,
@@ -254,7 +255,7 @@ onMounted(() => {
 .month-nav button {
   width: 36px;
   height: 36px;
-  color: #64adff;
+  color: #0391ff;
   font-size: 27px;
 }
 .week,
@@ -264,23 +265,25 @@ onMounted(() => {
   text-align: center;
 }
 .week {
-  color: #ababaf;
+  color: var(--muted);
   font-size: 13px;
 }
 .days {
-  grid-template-rows: repeat(6, 35px);
+  grid-template-rows: repeat(6, 38px);
+  margin-inline: -6px;
+  font-size: 19px;
   align-items: center;
   justify-items: center;
 }
 .days button {
-  width: 34px;
-  height: 34px;
+  width: 38px;
+  height: 38px;
   border-radius: 50%;
   padding: 0;
   background: transparent;
 }
 .days button[aria-pressed="true"] {
-  background: #187cf5;
+  background: #0391ff;
   color: white;
 }
 .days button:disabled {
@@ -288,43 +291,33 @@ onMounted(() => {
   opacity: 0.5;
 }
 .clock {
-  border-top: 1px solid #ffffff20;
+  font-size: 16px;
   justify-content: space-between;
-  padding-top: 10px;
+  padding-top: 4px;
   margin-top: auto;
 }
 .clock input {
-  width: 10ch;
+  width: 7ch;
   text-align: center;
-  background: #414146;
-  border-radius: 10px;
+  background: light-dark(var(--cell), #38373b);
+  border-radius: 20px;
   padding: 5px 2px;
   font-variant-numeric: tabular-nums;
 }
 .actions {
-  gap: 10px;
-  margin-top: 6px;
+  gap: 12%;
+  margin-top: 12px;
 }
-.actions button,
-.menu button {
+.actions button {
   flex: 1;
-  background: #444449;
+  background: light-dark(var(--cell), #313035);
   border-radius: 14px;
   padding: 10px;
 }
 .actions button:last-child {
-  background: #1678ef;
+  background: #0391ff;
   color: white;
 }
-.rule-date-dialog.menu {
-  height: fit-content;
-  background: #303035ed;
-  backdrop-filter: blur(18px);
-  padding: 14px;
-  gap: 8px;
-}
-.menu button {
-  background: #ffffff12;
-  min-height: 46px;
-}
+/* Keep the complete time visible for seconds and fractional-second schedules. */
+.clock input:focus { width: 16ch; }
 </style>

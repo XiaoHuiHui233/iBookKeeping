@@ -139,19 +139,42 @@ dialog.balance-adjustment {
   max-height: min(96dvh, calc(100dvh - env(safe-area-inset-top)));
   overscroll-behavior: contain;
 }
+dialog.balance-adjustment::backdrop { background: rgb(0 0 0 / 30%); }
+dialog.balance-adjustment::before { height: 3px; margin-bottom: 0; background: currentColor; opacity: .8; }
+.balance-adjustment :deep(.field-bar strong) { font-size: 16px; }
+.balance-adjustment :deep(.amount-display input:focus) {
+  outline: none;
+  background-image: linear-gradient(var(--blue), var(--blue));
+  background-size: 2px 20px;
+  background-position: 11px center;
+  background-repeat: no-repeat;
+}
+.balance-adjustment :deep(.amount-display input:focus-visible:not(:placeholder-shown)) { outline: 1px solid var(--blue); }
 .balance-adjustment :deep(.amount-display input::placeholder) { font-size: clamp(12px, 3.8vw, 16px); color: var(--muted); }
 .adjustment-record, .adjustment-category {
   display: flex;
   align-items: center;
-  gap: 8px;
-  min-height: 34px;
+  gap: 4px;
+  min-height: 28px;
   margin: 7px 5px 0;
   font-size: 15px;
 }
-.adjustment-record input { width: 18px; height: 18px; margin: 0; accent-color: var(--blue); }
+.adjustment-record { color: var(--muted); font-size: 12px; }
+.adjustment-record input {
+  appearance: none;
+  min-height: 0;
+  width: 13px;
+  height: 13px;
+  margin: 0;
+  padding: 0;
+  border: 1px solid currentColor;
+  background: transparent;
+  border-radius: 50%;
+}
+.adjustment-record input:checked { background: var(--blue); box-shadow: inset 0 0 0 2px var(--card); }
 .adjustment-category select { flex: 1; min-width: 0; max-width: none; color: var(--text); background: var(--cell); }
 .adjustment-help, .adjustment-error { display: block; margin: 3px 5px 0; font-size: 13px; }
 .adjustment-help { color: var(--muted); }
-.balance-adjustment :deep(.rule-pad) { flex: none; grid-template-rows: repeat(4, clamp(44px, 7.2dvh, 62px)); margin-top: 9px; }
+.balance-adjustment :deep(.rule-pad) { flex: none; grid-template-rows: repeat(4, clamp(44px, 6.1dvh, 52px)); margin-top: 12px; }
 :global(html[data-large-pad="true"] .balance-adjustment .rule-pad) { grid-template-rows: repeat(4, 62px); }
 </style>

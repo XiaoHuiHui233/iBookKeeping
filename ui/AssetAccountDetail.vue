@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, ref } from "vue";
+import AssetHeadline from "./AssetHeadline.vue";
 import AccountBadge from "./AccountBadge.vue";
 import AccountPostingRow from "./AccountPostingRow.vue";
 import CreditScheduleDetails from "./CreditScheduleDetails.vue";
@@ -110,14 +111,12 @@ function postingView({event, delta, balance}: Posting) {
     <section class="account-balance-card">
       <div class="account-balance-identity">
         <AccountBadge :account="account" />
-        <h2>{{ account.name }}</h2>
+        <h2>{{ account.name }}<span v-if="account.included === false" class="asset-row-excluded" title="不计入总资产">不计入</span></h2>
         <slot name="more" />
       </div>
-      <div class="account-balance-caption">账户余额 ({{ account.currency }})
-        <span v-if="account.included === false" class="asset-row-excluded" title="不计入总资产">不计入</span>
-      </div>
+      <div class="account-balance-caption">账户余额 ({{ account.currency }})</div>
       <div class="account-balance-display">
-        <strong>{{ money(account.balance) }}</strong>
+        <strong><AssetHeadline :text="money(account.balance)" /></strong>
         <button type="button" aria-label="调整余额" :disabled="blocked" @click="openEditor('adjust', $event)"><Icon name="edit" :size="17" /></button>
       </div>
       <div v-if="account.subtype || account.note || account.accountDisplay || credit || repay" class="account-balance-meta">
@@ -185,9 +184,9 @@ function postingView({event, delta, balance}: Posting) {
 
 <style scoped>
 .mobile-account-detail {
-  --detail-bg: light-dark(var(--bg), #000);
-  --detail-card: light-dark(var(--card), #232323);
-  --detail-quiet: light-dark(var(--muted), #aaaab0);
+  --detail-bg: var(--bg);
+  --detail-card: var(--card);
+  --detail-quiet: light-dark(var(--muted), #929292);
   --detail-line: light-dark(var(--line), #3b3b3d);
   --detail-control: light-dark(#e9e9ec, #303030);
   --detail-left: max(18px, env(safe-area-inset-left));
@@ -203,7 +202,9 @@ function postingView({event, delta, balance}: Posting) {
   grid-template-columns: 44px minmax(0, 1fr) 44px;
   margin-left: calc(-1 * var(--detail-left));
   margin-right: calc(-1 * var(--detail-right));
-  padding: max(8px, env(safe-area-inset-top)) var(--detail-right) 10px var(--detail-left);
+  padding: max(8px, env(safe-area-inset-top)) max(16px, env(safe-area-inset-right)) 10px max(16px, env(safe-area-inset-left));
+  align-items: center;
+  margin-bottom: 15px;
   background: var(--detail-bg);
 }
 .account-detail-header h1 { margin: 0; text-align: center; font-size: 17px; font-weight: 650; line-height: 1.25; }
@@ -220,20 +221,26 @@ function postingView({event, delta, balance}: Posting) {
   background: var(--detail-control);
 }
 .account-balance-card, .account-period { background: var(--detail-card); }
-.account-balance-card { margin: 0 0 12px; padding: 16px; border-radius: 24px; }
+.account-balance-card { margin: 0 0 20px; padding: 15px 18px 10px; border-radius: 24px; }
 .account-balance-identity { display: flex; gap: 10px; align-items: center; }
-.account-balance-identity h2 { flex: 1; min-width: 0; margin: 0; font-size: 17px; line-height: 1.3; overflow-wrap: anywhere; }
+.account-balance-identity .account-badge { width: 34px; height: 34px; flex-basis: 34px; }
+.account-balance-identity .asset-row-excluded { display: inline-block; vertical-align: middle; margin-left: 5px; font-size: 10px; }
+.account-balance-identity h2 { display: block; flex: 1; min-width: 0; margin: 0; font-size: 17px; line-height: 1.3; overflow-wrap: anywhere; }
 .account-balance-identity :slotted(.account-detail-more) {
   flex: none;
-  min-height: 36px;
-  padding: 3px 13px;
+  position: relative;
+  min-height: 22px;
+  padding: 2px 11px;
   border-radius: 99px;
-  background: light-dark(#e9e9ec, #3a3a3c);
-  font-size: 13px;
+  background: light-dark(#e9e9ec, #252525);
+  font-size: 12px;
 }
-.account-balance-caption { margin-top: 12px; color: var(--detail-quiet); font-size: 13px; }
-.account-balance-display { display: flex; align-items: center; gap: 4px; }
+.account-balance-identity :slotted(.account-detail-more)::after { content: ""; position: absolute; inset: -11px 0; }
+.account-balance-caption { margin-top: 12px; color: light-dark(var(--muted), #7f7f7f); font-size: 14px; font-weight: 600; line-height: 20px; }
+.account-balance-display { display: flex; align-items: center; gap: 2px; }
 .account-balance-display strong {
+  display: flex;
+  align-items: center;
   min-width: 0;
   overflow-wrap: anywhere;
   font-family: var(--amount-font);
@@ -242,32 +249,33 @@ function postingView({event, delta, balance}: Posting) {
   letter-spacing: -.04em;
   font-weight: 700;
 }
-.account-balance-display button { display: grid; place-items: center; flex: none; min-width: 44px; min-height: 44px; padding: 0; background: transparent; color: var(--detail-quiet); }
+.account-balance-display button { display: grid; align-items: end; justify-items: start; flex: none; min-width: 44px; min-height: 44px; padding: 0 0 7px; background: transparent; color: var(--detail-quiet); }
 .account-balance-meta { margin-top: 9px; color: var(--detail-quiet); font-size: 12px; overflow-wrap: anywhere; }
 .account-balance-meta p { margin: 2px 0; }
 .account-balance-meta button { margin-top: 6px; background: var(--detail-control); color: light-dark(var(--text), #f8f8f8); }
 .account-flow-empty { margin: 32px 0; text-align: center; color: var(--detail-quiet); }
-.account-period { margin: 0 0 10px; border-radius: 18px; }
+.account-period { margin: 0 0 10px; border-radius: 20px; }
 .account-period-heading {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, max-content) 15px;
   align-items: center;
   gap: 9px;
-  padding: 12px 14px;
+  min-height: 64px;
+  padding: 9px 15px;
   border-radius: inherit;
   list-style: none;
 }
 .account-period-heading::-webkit-details-marker { display: none; }
 .account-period-heading > svg { color: var(--detail-quiet); transform: rotate(-90deg); }
 .account-period[open] > .account-period-heading > svg { transform: none; }
-.account-period-date { display: grid; justify-items: start; gap: 3px; font-size: 17px; }
-.account-period-date small { padding: 1px 7px; border-radius: 5px; background: var(--detail-control); color: var(--detail-quiet); font-size: 11px; }
-.account-period-totals { display: grid; gap: 1px; text-align: right; font-size: 13px; font-weight: 600; }
+.account-period-date { display: grid; justify-items: start; gap: 3px; font-size: 16px; line-height: 21px; }
+.account-period-date small { padding: 1px 7px; line-height: 16px; border-radius: 5px; background: var(--detail-control); color: var(--detail-quiet); font-size: 11px; }
+.account-period-totals { display: grid; gap: 1px; text-align: right; font-size: 12px; font-weight: 600; }
 .account-flow-out { color: light-dark(#aa332a, #ff756b); }
 .account-flow-in { color: light-dark(#237543, #72d69c); }
-.account-flow-day { margin-inline: 12px; border-top: 1px solid var(--detail-line); }
-.account-day-heading { display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap; gap: 3px 8px; padding: 7px 2px 3px; }
-.account-day-heading h3 { margin: 0; font-size: 12px; font-weight: 650; }
-.account-day-totals { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 1px 7px; margin-left: auto; color: var(--detail-quiet); font-size: 11px; }
+.account-flow-day { padding-inline: 18px; border-top: 1px solid var(--detail-line); }
+.account-day-heading { display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap; gap: 3px 8px; padding: 6px 0 5px; border-bottom: 1px solid light-dark(var(--line), #252525); }
+.account-day-heading h3 { margin: 0; font-size: 10px; font-weight: 400; color: var(--detail-quiet); }
+.account-day-totals { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 1px 7px; margin-left: auto; color: var(--detail-quiet); font-size: 10px; }
 .account-flow-error { color: var(--coral); }
 </style>

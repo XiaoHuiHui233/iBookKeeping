@@ -1,21 +1,42 @@
 import { computed, ref, watchEffect } from "vue";
 import { readPreference, writePreference } from './appearance';
-import type { IconName } from './iconTokens';
+import { glyphs } from './iconTokens';
 
-type Entry = [label: string, destination: string, icon: IconName];
-// An empty destination keeps a reference row visible without implying it works.
+// Local filled symbols use a 24-unit viewbox; keep toolbar line icons unchanged.
+type Entry = [label: string, destination: string, tint: string, path: string];
+const fileBox = 'M4 10Q4 8 6 8H18Q20 8 20 10V19Q20 22 17 22H7Q4 22 4 19Z';
+const circle = 'M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20Z';
 export const settingsMenuOrder: Entry[][] = [
-  [['账单导入', 'billImport', 'download'], ['账单导出', 'billExport', 'upload']],
-  [['周期管理', 'rules', 'clock'], ['分期管理', 'installments', 'card'],
-   ['分类管理', 'categories', 'grid'], ['标签管理', 'taxonomy', 'tag'],
-   ['预算设置', 'budget', 'target'], ['报销功能', 'claimSettings', 'receipt'],
-   ['货币和汇率', 'currencySettings', 'coins']],
-  [['资产设置', 'valuation', 'wallet'], ['统计设置', 'statistics', 'bars'], ['模板设置', 'accountTemplates', 'layers'],
-   ['退款设置', 'refundSettings', 'refundArrow'], ['多账本功能', 'multiBookEnabled', 'book'], ['存钱功能', 'savingsEnabled', 'drop'],
-   ['记账位置', 'locationSettings', 'travel'], ['账单图片', 'billImageSettings', 'camera'], ['时间设置', 'timeSettings', 'clock']],
-  [['记账地图', 'billMap', 'grid']],
-  [['备份与恢复', 'backup', 'download']],
-  [['外观', 'theme', 'settings'], ['个性化','personalization','settings']],
+  [
+    ['账单导入', 'billImport', '#7882ff', fileBox + ' M11 2h2v11l2-2 1.5 1.5L12 17 7.5 12.5 9 11l2 2Z'],
+    ['账单导出', 'billExport', '#ffd000', fileBox + ' M11 17V6L9 8 7.5 6.5 12 2l4.5 4.5L15 8l-2-2v11Z'],
+  ],
+  [
+    ['周期管理', 'rules', '#2fd159', circle + ' M12 6a6 6 0 1 0 6 6h-2a4 4 0 1 1-4-4v3l4-4-4-4Z'],
+    ['分期管理', 'installments', '#ff585c', 'M1 6q0-2 2-2h18q2 0 2 2v2H1Z M1 10h22v8q0 2-2 2H3q-2 0-2-2Z M4 13h5v4H4Z'],
+    ['分类管理', 'categories', '#0096ff', 'M12 1a4 4 0 1 0 0 8 4 4 0 1 0 0-8M12 15a4 4 0 1 0 0 8 4 4 0 1 0 0-8M5 8a4 4 0 1 0 0 8 4 4 0 1 0 0-8M19 8a4 4 0 1 0 0 8 4 4 0 1 0 0-8'],
+    ['标签管理', 'taxonomy', '#7366e8', 'M1 13 12 2h7l4 4v7L12 24Z M16 6a2 2 0 1 0 0 4 2 2 0 1 0 0-4'],
+    ['预算设置', 'budget', '#ff7426', 'M4 4q0-2 2-2h12q2 0 2 2v16q0 2-2 2H6q-2 0-2-2Z M7 6h10v1.5H7ZM7 9h10v1.5H7ZM7 12h7v1.5H7Z'],
+    ['报销功能', 'claimSettings', '#3e414a', 'M9 3 0 11l9 9v-3L3 11l6-5Z M14 3l-9 8 9 9v-5q6 0 10 6 0-13-10-13Z'],
+    ['货币和汇率', 'currencySettings', '#008aff', circle + ' M11 5h2v2q5 0 3 5 2 5-3 5v2h-2v-2H9V7h2Z M11 9v2h2a1 1 0 0 0 0-2ZM11 13v2h2a1 1 0 0 0 0-2Z'],
+  ],
+  [
+    ['资产设置', 'valuation', '#d539ed', glyphs.assetStack],
+    ['统计设置', 'statistics', '#4764f5', 'M1 9h6v12H1ZM9 6h6v15H9ZM17 3h6v18h-6Z'],
+    ['模板设置', 'accountTemplates', '#f45253', 'M8 2h12v16h-2V7H8ZM3 6h14v16H3ZM4.5 7.5v13h11v-13ZM6 13h5l-2-2 1-1 4 4-4 4-1-1 2-2H6Z'],
+    ['退款设置', 'refundSettings', '#5a3b9d', glyphs.refundArrow],
+    ['多账本功能', 'multiBookEnabled', '#677090', 'M1 3h4v19H1ZM7 7h4v15H7ZM13 2h4v20h-4ZM18 6l3-1 3 16-3 1Z'],
+    ['存钱功能', 'savingsEnabled', '#3ec700', circle + ' M8 7h2l2 4 2-4h2l-3 6v4h-2v-4Z'],
+    ['记账位置', 'locationSettings', '#000', 'M2 11 21 3 12 22l-1-10Z'],
+    ['账单图片', 'billImageSettings', '#ff315e', 'M1 6q0-2 2-2h18q2 0 2 2v12q0 2-2 2H3q-2 0-2-2Z M6 7a2 2 0 1 0 0 4 2 2 0 1 0 0-4M3 17l5-5 2 2 5-6 6 9Z'],
+    ['时间设置', 'timeSettings', '#4764f5', 'M4 11a9 9 0 1 1 2 7l1-1a7.5 7.5 0 1 0-1.5-6H9l-4.5 4L0 11Z M12 6h1.5v6l3 3-1 1-3.5-3Z'],
+  ],
+  [['记账地图', 'billMap', '#2fd159', 'M2 5l6-2v16l-6 2ZM9 3l6 2v16l-6-2ZM16 5l6-2v16l-6 2Z']],
+  [['备份与恢复', 'backup', '#4bbc98', circle + ' M7 7a7 7 0 0 1 12 6l2-1-3 4-3-4 2 1a5 5 0 0 0-9-5Z M17 17A7 7 0 0 1 5 11l-2 1 3-4 3 4-2-1a5 5 0 0 0 9 5Z']],
+  [
+    ['个性化', 'personalization', '#575757', 'M6 3h12v1H6ZM4 5h16v1H4ZM2 8h20v13H2ZM10 11h2v3h3v2h-3v3h-2v-3H7v-2h3Z'],
+    ['外观', 'theme', '#f09c4c', 'M12 6a6 6 0 1 0 0 12 6 6 0 1 0 0-12M11 1h2v3h-2ZM11 20h2v3h-2ZM1 11h3v2H1ZM20 11h3v2h-3ZM4 5l1-1 2 2-1 1ZM17 18l1-1 2 2-1 1ZM4 19l2-2 1 1-2 2ZM17 6l2-2 1 1-2 2Z'],
+  ],
 ];
 export const settingsGroups = settingsMenuOrder;
 

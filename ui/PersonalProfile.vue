@@ -88,18 +88,18 @@ onMounted(() => {
         <img v-if="avatarUrl" :src="avatarUrl" alt="" /><Icon v-else name="user" :size="44" />
       </button>
       <div class="group">
-        <div class="info-row"><strong>账户名</strong><span>{{ user }}</span></div>
-        <button class="info-row" @click="openPanel('nickname')">昵称 <span>{{ displayName || user }}</span><Icon name="right" :size="16"/></button>
+        <button class="info-row" @click="openPanel('nickname')">昵称 <span>{{ displayName || user }}</span><Icon name="right" :size="18"/></button>
+        <div class="info-row">账户名<span>{{ user }}</span></div>
       </div>
-      <section class="group password-section" aria-labelledby="password-title">
-        <h2 id="password-title">修改密码</h2>
+      <details class="group password-section" :open="focusPassword">
+        <summary class="info-row">修改密码<Icon name="right" :size="18"/></summary>
         <form @submit.prevent="save('password', $event)">
           <label>当前密码<input ref="currentPassword" name="old_password" type="password" autocomplete="current-password" required /></label>
           <label>新密码<input name="new_password1" type="password" autocomplete="new-password" required /></label>
           <label>确认新密码<input name="new_password2" type="password" autocomplete="new-password" required /></label>
           <button type="submit" class="primary" :disabled="pending">修改密码</button>
         </form>
-      </section>
+      </details>
       <button class="sign-out" :disabled="pending" @click="logout">退出登录</button>
       <template v-if="!panel">
         <p role="alert" v-if="failure">{{ failure }}</p>
@@ -130,22 +130,26 @@ onMounted(() => {
 <style scoped>
 .personal { min-height: 100dvh; padding: max(16px,env(safe-area-inset-top)) 16px max(16px,env(safe-area-inset-bottom)); background: var(--bg); }
 header { position: relative; height: 44px; justify-content: center; }
-header button { position: absolute; left: 0; width: 44px; height: 44px; }
+header button { position: absolute; left: 0; width: 44px; height: 44px; background: light-dark(var(--card), #303030); box-shadow: inset 0 0 0 1px #9992; }
+header button svg { width: 25px; height: 25px; stroke-width: 2.2; }
 .content, header { max-width: 560px; margin-inline: auto; }
-h1 { font-size: 20px; margin: 0; outline: none; }
-.avatar.round { padding: 0; display: grid; width: 90px; height: 90px; margin: 28px auto 26px; overflow: hidden; }
+h1 { font-size: 17px; font-weight: 500; margin: 0; outline: none; }
+.avatar.round { padding: 0; display: grid; width: 90px; height: 90px; margin: 35px auto 25px; overflow: hidden; }
 .avatar img { object-fit: cover; border-radius: 50%; }
-.group { background: var(--card); border-radius: 24px; }
-.info-row { width: 100%; height: 52px; display: flex; align-items: center; gap: 6px; padding: 0 18px; font-size: 16px; }
-.group > button { background: transparent; border-top: 1px solid var(--line); border-radius: 0 0 24px 24px; }
-.info-row span { margin-left: auto; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.info-row svg { flex: none; color: var(--muted); }
-.password-section { margin-top: 20px; padding: 18px; }
-.password-section h2 { margin: 0; font-size: 18px; }
+.group { background: var(--card); border-radius: 26px; padding-left: 20px; }
+.info-row { width: 100%; min-height: 52px; display: flex; align-items: center; gap: 4px; padding: 0 12px 0 0; font-size: 16px; background: transparent; white-space: nowrap; }
+.info-row + .info-row { border-top: 1px solid var(--line); padding-right: 18px; }
+.info-row span { margin-left: auto; color: var(--muted); overflow: hidden; text-overflow: ellipsis; font-size: 15px; }
+.info-row svg { flex: none; color: var(--muted); stroke-width: 2.5; }
+.password-section { margin-top: 20px; }
+summary { list-style: none; justify-content: space-between; }
+summary::-webkit-details-marker { display: none; }
+.password-section[open] summary svg { transform: rotate(90deg); }
+.password-section form { padding: 0 18px 18px 0; }
 .password-section label { display: grid; gap: 5px; margin: 12px 0; }
 .password-section input { min-width: 0; }
 .password-section button, .sign-out { width: 100%; }
-.sign-out { margin-top: 16px; }
+.sign-out { margin-top: 20px; border-radius: 26px; min-height: 52px; background: var(--card); color: var(--coral); font-size: 16px; }
 .controls { width: min(400px,calc(100% - 32px)); max-height: 90dvh; overflow: auto; margin: auto; padding: 22px; border: 0; border-radius: 24px; color: var(--text); background: var(--card); }
 .controls::backdrop { background: rgb(0 0 0 / 55%); }
 .controls label { display: grid; gap: 5px; margin: 12px 0; }

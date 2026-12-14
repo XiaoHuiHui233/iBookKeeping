@@ -36,20 +36,20 @@ function open(event: MouseEvent) {
 .account-transaction:focus-visible { outline: 2px solid var(--blue); outline-offset: -2px; }
 .account-posting-amount { text-align: end; }
 .account-posting {
-  --symbol-size: 32px;
+  --symbol-size: 36px;
   display: grid;
   grid-template-columns: var(--symbol-size) minmax(0, 1fr) minmax(0, max-content);
-  align-items: center;
+  align-items: start;
   column-gap: 8px;
-  min-height: 55px;
-  padding: 7px 2px;
+  min-height: 64px;
+  padding: 13px 0 14px;
   overflow-wrap: anywhere;
-  font-size: 14px;
+  font-size: 15px;
   line-height: 1.3;
 }
 .account-posting + .account-posting { border-top: 1px solid var(--detail-line); }
-.account-posting :deep(small) { color: var(--detail-quiet); font-size: 11px; }
-.account-posting .account-posting-amount { font-family: var(--amount-font); }
+.account-posting :deep(small) { color: var(--detail-quiet); font-size: 11.5px; margin-top: 4px; }
+.account-posting .account-posting-amount { font-family: var(--amount-font); font-weight: 400; }
 .account-posting-amount small { font-weight: 400; }
 .account-posting .account-posting-amount small { margin-top: 2px; }
 </style>

@@ -8,11 +8,13 @@ import PostingBadges from "./PostingBadges.vue";
 import { acct, billClock, ledgerFmt as fmt, locationPreferences, profileId, s, type Row } from "./store";
 import { appBase } from "./appBase";
 import { computed } from "vue";
+import { displayAmount } from "./personalLedger";
 import {usePersonalization} from "./personalization";
 import {useRowSwipe} from "./useRowSwipe";
 const {prefs}=usePersonalization(()=>profileId.value);
 const props = defineProps<{
   event: Row;
+  currencyMark?: boolean;
   showDateAndCurrency?: boolean;
   showTags?: boolean;
   active: boolean;
@@ -33,22 +35,23 @@ function click() {
 const amountText = computed(() => {
   const event = props.event;
   const amount = event.postings[0]?.[1] ?? event.income - event.expense;
-  if (prefs.value.showSigns && amount > 0) return "+" + fmt(amount, event.currency);
   const unsignedExpense = !prefs.value.showSigns && event.kind === "expense";
-  return fmt(unsignedExpense ? Math.abs(amount) : amount, event.currency);
+  const value = unsignedExpense ? Math.abs(amount) : amount;
+  const sign = prefs.value.showSigns && amount > 0 ? "+" : "";
+  return sign + (props.currencyMark ? displayAmount(value, prefs.value, event.currency) : fmt(value, event.currency));
 });
 const actions = [
   {
     key: "refund",
     label: "退款",
     guard: "canRefund",
-    path: "M9 4 3 10l6 6 M4 10h9a7 7 0 0 1 7 7v2",
+    path: "M10 4 2 11l8 7v-4c5 0 8 1 12 6-1-7-4-11-12-12z",
   },
   {
     key: "correct",
     label: "编辑",
     guard: "canEdit",
-    path: "m4 16 12-12 4 4L8 20l-5 1z M14 6l4 4",
+    path: "M13 5H6a3 3 0 0 0-3 3v10a3 3 0 0 0 3 3h10a3 3 0 0 0 3-3v-7M10 14l.5-3L20 2l2 2-9 9.5z",
   },
   {
     key: "deleteEntry",
@@ -191,6 +194,31 @@ const actions = [
   .swipe-actions svg { width:49px; height:49px; padding:12px }
   .swipe-actions button { line-height:14px; min-width:0; padding:0 }
   .swipe-row > .row { min-height:66px }
+  main.books .swipe-actions button { color:var(--muted); gap:5px }
+  main.books .swipe-actions:not(.receipt-actions) svg { stroke-width:1.55; width:50px; height:50px; padding:14px }
+  main.books .day-group .swipe-row > .row {
+    align-items:flex-start;
+    padding:12px 16px 15px;
+    gap:9px;
+    font-size:15px;
+    line-height:21px;
+    min-height:70px;
+  }
+  main.books .day-group .row > :deep(.grow) { font-weight:600 }
+  main.books .day-group .row > :deep(:is(.category-symbol, .system-symbol, .badge)) { margin-top:2px }
+  main.books .day-group .amount { font-weight:400; font-size:16px }
+  main.books .day-group .row :deep(small) { font-size:11px; line-height:16px; margin-top:2px }
+  main.books .day-group .row :deep(.grow > small:first-of-type) {
+    white-space:nowrap; overflow:hidden; text-overflow:ellipsis;
+  }
+  main.books .day-group .row :deep(.posting-labels) { margin-top:4px; line-height:17px }
+  main.books .day-group .row :deep(.posting-label) {
+    border:none;
+    font-size:10px;
+    color:light-dark(var(--muted), #aaa);
+    background:light-dark(var(--cell), #282828);
+  }
+  main.books .day-group .swipe-row + .swipe-row .row::before { inset-inline:62px 16px }
   .refund svg { background:#5480af }
   .correct svg { background:#444 }
   .deleteEntry svg { background:#eb544d }

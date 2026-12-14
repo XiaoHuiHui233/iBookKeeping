@@ -61,11 +61,12 @@ function confirm() {
         <aside :key="tab" aria-label="图标家族">
           <button v-for="g in families" :key="g" :aria-pressed="family === g" @click="chooseFamily(g)">{{ g }}</button>
         </aside>
-        <div class="saving-icon-grid" :key="[tab, family, search].join('/')">
+        <div class="saving-icon-grid" :class="{ illustrated: tab !== '线性图标', color: tab === '彩色图标' }"
+          :key="[tab, family, search].join('/')">
           <button v-for="i in options" :key="i.token" :aria-label="i.label + '图标'" :aria-pressed="icon === i.token"
             @click="icon = i.token">
-            <CategorySymbol :row="{ icon: i.token, color: icon === i.token ? color : '#38383c', name: i.label, parent: '', hidden: false }" :path="i.label" />
-            <span class="saving-icon-caption">{{ i.label }}</span>
+            <CategorySymbol :row="{ icon: i.token, color: icon === i.token ? color : 'light-dark(#e8e8ed, #38383c)', name: i.label, parent: '', hidden: false }" :path="i.label" />
+            <span class="saving-icon-caption" :class="{ compact: i.label.length > 8 }">{{ i.label }}</span>
           </button>
           <p v-if="!options.length">没有匹配的图标</p>
         </div>
@@ -75,39 +76,112 @@ function confirm() {
 </template>
 <style scoped>
 .saving-picker {
-  color-scheme: dark; box-sizing: border-box; position: fixed; inset: auto 0 0; margin: 0 auto;
-  width: min(100%, 520px); max-width: 100%; height: 96dvh; max-height: 100dvh;
+  color-scheme: inherit; box-sizing: border-box; position: fixed; inset: auto 0 0; margin: 0 auto;
+  width: min(100%, 520px); max-width: 100%; height: min(96dvh, calc(100dvh - env(safe-area-inset-top))); max-height: 100dvh;
   padding: 16px 15px max(20px, env(safe-area-inset-bottom)); overflow: hidden;
-  border: 0; border-radius: 32px 32px 0 0; background: #111; color: #fafafa;
+  border: 0; border-radius: 32px 32px 0 0; background: var(--bg); color: var(--text);
 }
 .saving-picker[open] { display: flex; flex-direction: column; gap: 10px; }
 .saving-picker::backdrop { background: #000b; }
-button { border: 0; background: #38383c; color: inherit; font: inherit; padding: 0; }
+button { border: 0; background: light-dark(#eeeef0, #38383c); color: inherit; font: inherit; padding: 0; }
 header { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; margin-bottom: 10px; }
-header h2 { margin: 0; font-size: 18px; }
+header h2 { margin: 0; font-size: 17px; font-weight: 500; }
 header button { border-radius: 24px; min-height: 44px; }
 header button:first-child { justify-self: start; width: 44px; display: grid; place-items: center; }
 header button:last-child { justify-self: end; padding: 0 17px; }
-.palette, section { background: #1e1e1e; border-radius: 17px; padding: 15px; }
+.palette, section { background: var(--card); border-radius: 16px; padding: 15px; }
 .saving-picker .palette { box-sizing: border-box; flex: 0 0 70px; min-height: 0; display: flex; gap: 15px; overflow-x: auto; align-items: center; scrollbar-width: none; }
 .saving-picker .palette > button, .saving-picker .wheel { box-sizing: border-box; width: 40px; max-height: 40px; padding: 0; position: relative; flex: 0 0 40px; height: 40px; min-height: 40px; border-radius: 50%; }
 .palette button[aria-pressed=true] { box-shadow: inset 0 0 0 3px #fff; }
 .wheel { background: conic-gradient(#ffce40, #ef475b, #5963f6, #27c583, #ffce40); }
 .wheel::before { content: ''; position: absolute; inset: 4px; border: 3px solid #222; background: var(--swatch); border-radius: inherit; }
 .wheel input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
-.wheel:focus-within, button:focus-visible { outline: 2px solid white; outline-offset: 1px; }
-section { margin: 0; flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 10px; }
-.segments { display: flex; padding: 2px; background: #303035; border-radius: 24px; }
-.segments button { flex: 1; white-space: nowrap; font-size: 13px; min-height: 30px; background: transparent; border-radius: inherit; }
-.segments button[aria-pressed=true] { background: #68686e; }
-.search { display: flex; align-items: center; gap: 8px; padding: 0 13px; background: #393939; border-radius: 24px; min-height: 44px; }
-.search input { flex: 1; min-width: 0; background: transparent; color: white; border: 0; padding: 0; font-size: 16px; }
-.library { display: grid; grid-template-columns: 65px 1fr; gap: 10px; min-height: 0; flex: 1; }
-aside, .saving-icon-grid { overflow-y: auto; overscroll-behavior: contain; scrollbar-width: none; }
-aside button { display: block; width: 100%; min-height: 40px; margin-bottom: 10px; border-radius: 12px; }
-aside button[aria-pressed=true] { background: #1688d5; }
-.saving-icon-grid { display: grid; grid-template-columns: repeat(4, minmax(0,1fr)); align-content: start; row-gap: 16.5px; }
-.saving-icon-grid > button { box-sizing: border-box; height: 68px; min-height: 68px; min-width: 0; background: transparent; display: flex; flex-flow: column nowrap; align-items: center; gap: 7px; padding: 0; font-size: 13px; color: #b3b3b8; --symbol-size: min(44px, 11vw); }
-.saving-icon-caption { display: block; flex: 0 0 17px; max-width: 100%; line-height: 17px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.wheel:focus-within, button:focus-visible { outline: 2px solid var(--blue); outline-offset: 1px; }
+section {
+  margin: 0;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  padding-bottom: 0;
+  overflow: clip;
+  gap: 10px;
+}
+.segments {
+  display: flex;
+  padding: 2px;
+  background: light-dark(#eeeeef, #313134);
+  border-radius: 24px;
+}
+.segments button {
+  flex: 1;
+  white-space: nowrap;
+  font-size: clamp(10px, 3.3vw, 13px);
+  min-height: 27px;
+  background: transparent;
+  border-radius: inherit;
+}
+.segments button[aria-pressed=true] { background: light-dark(white, #69696d); }
+.search {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0 -2px;
+  padding: 0 12px;
+  background: light-dark(var(--cell), #262626);
+  border-radius: 22px;
+  min-height: 44px;
+}
+.search input { flex: 1; min-width: 0; background: transparent; color: inherit; border: 0; padding: 0; font-size: 17px; }
+.search input::placeholder { color: light-dark(#77777c, #9c9ca1); }
+.library {
+  display: grid;
+  grid-template-columns: min(65px, 18vw) minmax(0, 1fr);
+  margin-right: -7.5px;
+  gap: 7.5px;
+  min-height: 0;
+  flex: 1;
+}
+aside, .saving-icon-grid { overflow: hidden auto; overscroll-behavior: contain; scrollbar-width: none; padding-bottom: 16px; }
+aside button { display: block; width: 100%; min-height: 35px; margin-bottom: 15px; border-radius: 12px; }
+aside button[aria-pressed=true] { background: linear-gradient(140deg, #3296ff, #7bc4ff); color: white; }
+.saving-icon-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0,1fr));
+  align-content: start;
+  row-gap: 16px;
+}
+.saving-icon-grid > button {
+  height: 69px;
+  min-width: 0;
+  background: transparent;
+  display: flex;
+  flex-flow: column nowrap;
+  align-items: center;
+  gap: 7px;
+  font-size: clamp(10px, 3.1vw, 12px);
+  color: light-dark(#61616a, #7f7f7f);
+  --symbol-size: min(45px, 13vw);
+}
+.saving-icon-grid button[aria-pressed=false] .category-symbol { color: light-dark(#45454a, #f0f0f0); }
+.saving-icon-grid.illustrated .category-symbol { border-radius: 34%; }
+.saving-icon-grid :deep(.reference-mask) { mask-position: center; mask-size: 73%; }
+.saving-icon-grid.color :deep(img) { width: 64%; height: 64%; }
+.saving-icon-caption {
+  display: block;
+  flex: 0 0 17px;
+  max-width: 100%;
+  line-height: 17px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.saving-icon-caption.compact { font-size: 10px; }
 .saving-icon-grid p { grid-column: 1 / -1; text-align: center; }
+@media (max-height: 540px) {
+  .saving-picker { padding-block: 4px; }
+  .saving-picker[open], section { gap: 4px; }
+  header { margin-bottom: 0; }
+  section { padding-top: 4px; }
+}
 </style>

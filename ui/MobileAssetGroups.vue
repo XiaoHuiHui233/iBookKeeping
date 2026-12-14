@@ -105,7 +105,7 @@ function toggle(name: string) {
 }
 .asset-group-toggle::after { content: ""; position: absolute; inset: -7px 0; }
 .asset-group-label { min-width: 0; overflow-wrap: anywhere; }
-.asset-group-count { white-space: nowrap; font-size: 13px; }
+.asset-group-count { white-space: nowrap; font-size: 12px; font-weight: 400; color: light-dark(var(--muted), #929292); }
 .asset-group-total {
   margin-inline-start: auto;
   min-width: 0;
@@ -113,14 +113,14 @@ function toggle(name: string) {
   text-overflow: ellipsis;
   white-space: nowrap;
   text-align: end;
-  color: light-dark(var(--muted), #b8b8ba);
-  font-size: 13px;
-  font-weight: 500;
+  color: light-dark(var(--muted), #919191);
+  font-size: 12px;
+  font-weight: 400;
 }
 .asset-group-toggle svg { color: light-dark(var(--muted), #a6a6aa); }
 .asset-group-toggle[aria-expanded="false"] svg { transform: rotate(-90deg); }
 .asset-row-list {
-  border-radius: 20px;
+  border-radius: 24px;
   background: var(--card);
   overflow: hidden;
 }
@@ -130,7 +130,7 @@ function toggle(name: string) {
   gap: 6px;
   min-height: 65px;
   margin: 0;
-  padding: 0 20px;
+  padding: 0 18px 0 20px;
   border: 0;
   border-radius: 0;
   background: none;
@@ -159,9 +159,10 @@ function toggle(name: string) {
   flex-wrap: wrap;
   gap: 1px 5px;
   min-width: 0;
-  color: light-dark(var(--muted), #a7a7a7);
-  font-size: 11px;
-  font-weight: 450;
+  color: light-dark(var(--muted), #929292);
+  font-size: 11.5px;
+  line-height: 16px;
+  font-weight: 400;
   justify-content: end;
 }
 .asset-row-ledger {
@@ -172,8 +173,8 @@ function toggle(name: string) {
   min-width: 0;
   text-align: end;
 }
-.asset-row-money { display: grid; justify-items: end; align-content: center; gap: 4px; text-align: end; }
-.asset-row-balance { font-size: 16px; font-weight: 550; min-width: 0; overflow-wrap: anywhere; }
+.asset-row-money { display: grid; justify-items: end; align-content: center; gap: 3px; text-align: end; }
+.asset-row-balance { font-size: 15px; font-weight: 400; word-spacing: -.18em; min-width: 0; overflow-wrap: anywhere; }
 @media (max-width: 360px) {
   .asset-account-group.asset-phone-group .asset-row-list .row { padding-inline: 12px; }
   .asset-phone-group .mobile-asset-swipe + .mobile-asset-swipe .row::before { inset-inline-start: 12px; }

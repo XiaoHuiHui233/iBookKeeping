@@ -152,11 +152,11 @@ async function action(confirm = false) {
       <button class="round" aria-label="返回" @click="$emit('back')">
         <Icon name="back" />
       </button>
-      <h2 ref="heading" tabindex="-1">
-        {{ importing ? "账单导入" : "账单导出" }}
-      </h2>
-      <button aria-label="使用帮助" @click="help?.showModal()">帮助</button
-      ><button
+      <div class="bill-title">
+        <h2 ref="heading" tabindex="-1">{{ importing ? "导入数据" : "账单导出" }}</h2>
+        <button class="heading-help-target" aria-label="使用帮助" @click="help?.showModal()">?</button>
+      </div>
+      <button
         class="primary"
         :disabled="
           busy ||
@@ -180,8 +180,12 @@ async function action(confirm = false) {
       >
         {{ s.books.length ? "导入 CSV 前，请先创建目标账户。" : "导入 CSV 前，请先建好目标账本和账户。" }}
       </p>
-      <fieldset :disabled="busy" v-if="importing">
+      <fieldset :disabled="busy" v-if="importing" class="bill-source">
         <legend>来源文件</legend>
+        <div class="file-heading" v-if="source === 'csv'">
+          <small>导入模板</small>
+          <button @click="template"><Icon name="download" :size="16" /> 下载 CSV 模板</button>
+        </div>
         <small>模板 CSV 或原生 JSON · 最大 1 MiB · 最多 500 条操作</small>
         <label
           >文件格式<select
@@ -200,9 +204,6 @@ async function action(confirm = false) {
             :accept="source === 'csv' ? '.csv' : '.json'"
             @change="file = ($event.target as HTMLInputElement).files?.[0]"
         /></label>
-        <button v-if="source === 'csv'" @click="template">
-          <Icon name="download" :size="16" /> 下载 CSV 模板
-        </button>
       </fieldset>
       <fieldset :disabled="busy">
         <legend>{{ importing ? "导入目标" : "流水范围" }}</legend>
@@ -251,7 +252,7 @@ async function action(confirm = false) {
           </select></label
         >
       </fieldset>
-      <fieldset v-if="!importing" :disabled="busy">
+      <fieldset v-if="!importing" :disabled="busy" class="bill-download">
         <legend>下载格式</legend>
         <label
           >用途<select aria-label="用途" v-model="output">
@@ -335,65 +336,60 @@ async function action(confirm = false) {
   top: 0;
   z-index: 3;
   background: var(--bg);
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 12px 4px;
-  border-bottom: 1px solid var(--line);
-}
-.bill-bar h2 {
-  flex: 1;
-  font-size: 20px;
-  margin: 0;
-}
-.bill-bar button {
-  min-height: 44px;
-}
-.bill-body {
-  padding: 20px 4px;
   display: grid;
-  gap: 20px;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: center;
+  padding: max(16px, env(safe-area-inset-top)) 0 10px;
 }
-.bill-body fieldset,
-.bill-preview {
+.bill-title { display: flex; align-items: center; gap: 3px; }
+.bill-title h2 { font-size: 17px; font-weight: 500; margin: 0; }
+.bill-title button { background: #4778ff; color: var(--bg); border-radius: 50%; width: 16px; min-height: 16px; padding: 0; font: bold 12px/16px sans-serif; }
+.bill-bar > button { height: 44px; background: light-dark(var(--card), #303030); color: inherit; box-shadow: inset 0 0 0 1px #9992; }
+.bill-bar .round { width: 44px; }
+.bill-bar .round svg { width: 25px; height: 25px; stroke-width: 2.2; }
+.bill-bar .primary { justify-self: end; border-radius: 24px; padding: 0 16px; font-size: 17px; }
+.bill-bar .primary:disabled { opacity: .7; }
+.bill-body { padding-top: 17px; display: grid; gap: 22px; grid-template-columns: minmax(0, 1fr); }
+.bill-body fieldset, .bill-preview {
   margin: 0;
-  border: 1px solid var(--line);
-  border-radius: 16px;
+  border: 0;
+  border-radius: 26px;
   background: var(--card);
-  padding: 16px;
+  padding: 0;
   min-width: 0;
 }
-.bill-body legend {
-  font-size: 15px;
-  font-weight: 650;
-  padding: 0 7px;
-}
+.bill-body fieldset:not(.bill-download) { background: transparent; }
+.bill-preview { padding: 18px; }
+.bill-body legend { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); }
 .bill-body label {
   display: grid;
-  gap: 6px;
-  margin: 8px 0 14px;
-  font-size: 14px;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: 10px;
+  margin: 0;
+  padding: 0 16px 0 20px;
+  min-height: 52px;
+  font-size: 16px;
+  background: var(--card);
+  border-radius: 26px;
 }
-.bill-body select,
-.bill-body input {
-  box-sizing: border-box;
-  width: 100%;
-  min-width: 0;
-  min-height: 44px;
+.dates { background: var(--card); border-radius: 26px; padding-left: 20px; }
+.dates label { padding-left: 0; border-radius: 0; background: transparent; }
+.dates label + label { border-top: 1px solid var(--line); }
+.bill-body fieldset > label + label, .dates + label { margin-top: 22.5px; }
+.bill-body select, .bill-body input {
+  width: 100%; min-width: 0; min-height: 44px;
+  padding: 0; background: transparent; text-align: right; text-align-last: right; color: var(--muted); font-size: 15px;
 }
-.file-box {
-  padding: 12px;
-  border: 1px dashed var(--muted);
-  border-radius: 10px;
-}
-.bill-body small {
-  color: var(--muted);
-}
-.dates {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
-  gap: 0 16px;
-}
+.bill-body option { background: var(--card); color: var(--text); }
+.bill-body input[type="file"] { font-size: 13px; line-height: 44px; text-align: left; text-align-last: auto; }
+.bill-body input::file-selector-button { border: none; border-radius: 18px; background: var(--cell); padding: 6px 10px; color: var(--blue); }
+.bill-body fieldset button { display: flex; align-items: center; justify-content: center; gap: 6px; width: 100%; border-radius: 26px; min-height: 52px; color: var(--blue); background: var(--card); }
+.bill-body fieldset p, .bill-body small { margin: 0; padding: 12px 20px; }
+.bill-body small { color: var(--muted); }
+.bill-body .file-heading small { padding: 0 4px 10px; line-height: 18px; }
+.bill-body .bill-source > small { padding: 20px 4px 12px; }
+.bill-body p + small { padding-top: 0; }
 .bill-body [role="alert"] {
   overflow-wrap: anywhere;
 }
@@ -409,33 +405,19 @@ async function action(confirm = false) {
   background: #0008;
 }
 .bill-preview h3 {
-  scroll-margin-top: 80px;
+  scroll-margin-top: calc(max(16px, env(safe-area-inset-top)) + 64px);
 }
 .bill-bar h2:focus,
 .bill-preview h3:focus {
   outline: none;
 }
-.bill-body legend {
-  float: left;
-  width: 100%;
-  padding: 0;
-  margin: 0 0 8px;
-  font-size: 17px;
-}
-.bill-body legend + * {
-  clear: both;
-}
-.bill-body fieldset {
-  padding: 18px;
-}
-.bill-body [role="alert"] {
-  color: var(--coral);
-}
-.bill-bar {
-  padding-top: max(10px, env(safe-area-inset-top));
-}
-:global(main.page.billImport),
-:global(main.page.billExport) {
+.bill-body [role="alert"] { color: var(--coral); }
+:global(main.page.billImport), :global(main.page.billExport) {
+  background: var(--bg);
   padding-top: 0;
+}
+@media (max-width: 355px) {
+  .bill-bar .primary { padding-inline: 8px; font-size: 14px; }
+  .bill-body .file-box { grid-template-columns: minmax(0, 1fr); gap: 0; padding-block: 8px; }
 }
 </style>

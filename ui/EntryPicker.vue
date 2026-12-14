@@ -202,21 +202,25 @@ function confirm() {
     <section class="tool-body">
       <i class="handle"></i>
       <header>
-        <button :disabled="busy" :aria-label="recurring ? '关闭' : '取消'" @click="close">{{ recurring ? "×" : "取消" }}</button>
+        <button :disabled="busy" :aria-label="recurring ? '关闭' : '取消'" @click="close"><template v-if="recurring">×</template><Icon v-else name="close" :size="19" /></button>
         <h2>
           {{
             managingFavorites ? "管理常用标签" : adding
               ? "添加账户"
-              : recurring ? "选择账户"
+              : recurring || tool === "账户" ? "选择账户"
+                : tool === "标签" ? "选择标签"
                 : tool === "标记"
                   ? "更多设置"
                   : tool
           }}
         </h2>
+        <button v-if="isAccount && !recurring && !adding" class="add-account" @click="beginAdd">添加账户</button>
+        <button v-if="tool === '位置'" aria-label="清除位置并退出" @click="emit('apply', { location: null })">清除并退出</button>
         <button v-if="managingFavorites" @click="managingFavorites = false">返回</button>
         <button v-else-if="recurring && !adding" class="add-account" @click="beginAdd">添加账户</button>
         <button v-else
           class="confirm"
+          :aria-label="tool === '位置' ? '确定' : undefined"
           :disabled="
             busy ||
             (tool === '位置' && !location) ||
@@ -226,7 +230,7 @@ function confirm() {
             adding ? addAccount() : confirm()
           "
         >
-          {{ adding ? "创建" : "确定" }}
+          {{ adding ? "创建" : tool === '位置' ? '保存位置' : ['标签','标记'].includes(tool) ? '完成' : '确定' }}
         </button>
       </header>
       <div class="tool-content">
@@ -256,7 +260,7 @@ function confirm() {
             ><input
               type="search"
               aria-label="搜索账户"
-              :placeholder="recurring ? '请输入账户名称' : '搜索账户'"
+              placeholder="请输入账户名称"
               v-model="query"
             /><button
               v-if="tool === '账户'"
@@ -264,7 +268,8 @@ function confirm() {
               :aria-pressed="account == null"
               @click="choose(null)"
             >
-              {{ recurring ? "不选择账户" : "无账户" }}
+              <span v-if="!recurring" class="entry-no-account"><Icon name="wallet" :size="22" /></span>
+              不选择账户
             </button>
             <button
               v-for="a in accounts"
@@ -275,7 +280,7 @@ function confirm() {
               @click="choose(a.id)"
             >
               <AccountBadge :account="a" /><span
-                >{{ a.name }}<small>{{ a.kind }}</small></span
+                >{{ a.name }}<small>{{ recurring ? a.kind : a.subtype || a.kind }}</small></span
               ><span v-if="a.balance != null" class="balance"
                 >{{ a.currency }} {{ fmt(recurring ? a.balance : credits[a.id]?.available ?? a.balance, a.currency) }}
                 <small v-if="recurring && a.limit != null && credits[a.id]?.available != null">
@@ -284,7 +289,7 @@ function confirm() {
                 <small v-else>{{ !recurring && credits[a.id]?.available != null ? "可用额度" : "余额" }}</small></span
               >
             </button>
-            <button v-if="!recurring" @click="beginAdd">＋ 添加账户</button></template
+            </template
           ></template
         >
         <template v-if="tool === '标签'"
@@ -304,9 +309,9 @@ function confirm() {
             创建「{{ query.trim() }}」
           </button>
           <details v-for="g in groups" :key="g.id ?? 0" open>
-            <summary>{{ g.name }}（{{ g.items.length }}）</summary>
+            <summary>{{ g.name }} ({{ g.items.length }}) <Icon name="right" :size="14" /></summary>
             <button
-              v-for="t in g.items" :key="t.name" :style="{color:tagColor(t)}"
+              v-for="t in g.items" :key="t.name" :style="{'--tag-color': tagColor(t), '--custom-tag-color': t.color || undefined}"
               class="tag"
               :aria-pressed="
                 managingFavorites ? isFavorite(t.name) : tags.includes(t.name)
@@ -316,7 +321,6 @@ function confirm() {
               {{ t.name }}
             </button>
           </details>
-          <button v-if="!managingFavorites" @click="managingFavorites = true">管理常用标签</button>
           </template
         >
         <template v-if="tool === '标记'"
@@ -329,9 +333,7 @@ function confirm() {
           ><PlaceMap
             :value="draft.location"
             @change="location = $event"
-          /><button @click="emit('apply', { location: null })">
-            清除位置并退出
-          </button></template
+          /></template
         >
         <template v-if="tool === '图片'"
           ><div v-if="s.settings.billImagesEnabled !== false" class="image-actions">
@@ -373,6 +375,7 @@ function confirm() {
         >
         <p v-if="message" role="alert">{{ message }}</p>
       </div>
+      <button v-if="tool === '标签' && !managingFavorites" class="entry-tag-manage" @click="managingFavorites = true">管理常用标签 <Icon name="right" :size="13" /></button>
     </section>
   </dialog>
 </template>
@@ -485,7 +488,29 @@ html:has(.tool-dialog[open]) {
 }
 .tool-content .tag {
   border-radius: 24px;
+  color: var(--tag-color);
   margin: 3px;
+}
+.entry-tag-manage {
+  background: transparent;
+  color: var(--muted);
+  font-size: 12px;
+  flex: none;
+}
+.tool-dialog:not(.recurring) header button:first-child { color: inherit; }
+.tool-dialog:not(.recurring) header h2 { flex: 1; text-align: center; }
+.tool-dialog.full header h2 { display: none; }
+.tool-dialog.full header button:last-child { margin-left: auto; }
+.entry-no-account {
+  display: grid;
+  place-items: center;
+  width: 38px;
+  height: 38px;
+  flex: none;
+  background: #ffbc1d;
+  border: 2px solid var(--line);
+  border-radius: 50%;
+  color: white;
 }
 .flag input[type=checkbox] {appearance:none;width:44px;height:26px;border:0;border-radius:20px;background: light-dark(var(--line), #48484f);position:relative;cursor:pointer}
 .flag input[type=checkbox]::before {content:"";position:absolute;inset:3px auto 3px 3px;width:20px;border-radius:50%;background:white}
@@ -553,24 +578,190 @@ html:has(.tool-dialog[open]) {
   }
 }
 @media (max-width: 600px) {
-  [data-tool="account"].tall .tool-body { height:min(74.65dvh,calc(100dvh - env(safe-area-inset-top))) }
-  [data-tool="account"] .account-row { min-height:65px }
-  [data-tool="标签"].tall .tool-body { height:66.2dvh }
-  [data-tool="标记"] .tool-body { height:27.47dvh; min-height:min(205px,90dvh) }
-  [data-tool="标签"] .handle { margin:4px }
-  [data-tool="标签"] header { padding-bottom:0 }
-  [data-tool="标签"] .tool-content { padding-top:5px }
-  [data-tool="标记"] .flag { background:light-dark(var(--cell),#232325); border-radius:12px; padding:0 12px; margin:0 }
-  .tool-dialog:not([data-tool="图片"])::backdrop { background:rgb(0 0 0 / 29.4%) }
-  .tool-dialog.full .tool-body { position:relative; isolation:isolate }
-  .tool-dialog.full .handle { display:none }
-  .tool-dialog.full header { z-index:1; background:var(--card); padding-top:6px }
-  .tool-dialog.full .tool-content { pointer-events:none; flex:1; display:flex; flex-direction:column; min-height:0; padding:10px; gap:4px }
+  .tool-dialog:not(.recurring) .tool-body {
+    border-radius: 36px 36px 0 0;
+    background: var(--card);
+  }
+  .tool-dialog:not(.recurring) .handle {
+    width: 36px;
+    height: 3px;
+    margin: 7px 0 0;
+    flex: none;
+    background: light-dark(#999, #bfbfbf);
+  }
+  .tool-dialog:not(.recurring) header {
+    flex: none;
+    position: relative;
+    padding: 0 9px 0 10px;
+    gap: 4px;
+    border: none;
+    height: 40px;
+  }
+  .tool-dialog:not(.recurring) header h2 {
+    font-size: 15px;
+    font-weight: 500;
+    padding-left: 6px;
+  }
+  .tool-dialog:not(.recurring) header button {
+    min-width: 44px;
+    padding: 0 6px;
+    font-size: 15px;
+    color: light-dark(#0072dc, #1596ff);
+  }
+  .tool-dialog:not(.recurring) header button:first-child { color: light-dark(var(--text), #ccc); }
+  .tool-dialog:not(.recurring) .tool-content {
+    padding: 10px 15px 0;
+    grid-template-columns: minmax(0, 1fr);
+    scrollbar-width: none;
+  }
+  .tool-dialog:not(.recurring) .tool-content input[type="search"] {
+    background: light-dark(var(--cell), #232325);
+    padding-inline: 15px;
+    border-radius: 14px;
+    font-size: 16px;
+  }
+  [data-tool="account"].tall .tool-body { height: min(75dvh, calc(100dvh - env(safe-area-inset-top))); }
+  [data-tool="account"] .account-row { min-height: 65px; }
+  [data-tool="account"]:not(.recurring) header .add-account { order: 1; }
+  [data-tool="account"]:not(.recurring) header:has(.add-account) .confirm {
+    border-radius: 18px;
+    font-size: 13px;
+    min-height: 30px;
+    border: 1px solid var(--line);
+  }
+  [data-tool="account"]:not(.recurring) .tool-content:has(.account-row) { gap: 0; }
+  [data-tool="account"]:not(.recurring) .tool-content input[type="search"] {
+    min-height: 44px;
+    margin-bottom: 7px;
+    padding-left: 39px;
+    font-size: 17px;
+    border-radius: 24px;
+    background: light-dark(var(--cell), #262626) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='20' height='20' fill='none' stroke='%23999' stroke-width='2'%3E%3Ccircle cx='8' cy='8' r='6'/%3E%3Cpath d='M13 13l5 5'/%3E%3C/svg%3E") no-repeat 12px center;
+  }
+  [data-tool="account"]:not(.recurring) .account-row {
+    padding: 6px 0 6px 5px;
+    gap: 10px;
+    border-radius: 0;
+    background: transparent;
+    border-bottom: 1px solid var(--line);
+    overflow-wrap: anywhere;
+    text-align: left;
+    font-size: 15px;
+  }
+  [data-tool="account"]:not(.recurring) .account-row[aria-pressed="true"] {
+    box-shadow: none;
+    color: var(--blue);
+  }
+  [data-tool="account"]:not(.recurring) .account-badge + span { font-weight: 600; }
+  [data-tool="account"]:not(.recurring) .balance { max-width: 45%; }
+  [data-tool="account"]:not(.recurring) .account-row small { color: var(--muted); font-weight: 400; font-size: 11px; }
+  [data-tool="标签"].tall .tool-body { height: 66.3dvh; padding-bottom: max(8px, env(safe-area-inset-bottom) - 14px); }
+  [data-tool="标签"] .tool-content { gap: 10px; flex: 1; }
+  [data-tool="标签"] .tool-content details { display: block; }
+  [data-tool="标签"] summary {
+    display: flex;
+    padding-left: 5px;
+    gap: 6px;
+    align-items: center;
+    color: var(--muted);
+    font-size: 14px;
+    list-style: none;
+  }
+  [data-tool="标签"] summary::-webkit-details-marker { display: none; }
+  [data-tool="标签"] details[open] summary svg { transform: rotate(90deg); }
+  [data-tool="标签"] .tag {
+    min-height: 28px;
+    padding: 3px 6px;
+    margin: 0 9px 10px 0;
+    font-size: 14px;
+    color: var(--custom-tag-color, light-dark(var(--text), #aaa));
+    background: light-dark(var(--cell), #272727);
+    border-radius: 6px;
+    overflow-wrap: anywhere;
+  }
+  [data-tool="标签"] .tag[aria-pressed="true"] {
+    color: var(--text);
+    box-shadow: inset 0 0 0 2px var(--tag-color);
+  }
+  [data-tool="标记"] .tool-body { height: 27.47dvh; min-height: min(205px,90dvh); }
+  [data-tool="标记"] .tool-content { gap: 15px; }
+  [data-tool="标记"] .flag {
+    justify-content: start;
+    min-height: 44px;
+    background: light-dark(var(--cell), #232325);
+    border-radius: 10px;
+    padding: 0 15px;
+    margin: 0;
+    gap: 10px;
+    cursor: pointer;
+  }
+  [data-tool="标记"] .flag input[type="checkbox"] {
+    order: -1;
+    width: 17px;
+    height: 17px;
+    min-height: 0;
+    margin: 0;
+    padding: 0;
+    background: transparent;
+    border: 1px solid currentColor;
+  }
+  [data-tool="标记"] .flag input::before { display: none; }
+  [data-tool="标记"] .flag input[type="checkbox"]:checked { background: var(--blue); border-color: var(--blue); }
+  [data-tool="标记"] .flag input:checked::after {
+    content: "";
+    position: absolute;
+    inset: 1px 5px 4px 5px;
+    border: solid white;
+    border-width: 0 2px 2px 0;
+    transform: rotate(42deg);
+  }
+  .tool-dialog:not([data-tool="图片"])::backdrop { background: rgb(0 0 0 / 29.4%); }
+  .tool-dialog.full:not(.recurring) .tool-body { position: relative; isolation: isolate; border-radius: 0; }
+  .tool-dialog.full .handle { display: none; }
+  .tool-dialog.full:not(.recurring) header { z-index: 1; height: 52px; padding: 6px 20px; gap: 12px; }
+  .tool-dialog.full:not(.recurring) header button,
+  .tool-dialog.full .map-controls button {
+    min-height: 40px;
+    border-radius: 22px;
+    background: color-mix(in srgb, var(--card) 78%, transparent);
+    backdrop-filter: blur(12px);
+    padding-inline: 10px;
+  }
+  .tool-dialog.full:not(.recurring) .tool-content { pointer-events:none; flex:1; display:flex; flex-direction:column; min-height:0; padding:10px; gap:4px }
   .tool-dialog.full .tool-content > * { pointer-events:auto }
   .tool-dialog.full .map { position:absolute; inset:0; z-index:-1; width:100%; height:100% }
+  .tool-dialog.full .map b {
+    display: grid;
+    place-items: center;
+    width: 54px;
+    height: 54px;
+    font-size: 0;
+    border-radius: 50%;
+    box-shadow: 0 2px 8px #0006;
+    background: #e66565;
+    transform: translate(-50%, -80%);
+    pointer-events: none;
+  }
+  .tool-dialog.full .map b::before {
+    content: "";
+    width: 18px;
+    height: 34px;
+    background: radial-gradient(circle at 50% 9px, #3f1414 8px, transparent 9px),
+      linear-gradient(#3f1414, #3f1414) center bottom/3px 20px no-repeat;
+  }
   .tool-dialog.full .map-controls { display:flex; justify-content:flex-end; margin-bottom:auto }
   .tool-dialog.full .tool-content > :is(small,label,details,p:not(:empty)) { background:var(--card); border-radius:10px; padding:4px 10px; margin-block:0 }
   .tool-dialog.full .tool-content > :not(.map) { flex-shrink:0 }
+  .tool-dialog.full .tool-content > label {
+    display: flex;
+    align-items: center;
+    white-space: nowrap;
+    gap: 8px;
+    font-size: 14px;
+    border-radius: 20px;
+  }
+  .tool-dialog.full .tool-content > label input { min-width: 0; }
+  .tool-dialog.full .map-controls button { min-width: 40px; }
   .tool-dialog.full details[open] { max-height:36dvh; overflow:auto }
 }
 .tool-dialog.recurring.tall .tool-body {height:min(82.4dvh,820px);box-sizing:border-box}

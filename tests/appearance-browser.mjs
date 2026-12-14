@@ -520,7 +520,7 @@ try {
   await go("reports");
   const ring = page.locator(".donut");
   const totals = page.locator(".reports .totals strong");
-  await expect(totals).toHaveText(["3.00", "0.00"]);
+  await expect(totals).toHaveText(["¥3.00", "¥0.00"]);
   await expect(totals.first()).toHaveCSS("color", "rgb(255, 172, 101)");
   await expect(totals.last()).toHaveCSS("color", "rgb(121, 186, 255)");
   const systemBadge = page.locator(".rank .system-symbol");
@@ -539,8 +539,8 @@ try {
   await select("分类统计图标颜色", "跟随饼图颜色");
   await go("reports");
   await expect(systemBadge).toHaveCSS("background-color", "rgb(238, 173, 104)");
-  await expect(totals).toHaveText(["3.00", "0.00"]);
-  await expect(ring.locator("b")).toHaveText("3.00");
+  await expect(totals).toHaveText(["¥3.00", "¥0.00"]);
+  await expect(ring.locator("b")).toHaveText("¥3.00");
   await expect(category).toHaveCSS("background-color", "rgb(226, 118, 115)");
   assert.equal(
     await ring.evaluate((el) => getComputedStyle(el).backgroundImage),

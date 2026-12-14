@@ -249,7 +249,7 @@ const confirmTitle = computed(() =>
                 type="checkbox"
                 :checked="selected.has(id)"
                 @change="toggle(id)"
-              />{{ snapshot[id].name }}</span
+              /><span class="label-name">{{ snapshot[id].name }}</span></span
             ></label
           >
         </div>
@@ -353,11 +353,11 @@ const confirmTitle = computed(() =>
               color:
                 target === id || (!target && id === source)
                   ? '#f16554'
-                  : 'light-dark(#888,#333)',
+                  : 'light-dark(#888,#2a2a2a)',
             }"
             :path="id"
             :has-children="!!family(id).length"
-          />{{ snapshot[id].name }}
+          /><span class="label-name">{{ snapshot[id].name }}</span>
         </button>
       </div>
     </div>
@@ -415,43 +415,75 @@ const confirmTitle = computed(() =>
   top: 0;
   z-index: 1;
   background: var(--bg);
-  padding: 0 0 12px;
+  padding: max(6px, env(safe-area-inset-top)) 0 8px;
+  font-size: 17px;
 }
-.bar button,
+.bar > strong,
+.bar .count {
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+  max-width: calc(100% - 134px);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  overflow: hidden;
+  font-weight: 600;
+}
+.bar > button:not(.count),
 .bar :deep(.round) {
   border-radius: 30px;
   min-height: 44px;
   min-width: 44px;
+  background: light-dark(var(--card), #303030);
+  box-shadow: inset 0 0 0 1px #8883;
 }
-.bar button:first-child,
-.sheet-bar button:first-child {
-  font-size: 29px;
+.bar > button:first-child {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 0;
+  padding: 0;
 }
+.bar > button:first-child::before {
+  content: '';
+  width: 11px;
+  height: 11px;
+  border-left: 2.5px solid;
+  border-bottom: 2.5px solid;
+  transform: translateX(2px) rotate(45deg);
+}
+.bar > button:last-child { padding: 0 16px; }
 .bar .count,
 .sheet-bar button,
-.tile-grid button {
-  background: none;
-}
+.tile-grid button { background: none; }
+.bar .count { padding-inline: 0; }
+.bar ~ :deep(.category-day) { margin: 0 0 14px; }
+.bar ~ :deep(.category-day .date-heading) { font-size: 12px; min-height: 38px; font-weight: 500; }
+.bar ~ :deep(.category-day .transaction-list) { padding-inline: 3px; overflow: hidden; }
 .family-card {
-  background: light-dark(#fff, #1e1e1f);
-  border-radius: 23px;
-  margin: 8px 0 12px;
-  padding: 9px;
+  background: light-dark(#fff, #1c1c1c);
+  border-radius: 24px;
+  margin: 10px 2px;
+  padding: 0 10px;
 }
+.family-card:first-of-type { margin-top: 12px; }
+.family-card:has(.children-grid) { padding-bottom: 10px; }
 .family-head {
-  padding: 5px 8px 10px;
-  min-height: 49px;
+  gap: 8px;
+  padding-right: 10px;
+  min-height: 65px;
+  --symbol-size: 35px;
+  font-size: 16px;
 }
 .family-head button {
   background: none;
   padding: 0;
   color: var(--muted);
-}
-.family-head > input {
-  margin-left: auto;
+  min-width: 19px;
 }
 .family-head label,
-.children-grid span {
+.children-grid label > span:last-child {
+  max-width: 100%;
   display: inline-flex;
   align-items: center;
   gap: 4px;
@@ -469,9 +501,10 @@ input[type="checkbox"] {
   text-align: center;
 }
 .children-grid {
-  background: light-dark(#f6f6f7, #171718);
-  border-radius: 16px;
-  padding: 15px 4px;
+  background: light-dark(#f6f6f7, #161616);
+  border-radius: 18px;
+  gap: 23.667px 0;
+  padding: 15.5px 6px;
   font-size: 12px;
   --symbol-size: 30px;
 }
@@ -485,12 +518,18 @@ input[type="checkbox"] {
   overflow-wrap: anywhere;
 }
 .children-grid label {
-  min-height: 65px;
+  min-width: 0;
+  min-height: 56.333px;
+  grid-template-columns: minmax(0, 1fr);
   margin: 0;
 }
 .family-head label {
   margin: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
+.label-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
+.children-grid input[type="checkbox"] { width: 14px; height: 14px; }
 .family-head > input[type="checkbox"] {
   margin-left: auto;
 }
@@ -502,32 +541,44 @@ input[type="checkbox"] {
 .rainbow {
   margin: 0;
 }
-.sheet-bar {
-  padding: 0 0 12px;
+.sheet-bar { position: relative; font-size: 17px; }
+.sheet-bar strong {
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+  font-weight: 500;
+  white-space: nowrap;
 }
 .sheet-bar button {
-  color: #008aff;
-  min-height: 34px;
+  color: light-dark(#0068bc, #009aff);
+  min-height: 38px;
+  padding: 0 8px;
 }
+.sheet-bar button:disabled { opacity: .8; }
 .sheet-bar button:first-child {
-  color: var(--muted);
+  color: var(--text);
+  font-size: 26px;
+  width: 38px;
+  line-height: 1;
 }
 .targets {
-  padding: 12px 0 28px;
-  gap: 13px 0;
+  padding: 16px 0 43px;
+  gap: 14px 0;
   --symbol-size: 40px;
 }
 .targets button {
-  font-size: 13px;
-  gap: 3px;
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
+  font-size: 12px;
+  line-height: 14px;
+  gap: 2px;
 }
-.targets button:disabled {
-  opacity: 0.85;
-}
+.targets button:disabled { opacity: 1; }
 .swatches {
   gap: 15px;
-  padding: 12px 10px 6px;
+  padding: 16px 18px 13px;
   overflow-x: auto;
+  scrollbar-width: none;
 }
 .swatches button,
 .rainbow {
@@ -556,7 +607,7 @@ input[type="checkbox"] {
   padding: 1px 4px;
 }
 .rainbow {
-  background: conic-gradient(red, yellow, lime, cyan, blue, magenta, red);
+  background: conic-gradient(#ffce00, #ff8000, #ff2424, #ea28b9, #6535ff, #008de6, #20c853, #9ada19, #ffce00);
 }
 .rainbow input {
   opacity: 0;
@@ -571,7 +622,7 @@ input[type="checkbox"] {
   gap: 8px;
 }
 .actions button {
-  min-height: 47px;
+  min-height: 48px;
   border: 0;
   border-radius: 28px;
   background: light-dark(#fff9, #ffffff20);
@@ -584,7 +635,8 @@ input[type="checkbox"] {
   grid-template-columns: 1fr 1fr;
 }
 .message {
-  padding: 5px 14px 16px;
+  padding: 4px 14px 14px;
+  font-size: 17px;
 }
 .message p {
   font-size: 15px;
@@ -595,26 +647,31 @@ input[type="checkbox"] {
   color: var(--text);
 }
 
-.bar > button:first-child {
-  width: 44px;
-  height: 44px;
-  padding: 0;
-  line-height: 1;
-}
-.sheet-bar button:first-child {
-  padding: 0;
-  width: 38px;
-  height: 38px;
-  line-height: 1;
-}
-.bar .count {
-  font-size: 16px;
-  font-weight: 600;
-}
-.family-head button {
-  min-width: 20px;
-}
-.family-head input:indeterminate {
-  accent-color: #1685ef;
+@media (forced-colors: none) {
+  input[type="checkbox"] {
+    appearance: none;
+    display: inline-grid;
+    place-items: center;
+    background: transparent;
+    border: 1.5px solid var(--muted);
+    border-radius: 4px;
+    cursor: pointer;
+  }
+  input[type="checkbox"]:is(:checked, :indeterminate) {
+    background: #147cf5;
+    border-color: transparent;
+    border-radius: 3px;
+  }
+  input[type="checkbox"]:is(:checked, :indeterminate)::after {
+    content: '';
+    background: white;
+    width: 75%;
+    height: 75%;
+    clip-path: polygon(0 53%, 16% 37%, 40% 62%, 84% 4%, 100% 18%, 43% 96%);
+  }
+  input[type="checkbox"]:indeterminate::after {
+    clip-path: none;
+    height: 2px;
+  }
 }
 </style>

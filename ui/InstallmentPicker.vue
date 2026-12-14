@@ -2,11 +2,11 @@
 import CurrencyField from "./CurrencyField.vue";
 import AccountBadge from "./AccountBadge.vue";
 import { useSurfacePlacement } from "./surfaces/placement";
-import { computed, ref } from "vue";
+import { computed, nextTick, ref } from "vue";
 import { useRulePicker } from "./useRulePicker";
 import { currencies, fmt, write, type Row } from "./store";
 import Icon from "./Icon.vue";
-import { catalog, sections, tagColor } from "./tagCatalog";
+import { catalog, sections } from "./tagCatalog";
 const props = defineProps<{
   owner: number;
   creditOnly: boolean;
@@ -71,6 +71,12 @@ async function saveAccount() {
 }
 const draft = ref(Array.isArray(props.value) ? [...props.value] : props.value);
 const query = ref("");
+const collapsed = ref(new Set<number | null>());
+const tagButtons = ref<HTMLButtonElement[]>([]);
+const titles: Record<string, string> = {
+  count: "设置分期总期数", startOrdinal: "设置开始期数", note: "填写备注",
+  account: "选择账户", tags: "选择标签",
+};
 const numeric = computed(() => ["startOrdinal", "count"].includes(props.field));
 const entry = computed(
   () => numeric.value || ["name", "note"].includes(props.field),
@@ -91,6 +97,7 @@ const current = computed(() => catalog(props.book));
 const groups = computed(() =>
   sections(current.value, props.value || []).map((group) => ({
     ...group,
+    expanded: !!term.value || !collapsed.value.has(group.id),
     tags: group.tags.filter((t) => t.name.includes(term.value)),
   })),
 );
@@ -110,15 +117,21 @@ async function createTag() {
     });
     emit("tagVersion", result.version);
     if (!draft.value.includes(name)) draft.value = [...draft.value, name];
+    collapsed.value.delete(null);
     query.value = "";
     error.value = "";
+    await nextTick();
+    tagButtons.value
+      .find((button) => button.value === name)
+      ?.scrollIntoView({ block: "nearest" });
   } catch (e) {
     error.value = String(e);
   } finally {
     saving.value = false;
   }
 }
-function toggle(name: string) {
+function toggle(name: string, group: number | null) {
+  if (!draft.value.includes(name)) collapsed.value.delete(group);
   draft.value = draft.value.includes(name)
     ? draft.value.filter((x: string) => x !== name)
     : [...draft.value, name];
@@ -142,7 +155,7 @@ useSurfacePlacement(keyboard, "keyboard");
     ref="panel"
     :data-field="field"
     :aria-label="title"
-    :class="action ? 'action' : 'sheet'"
+    :class="action ? 'action schedule-menu' : 'sheet'"
     @cancel.prevent="dismiss"
     @click="backdrop"
   >
@@ -166,8 +179,8 @@ useSurfacePlacement(keyboard, "keyboard");
         "
       >
         <div class="bar">
-          <button type="button" @click="dismiss">取消</button
-          ><strong>{{ adding ? "添加账户" : title }}</strong>
+          <button type="button" aria-label="取消" @click="dismiss">×</button
+          ><strong>{{ adding ? "添加账户" : titles[field] || title }}</strong>
           <button
             v-if="field === 'account' && !adding"
             type="button"
@@ -193,6 +206,7 @@ useSurfacePlacement(keyboard, "keyboard");
           v-model="draft"
           autofocus
           :aria-label="title"
+          placeholder="填写备注"
           rows="3"
         />
         <input
@@ -204,10 +218,11 @@ useSurfacePlacement(keyboard, "keyboard");
           :inputmode="numeric ? 'numeric' : 'text'"
           :min="numeric ? 1 : undefined"
           :max="numeric ? max : undefined"
+          :placeholder="field === 'count' ? `最大 ${max} 期` : numeric ? '开始期数不能超过总期数' : '请输入分期名称'"
           maxlength="120"
           :aria-label="title"
         />
-        <small v-if="field === 'name'">请输入分期名称</small>
+        <small v-if="field === 'name'">为这笔分期设置一个便于识别的名称</small>
         <small v-if="field === 'startOrdinal'">此前期次将跳过入账</small>
         <template v-if="adding">
           <label>账户名称<input v-model="name" required /></label>
@@ -232,12 +247,12 @@ useSurfacePlacement(keyboard, "keyboard");
         <input
           type="search"
           v-model="query"
-          placeholder="搜索账户"
+          placeholder="请输入账户名称"
           aria-label="搜索账户"
         />
         <div class="scroll">
           <button
-            class="option"
+            class="option no-account"
             :aria-pressed="value == null"
             @click="finish(null)"
           >
@@ -284,14 +299,25 @@ useSurfacePlacement(keyboard, "keyboard");
             v-for="g in groups.filter((g) => g.tags.length)"
             :key="g.id ?? 'none'"
           >
-            <h3>{{ g.name }}</h3>
+            <button
+              class="group-title"
+              type="button"
+              :aria-expanded="g.expanded"
+              :disabled="!!term"
+              @click="g.expanded ? collapsed.add(g.id) : collapsed.delete(g.id)"
+            >
+              {{ g.name }} ({{ g.tags.length }}) <Icon name="right" :size="14" />
+            </button>
             <button
               v-for="t in g.tags"
               :key="t.name"
+              ref="tagButtons"
+              :value="t.name"
+              v-show="g.expanded"
               class="tag"
               :aria-pressed="draft.includes(t.name)"
-              :style="{ color: tagColor(t) }"
-              @click="toggle(t.name)"
+              :style="{ color: t.color || undefined }"
+              @click="toggle(t.name, g.id)"
             >
               {{ t.name }}
             </button>
@@ -318,29 +344,10 @@ useSurfacePlacement(keyboard, "keyboard");
 dialog {
   box-sizing: border-box;
   border: 0;
-  color: #fafafa;
-  background: #272727;
+  color: var(--text);
+  background: var(--card);
   overflow: auto;
   font: inherit;
-}
-dialog::backdrop {
-  background: #0008;
-}
-.action {
-  width: min(320px, 92%);
-  border-radius: 30px;
-  padding: 16px;
-}
-.action button {
-  display: block;
-  width: 100%;
-  min-height: 48px;
-  background: #414141;
-  border-radius: 28px;
-  color: white;
-}
-.action button + button {
-  margin-top: 8px;
 }
 .sheet {
   position: fixed;
@@ -348,47 +355,62 @@ dialog::backdrop {
   margin: 0 auto;
   width: min(100%, 560px);
   max-width: 100%;
-  max-height: 80dvh;
-  border-radius: 24px 24px 0 0;
-  padding: 8px 16px max(16px, env(safe-area-inset-bottom));
+  max-height: calc(var(--visible-height, 100dvh) - env(safe-area-inset-top) - 8px);
+  border-radius: 29px 29px 0 0;
+  padding: 7px 16px max(16px, env(safe-area-inset-bottom));
 }
+.sheet::backdrop { background: #0005; }
 .sheet::before {
   content: "";
   display: block;
   width: 36px;
-  height: 4px;
-  background: #737373;
+  height: 3px;
+  flex: none;
+  background: light-dark(#888, #c3c3c3);
   border-radius: 4px;
   margin: 0 auto;
 }
+.sheet form { margin: 0; }
 .bar {
   display: grid;
   grid-template-columns: 1fr auto 1fr;
   align-items: center;
   text-align: center;
-  min-height: 50px;
+  min-height: 44px;
+  margin-bottom: 10px;
+  font-size: 16px;
 }
 .bar button {
   justify-self: start;
   padding: 0;
   background: transparent;
-  color: #75afff;
+  color: var(--blue);
   min-height: 44px;
+  min-width: 44px;
 }
-.bar button:last-child {
-  justify-self: end;
-}
-input,
-textarea {
+.bar button:first-child { color: inherit; font-size: 22px; text-align: left; }
+.bar button:last-child { justify-self: end; text-align: right; }
+input, textarea {
   width: 100%;
+  height: 45px;
   box-sizing: border-box;
   border: 0;
-  background: #383838;
-  color: white;
-  font: inherit;
-  font-size: 16px;
+  background: light-dark(var(--cell), #2a2a2a);
+  color: inherit;
   padding: 12px;
   border-radius: 12px;
+  font-size: 16px;
+}
+.sheet[data-field="account"] { height: min(609px, calc(var(--visible-height, 100dvh) * .715)); }
+.sheet[data-field="tags"] { height: min(604px, calc(var(--visible-height, 100dvh) * .709)); }
+.sheet:is([data-field="account"], [data-field="tags"])[open] { display: flex; flex-direction: column; }
+.scroll { overflow: auto; min-height: 0; overscroll-behavior: contain; }
+input[type="search"] {
+  height: 44px;
+  flex: none;
+  background: light-dark(var(--cell), #262626);
+  border-radius: 22px;
+  margin-bottom: 10px;
 }
 .option {
   width: 100%;
@@ -396,111 +418,43 @@ textarea {
   align-items: center;
   gap: 12px;
   text-align: left;
-  padding: 10px 4px;
-  min-height: 52px;
+  padding: 6px 4px;
+  min-height: 65px;
   border-radius: 0;
-  border-bottom: 1px solid #393939;
+  border-bottom: 1px solid var(--line);
   background: transparent;
   color: inherit;
   overflow-wrap: anywhere;
 }
-.option svg {
-  width: 28px;
-  flex: none;
-}
-small {
+.option[aria-pressed="true"]::after { content: "✓"; color: var(--blue); }
+.balance { margin-left: auto; text-align: right; }
+[data-field="tags"] input { height: 40px; background: var(--cell); border-radius: 10px; }
+.scroll section { margin: 0; padding: 0; }
+.group-title {
   display: block;
-  color: #aaa;
+  color: var(--muted);
+  background: transparent;
+  padding: 8px 0;
+  font-weight: 600;
 }
-.balance {
-  margin-left: auto;
-  text-align: right;
-}
+.group-title[aria-expanded="true"] svg { transform: rotate(90deg); }
 .tag {
-  background: #373737;
-  color: inherit;
-  margin: 3px;
-  padding: 8px 12px;
-  border-radius: 20px;
-}
-.tag[aria-pressed="true"] {
-  outline: 2px solid #408ff7;
-}
-h3,
-p {
-  font-size: 14px;
-  color: #bbb;
-}
-.action {
-  inset-block: env(safe-area-inset-top) env(safe-area-inset-bottom);
-  margin-block: auto;
-}
-.sheet {
-  max-height: calc(
-    var(--visible-height, 100dvh) - env(safe-area-inset-top) - 8px
-  );
-}
-.sheet[data-field="account"] {
-  height: min(609px, calc(var(--visible-height, 100dvh) * 0.715));
-}
-.sheet[data-field="tags"] {
-  background: #1c1c1c;
-  height: min(604px, calc(var(--visible-height, 100dvh) * 0.709));
-}
-.sheet:is([data-field="account"], [data-field="tags"])[open] {
-  display: flex;
-  flex-direction: column;
-}
-.sheet::before {
-  height: 3px;
-  flex: none;
-}
-.sheet::backdrop {
-  background: #0005;
-}
-.scroll {
-  overflow: auto;
-  min-height: 0;
-  overscroll-behavior: contain;
-}
-.option {
-  min-height: 65px;
-}
-.option[aria-pressed="true"]::after {
-  content: "✓";
-  color: #408ff7;
-}
-input[type="search"] {
-  height: 44px;
-  background: #262626;
-  flex: none;
-}
-[data-field="tags"] input {
-  height: 40px;
-  background: #232324;
-}
-.tag {
+  background: light-dark(var(--cell), #272727);
+  color: light-dark(var(--text), #d1d1d1);
+  margin: 4px 8px 4px 0;
+  padding: 3px 8px;
   min-height: 28px;
-  padding: 3px 10px;
-  background: #272727;
   font-size: 15px;
+  border-radius: 7px;
+  overflow-wrap: anywhere;
 }
-.sheet:is(
-  [data-field="name"],
-  [data-field="note"],
-  [data-field="count"],
-  [data-field="startOrdinal"]
-) {
+.tag[aria-pressed="true"] { outline: 2px solid var(--blue); outline-offset: -2px; }
+.sheet:is([data-field="name"], [data-field="note"], [data-field="count"], [data-field="startOrdinal"]) {
   width: min(520px, calc(100% - 20px));
   margin-bottom: 8px;
-  padding: 8px 15px 19px;
-  border-radius: 20px;
+  padding: 8px 15px max(16px, calc(env(safe-area-inset-bottom) - 8px));
+  border-radius: 22px;
 }
-.sheet form { margin: 0; }
-.sheet input:not([type="search"]) { height: 45px; }
-.sheet form > small { line-height: 15px; font-size: 12px; }
-.sheet textarea {
-  display: block;
-  height: 80px;
-}
+.sheet form > small { margin-top: 8px; line-height: 15px; font-size: 11px; }
+.sheet textarea { display: block; height: 80px; }
 </style>

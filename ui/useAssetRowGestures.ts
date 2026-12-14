@@ -129,9 +129,14 @@ export function useAssetRowGestures(inactive: () => boolean, reorder: (group: st
   }
   function matches(e: PointerEvent, id: number) {return press?.id === id && press.pointer === e.pointerId;}
   function down(e: PointerEvent, id: number, group: string) {
-    if (inactive() || !e.isPrimary || e.button !== 0 || press ||
-        (e.target as Element | null)?.closest?.(".asset-swipe-actions")) return;
+    if (inactive() || !e.isPrimary || e.button !== 0 || press) return;
     suppressClick = undefined;
+    if ((e.target as Element | null)?.closest?.(".asset-swipe-actions")) {
+      // Touch drags don't always synthesize a click. This new tap belongs
+      // to the tray, not the swipe that revealed it.
+      swipe.reset();
+      return;
+    }
     swipe.down(e, id, opened.value === id);
     press = {id, group, pointer:e.pointerId, x:e.clientX, y:e.clientY, row:e.currentTarget as HTMLElement, trusted:e.isTrusted,
       timer:window.setTimeout(startSort, holdMs)};

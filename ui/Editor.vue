@@ -152,6 +152,11 @@ const backButton = ref<HTMLButtonElement>();
 const page = useFormSurface(keyboard, backButton);
 const previewPanel = ref<HTMLElement>();
 const origin = document.activeElement as HTMLElement | null;
+const collapsedTypes = reactive(new Set<string>());
+function toggleTypes(title: string) {
+  if (collapsedTypes.has(title)) collapsedTypes.delete(title);
+  else collapsedTypes.add(title);
+}
 const templates = accountGroups.flatMap(group => group.items);
 const selected = ref(templates.find(item => item.kind === f.kind && (!f.subtype || item.name === f.subtype)) ?? templates[0]);
 if (createAccount && !f.name) f.name = selected.value.name;
@@ -528,7 +533,7 @@ async function submit() {
       v-else
       ref="page"
       class="editor-page"
-      :class="{ 'phone-saving': phoneSaving, 'account-editor': accountEditor, 'account-form-page': accountEditor && !choosing, 'debit-page': debit && !choosing }"
+      :class="{ 'phone-saving': phoneSaving, 'account-editor': accountEditor, 'type-picker': choosing && !directory, 'account-form-page': accountEditor && !choosing, 'debit-page': debit && !choosing }"
       role="dialog"
       aria-modal="true"
       aria-labelledby="editor-title"
@@ -543,7 +548,7 @@ async function submit() {
             :disabled="accountEditor && saving"
             @click="back"
           >
-            <Icon name="back" :size="accountEditor && !choosing ? 26 : 22" />
+            <Icon name="back" :size="accountEditor && !directory ? 26 : 22" />
           </button>
           <h2 id="editor-title">{{ phoneSaving ? phoneSavingTitles[f.kind] : pageTitle }}
             <button v-if="phoneSaving" class="saving-help" type="button" aria-label="计划帮助" @click="planHelp?.showModal()">?</button>
@@ -558,7 +563,7 @@ async function submit() {
             :title="saveLabel"
             :disabled="saving"
           >
-            <svg v-if="accountEditor" width="26" height="26" viewBox="0 0 24 24" aria-hidden="true">
+            <svg v-if="accountEditor || phoneSaving" width="26" height="26" viewBox="0 0 24 24" aria-hidden="true">
               <path d="m3.5 13 6 7.5L20.5 4" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"/>
             </svg>
             <Icon v-else name="check" />
@@ -592,8 +597,8 @@ async function submit() {
             :key="group.title"
             class="type-group"
           >
-            <h3>{{ group.title }}</h3>
-            <div class="editor-group">
+            <h3><button type="button" :aria-expanded="!collapsedTypes.has(group.title)" @click="toggleTypes(group.title)">{{ group.title }}</button></h3>
+            <div v-if="!collapsedTypes.has(group.title)" class="editor-group">
               <button
                 type="button"
                 class="type-row"
@@ -615,19 +620,25 @@ async function submit() {
                 <button v-if="canChangeBank" ref="bankButton" type="button" @click="changeBank">
                   <AccountBadge :account="accountBadge"/><span>{{ rawBank || '选择机构' }}</span>
                 </button>
-                <span v-else class="account-form-badge">
-                  <AccountBadge :account="accountBadge"/><span>{{ rawBank }}<small v-if="rawBank"> · 已锁定</small></span>
+                <span v-else-if="bankType || rawBank" class="account-form-badge" title="机构已锁定">
+                  <AccountBadge :account="accountBadge"/><span>{{ rawBank || '未设置机构' }}</span>
                 </span>
                 <button v-if="createAccount && !fixedLoanKind" type="button" @click="changingType = choosing = true">
-                  <span class="tail arrow">{{ subtype }}</span>
+                  <AccountBadge v-if="!bankType" :account="accountBadge"/>
+                  <span :class="bankType ? 'tail arrow' : 'preset-name'">{{ subtype }}</span>
                 </button>
-                <span v-else class="locked-tail" aria-label="账户类型">{{ editAccount ? accountType(seed) : subtype }}<small v-if="editAccount"> · 已锁定</small></span>
+                <span v-else class="locked-tail" aria-label="账户类型" title="账户类型已锁定">
+                  <AccountBadge v-if="!bankType && !rawBank" :account="accountBadge"/>
+                  <span>{{ editAccount ? accountType(seed) : subtype }}</span>
+                  <small v-if="editAccount" class="field-lock"><Icon name="lock" :size="13"/><span>已锁定</span></small>
+                </span>
               </div>
               <label><span>账户名称</span><input v-model="f.name" aria-label="名称" :placeholder="createAccount && debit && rawBank ? `如：${rawBank}储蓄卡 6688` : '请输入账户名称'" required pattern=".*\S.*" maxlength="120"></label>
               <button type="button" @click="openField('note', $event)">账户备注<span class="tail" :class="{ muted: !f.note }">{{ f.note || '点击填写备注（可不填）' }}</span></button>
+              <button v-if="scheduleProfile === 'loan'" type="button" @click="openField('principal', $event)">贷款金额<span class="tail arrow" :class="{muted: !creditAmount}">{{ creditAmount || '未设置' }}</span></button>
             </section>
             <CreditAccountFields v-if="scheduleProfile" :profile="scheduleProfile" :fields="displayFields" :amount="creditAmount"
-              @amount="openField(scheduleProfile === 'loan' ? 'principal' : 'limit', $event)">
+              @amount="openField('limit', $event)">
               <template #balance><AccountBalanceField :label="amountLabel" :value="amountValue" :archived="!!archived"
                 :blocked="editAccount && !canAdjust" @open="openField('amount', $event)" /></template>
             </CreditAccountFields>
@@ -635,12 +646,17 @@ async function submit() {
               <AccountBalanceField v-if="!scheduleProfile" :label="amountLabel" :value="amountValue" :archived="!!archived"
                 :blocked="editAccount && !canAdjust" @open="openField('amount', $event)" />
               <button v-if="createAccount" type="button" @click="openField('currency', $event)">账户币种<span class="tail arrow">{{ describe(f.currency).name }} ({{ f.currency }})</span></button>
-              <div v-else aria-label="账户币种">账户币种<span class="tail">{{ describe(f.currency).name }} ({{ f.currency }})<small> · 已锁定</small></span></div>
+              <div v-else aria-label="账户币种" title="账户币种已锁定">账户币种<span class="tail">{{ describe(f.currency).name }} ({{ f.currency }})<small class="field-lock"><Icon name="lock" :size="13"/><span>已锁定</span></small></span></div>
               <label>计入总资产<input type="checkbox" role="switch" v-model="f.included"></label>
             </section>
             <section v-if="canSelectForPosting"><label>记账时可被选择<input type="checkbox" role="switch" aria-label="记账时可被选择" :disabled="archived"
               :checked="!archived && displayFields.selectable !== false"
               @change="displayFields.selectable = ($event.target as HTMLInputElement).checked ? undefined : false"></label></section>
+            <!-- Opening/current debt is distinct from loan principal. Keep both editable. -->
+            <section v-if="scheduleProfile === 'loan'">
+              <AccountBalanceField :label="amountLabel" :value="amountValue" :archived="!!archived"
+                :blocked="editAccount && !canAdjust" @open="openField('amount', $event)" />
+            </section>
             <section v-if="assigned || liabilityIcon || showVisibility || createAccount && !debit">
               <label v-if="liabilityIcon">图标<select v-model="displayFields.icon" aria-label="图标">
                 <option :value="undefined">默认</option><option v-for="(label,key) in loanIcons" :key="key" :value="key">{{ label }}</option>
@@ -652,15 +668,15 @@ async function submit() {
             </section>
             <p v-if="error" role="alert">{{ error }}</p>
           </form>
-          <RuleAmountSheet v-if="activeSheet && activeSheet !== 'currency'" class="debit-field-sheet"
+          <RuleAmountSheet v-if="activeSheet && activeSheet !== 'currency'" class="debit-field-sheet account-amount"
             :class="{ 'debit-pointer-sheet': pointerSheet }" @keydown.capture="pointerSheet = false"
             :title="sheetLabel" :hint="activeSheet === 'amount' && editAccount
-              ? `输入调整后的${amountLabel}，保存账户后生效` : '保存账户后生效'"
+              ? `输入调整后的${amountLabel}，保存账户后生效` : '请输入金额'"
             :value="activeSheet === 'amount' ? amountValue : creditAmount" :digits="fractionDigits(f.currency)"
             :signed="activeSheet === 'amount'" :allow-zero="activeSheet !== 'principal'"
             :allow-empty="activeSheet !== 'amount'" :opening-balance="activeSheet === 'amount' && !editAccount"
             @confirm="confirmAmount" @close="closeSheet" />
-          <RuleCurrencySheet v-if="activeSheet === 'currency'"
+          <RuleCurrencySheet v-if="activeSheet === 'currency'" class="account-currency"
             :value="f.currency" :locked="false" :owner="owner" :validate="currencyError"
             @confirm="f.currency = $event" @close="closeSheet" />
           <dialog ref="fieldDialog" class="account-note-dialog" aria-label="账户备注" @close="trigger?.focus({preventScroll:true})">
@@ -676,18 +692,19 @@ async function submit() {
               <small>{{ seed.original.date }} {{ billClock(seed.original.time) }} · {{ seed.original.note }}</small>
               <small v-if="seed.original.postingLabels?.includes('自动')"><span class="posting-label">自动</span></small>
             </LedgerCategory>
-            <span>{{ fmt(-seed.original.expense) }} {{ f.currency }}
+            <span>{{ f.currency === 'CNY' && seed.original.expense > 0
+              ? '-¥' + fmt(seed.original.expense) : fmt(-seed.original.expense) + ' ' + f.currency }}
               <small>{{ seed.original.postings.length ? acct(seed.original.postings[0][0]) : '无账户' }}</small>
             </span>
           </section>
           <div class="refund-fields editor-group">
             <label>退款金额<input aria-label="金额" v-model="f.amount" type="number" min="0.01" step="0.01" inputmode="decimal" required :disabled="saving" /><AmountCalculator v-model="f.amount" :disabled="saving"/></label>
             <label>退款时间<input v-model="refundTime" type="datetime-local" :min="seed.original.date + 'T00:00'" required :disabled="saving" /></label>
-            <label>存入账户<select v-model="f.account" required :disabled="saving">
+            <label>入账账户<select v-model="f.account" required :disabled="saving">
               <option v-for="a in bookAccounts(f.book,true).filter(a => a.currency === f.currency)" :key="a.id" :value="a.id">{{ a.name }}</option>
             </select></label>
           </div>
-          <div class="refund-note editor-group"><label>退款备注<input v-model="f.note" :disabled="saving" /></label></div>
+          <div class="refund-note editor-group"><label>退款备注<input v-model="f.note" :disabled="saving" placeholder="请输入退款备注" /></label></div>
           <p v-if="error" role="alert">{{ error }}</p>
         </form>
         <form v-else id="ledger-editor-form" @submit.prevent="submit">
@@ -811,7 +828,12 @@ async function submit() {
 :global(html[data-theme="dark"]) .bank-section .editor-group { background:#1c1c1c; }
 :global(html[data-theme="dark"]) .bank-section { --line:#2b2b2b; }
 .phone-saving .editor-inner {padding-top:max(40px,env(safe-area-inset-top))}
-.phone-saving .editor-bar {margin-bottom:16px}
+.phone-saving .editor-bar {padding:0;margin:0 -2px 20px}
+.phone-saving .editor-bar .circle {width:44px;height:44px;border:1px solid light-dark(var(--line),#343434)}
+.phone-saving .editor-bar .circle:not(.confirm) {background:light-dark(var(--card),#191919)}
+.phone-saving .editor-bar .confirm {background:#008ffc;border-color:#28acff;color:white}
+.phone-saving .editor-bar h2 {font-weight:500}
+.saving-help::after {content:"";position:absolute;inset:-12px}
 
 .editor-page {
   position: fixed;
@@ -1053,45 +1075,116 @@ async function submit() {
   outline: 2px solid var(--blue, #55b0f9);
   outline-offset: -2px;
 }
-.refund-form { display:grid; gap:13px; padding-top:clamp(12px,5.4dvh,46px) }
-.refund-form .editor-group { margin:0 }
-.refund-source { min-height:84px; display:flex; align-items:center; gap:10px }
-.refund-source small { display:block; color:var(--muted); overflow-wrap:anywhere }
-.refund-source > span:last-child { text-align:right }
-.refund-form .refund-fields { margin-top:1px }
-.refund-fields > label { min-height:54px }
-.refund-form .refund-note > label { min-height:51px; padding-block:5px }
-</style>
-
-<style scoped>
-.saving-help { border-radius: 50%; background: var(--blue); color: white; font-size: 12px; width: 17px; height: 17px; min-height: 0; padding: 0; vertical-align: middle; }
-</style>
-
-<style scoped>
-.account-form-page {
-  -webkit-tap-highlight-color:transparent;
-  --page-fill: light-dark(var(--bg), #111);
-  background: var(--page-fill);
-  color: light-dark(var(--text), white);
-  height: 100dvh;
+.refund-form { display: grid; gap: 10px; }
+.refund-form .editor-group { margin: 0; }
+.refund-source { min-height: 87px; display: flex; align-items: start; gap: 10px; padding: 14px 18px; }
+.refund-source small { display: block; color: var(--muted); overflow-wrap: anywhere; margin-top: 3px; font-weight: 400; }
+.refund-source > span:last-child { text-align: right; max-width: 43%; overflow-wrap: anywhere; }
+.refund-source :deep(.grow) { font-size: 14px; font-weight: 600; }
+.refund-form .refund-fields > label, .refund-form .refund-note > label { min-height: 55px; padding-block: 5px; }
+.refund-form .refund-note input::placeholder { color: var(--muted); font-size: 14px; }
+.editor-page:has(.refund-form) .editor-bar { padding: max(14px, env(safe-area-inset-top)) 0 10px; }
+@media (max-width: 600px) {
+  .editor-page:has(.refund-form) .editor-bar .circle {
+    width: 44px;
+    height: 44px;
+    background: light-dark(var(--card), #202020);
+    border: 1px solid light-dark(var(--line), #3a3a3a);
+  }
+  .editor-page:has(.refund-form) .editor-bar .confirm {
+    background: #318bf9;
+    color: white;
+    border-color: #65acff;
+  }
+  .editor-page:has(.refund-form) .editor-bar svg { width: 26px; height: 26px; }
+  .editor-page:has(.refund-form) .editor-bar h2 { font-size: 16px; }
+  .refund-form .editor-group { border-radius: 26px; }
+  .refund-source .posting-label { font-size: 10px; color: var(--muted); border: none; padding: 2px 4px; }
+  .refund-form :is(.refund-fields, .refund-note) { padding: 0 0 0 20px; }
+  .refund-form :is(.refund-fields, .refund-note) > label { padding-right: 20px; gap: 4px; }
+  .refund-form .refund-fields label:first-child { padding-right: 4px; gap: 0; }
+  .refund-fields label :deep(.amount-calculator) {
+    background: transparent;
+    font-size: 0;
+    min-width: 32px;
+    padding: 0;
+  }
+  .refund-fields label :deep(.amount-calculator)::after {
+    content: "";
+    display: block;
+    width: 8px;
+    height: 8px;
+    border: solid var(--muted);
+    border-width: 2px 2px 0 0;
+    transform: rotate(45deg);
+  }
+  .refund-fields input[type=number]::-webkit-inner-spin-button { appearance: none; }
+  .refund-fields input[type=datetime-local]::-webkit-calendar-picker-indicator { opacity: .6; }
 }
-.account-form-page .editor-inner {padding-inline:max(16px,env(safe-area-inset-left)) max(16px,env(safe-area-inset-right))}
-.account-form-page .editor-bar {background:var(--page-fill);padding-block:max(7px,env(safe-area-inset-top)) 20px}
-.account-form-page .circle {width:44px;height:44px;background:light-dark(var(--cell),#2f2f2f)}
+</style>
+
+<style scoped>
+.saving-help { position:relative; border-radius: 50%; background: #3b73f7; color: var(--bg); font-size: 12px; width: 17px; height: 17px; min-height: 0; padding: 0; vertical-align: middle; }
+</style>
+
+<style scoped>
+.account-form-page,.type-picker {
+  -webkit-tap-highlight-color:transparent;
+  --page-fill:light-dark(var(--bg),#111);
+  --form-card:light-dark(var(--card),#1c1c1c);
+  --form-divider:light-dark(var(--line),#2b2b2b);
+  --inset-left:max(16px,env(safe-area-inset-left));
+  --inset-right:max(16px,env(safe-area-inset-right));
+  background:var(--page-fill);
+  color:light-dark(var(--text),white);
+  height:100dvh;
+  scroll-padding-block-start:calc(max(7px,env(safe-area-inset-top)) + 58px);
+}
+:is(.account-form-page,.type-picker) .editor-inner {padding-inline:var(--inset-left) var(--inset-right)}
+:is(.account-form-page,.type-picker) .editor-bar {
+  margin-inline:calc(-1 * var(--inset-left)) calc(-1 * var(--inset-right));
+  padding:max(7px,env(safe-area-inset-top)) var(--inset-right) 10px var(--inset-left);
+  background:var(--page-fill);
+}
+@supports (backdrop-filter:blur(10px)) {
+  :is(.account-form-page,.type-picker) .editor-bar {
+    background:color-mix(in srgb,var(--page-fill) 79%,transparent);
+    backdrop-filter:blur(10px);
+  }
+}
+:is(.account-form-page,.type-picker) .circle {width:44px;height:44px;background:light-dark(var(--cell),#2f2f2f)}
 .account-form-page .circle.confirm {background:#0391fe;color:white}
-.account-form {display:grid;gap:15px}
-.account-form :deep(section),.credit-form .account-basics > * {background:light-dark(var(--card),#1c1c1c);border-radius:26px;overflow:hidden;padding:0 0 0 20px;margin:0}
+:is(.account-form-page,.type-picker) .editor-bar h2 {font-weight:500}
+.type-picker .editor-bar > button:not(.circle) {background:none;color:var(--blue);font-size:15px}
+.type-picker .editor-inner {padding-bottom:max(10px,env(safe-area-inset-bottom))}
+.type-picker .type-group h3 {margin:0;color:inherit}
+.type-picker .type-group h3 button {
+  display:flex;align-items:center;justify-content:space-between;width:100%;height:52px;
+  padding:0 6px 0 0;background:none;font-size:15px;font-weight:500;
+}
+.type-picker .type-group .editor-group {margin:0;background:var(--form-card)}
+.type-picker .editor-group .type-row {border-color:var(--form-divider);scroll-margin-top:0;padding-right:18px;letter-spacing:-.2px}
+.type-picker .type-row::after,.type-picker h3 button::after,.account-form :deep(.arrow::after),.account-form .preset-name::after {
+  content:"";display:inline-block;flex:none;width:8px;height:8px;border:solid light-dark(#999,#666);
+  border-width:2px 2px 0 0;transform:rotate(45deg);
+}
+.type-picker h3 button[aria-expanded=true]::after {transform:rotate(135deg)}
+.account-form {display:grid;gap:15px;padding-top:10px;min-width:0;grid-template-columns:minmax(0,1fr)}
+/* Keep the posting switch clear of the bottom gesture area while scrolling. */
+.credit-form {padding-bottom:64px}
+.account-form :deep(section) {background:var(--form-card);border-radius:26px;overflow:hidden;padding:0 0 0 20px;margin:0}
 .account-form section:first-child {padding-bottom:1px}
 .account-form :deep(section > *) {
   box-sizing:border-box; display:flex;align-items:center;gap:10px;width:100%;height:55px;
   padding:0 18px 0 0;margin:0;background:transparent;border:0;border-radius:0;
   color:inherit;font:inherit;text-align:left;white-space:nowrap;
 }
-.account-form :deep(section > * + *) {border-top:1px solid light-dark(var(--line),#2b2b2b)}
+.account-form :deep(section > * + *) {box-shadow:0 -1px var(--form-divider)}
+@media (min-resolution:2dppx) {
+  .account-form :deep(section > * + *) {box-shadow:0 -.67px var(--form-divider)}
+  .type-picker .editor-group .type-row {border-width:.67px}
+}
 .account-form section > .account-form-identity {height:64px}
-.credit-form .account-basics {display:contents}
-.credit-form .account-basics > * {padding:0 18px 0 20px;border:0;border-radius:26px;background:light-dark(var(--card),#1c1c1c)}
-.credit-form .account-basics > .account-form-identity {padding-right:0}
 .account-form :deep(.tail),.account-form :deep(input:not([type])) {margin-left:auto;min-width:0;text-overflow:ellipsis;overflow:hidden;font-size:15px}
 .account-form :deep(.tail:not(.arrow)) {padding-right:2px}
 .account-form :deep(.muted),.account-form :deep(input::placeholder) {color:light-dark(var(--muted),#4e4e4e);opacity:1}
@@ -1103,28 +1196,40 @@ async function submit() {
 .account-form :deep(button:has(.arrow)) {padding-right:16px}
 .account-form :deep(.tail.muted),.account-form :deep(input::placeholder) {font-size:14px}
 .account-form :deep(input:not([type]):focus) {font-size:16px}
-.account-form :deep(.arrow::after) {content:"";display:inline-block;width:8px;height:8px;border:solid #666;border-width:2px 2px 0 0;transform:rotate(45deg);margin:0 1px 1px 4px}
-.account-form-page h2 {font-weight:500}
+.account-form :deep(.arrow::after) {margin:0 1px 1px 4px}
 .account-form .account-form-identity {padding:0;gap:0}
 .account-form-identity > * {display:flex;align-items:center;height:100%;gap:10px;border:0;border-radius:0;padding:0;background:transparent;color:inherit;font:inherit}
 .account-form-identity > :first-child {flex:1;min-width:0}
-.account-form-identity > :last-child {padding-inline:8px 16px}
+.account-form-identity > :last-child {padding-right:16px}
+.account-form-identity > * + :last-child {padding-left:8px;font-size:15px}
 .account-form-identity > :first-child > span:nth-child(2) {min-width:0;overflow:hidden;text-overflow:ellipsis}
+.account-form-identity .preset-name {display:flex;flex:1;align-items:center;justify-content:space-between;padding-right:2px}
 .account-form .locked-tail {flex-shrink:0}
-.account-form small {font-size:11px;color:var(--muted)}
+.account-form .field-lock {display:inline-flex;color:var(--muted);margin-left:4px;vertical-align:middle}
+.account-form .field-lock span {position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+.account-form .locked-tail:only-child .field-lock {margin-left:auto}
+.account-form-identity > * + .locked-tail {gap:0}
 .account-form-identity .tail {flex-shrink:0}
-.account-form :deep(:is(select,input[type=number],input[type=date],input[type=time])) {margin-left:auto;min-width:0;max-width:65%}
+.account-form :deep(:is(select,input[type=number],input[type=date],input[type=time])) {
+  margin:0 0 0 auto;min-width:0;max-width:62%;padding:0;background:transparent;
+  border:0;color:inherit;font-size:15px;text-align:right;text-align-last:right;
+}
+.account-form :deep(option) {background:var(--form-card)}
 .account-form :deep(input[type=checkbox]:disabled) {opacity:.5}
 .account-form [role=alert] {margin:0;color:var(--coral);white-space:normal}
 .account-form :deep(input[type=checkbox]) {appearance:none;position:relative;flex:none;margin:0 0 0 auto;padding:0;width:63px;height:28px;border:none;border-radius:20px;background:#666}
 .account-form :deep(input[type=checkbox]:checked) {background:#2fd058}
 .account-form :deep(input[type=checkbox]::after) {content:"";position:absolute;top:2px;left:2px;width:36px;height:24px;background:white;border-radius:16px}
 .account-form :deep(input[type=checkbox]:checked::after) {left:25px}
-.credit-form :deep(:is(select,input[type=number],input[type=date],input[type=time])) {
-  background:transparent;border:0;color:inherit;font:inherit;text-align:right;
-}
 .credit-form :deep(.long-setting) {white-space:normal}
-.credit-form :deep(.account-field-note) {height:auto;min-height:38px;color:var(--muted);font-size:.8rem;white-space:normal}
+.account-editor :deep(dialog.account-currency) {padding-bottom:0}
+.account-editor :deep(.account-currency .currency-list) {padding-bottom:max(16px,env(safe-area-inset-bottom))}
+.account-editor :deep(.account-currency .currency-list button[aria-pressed="true"]) {background:transparent}
+.account-editor :deep(.account-currency .currency-list button) {font-size:15px;border-color:var(--form-divider)}
+.account-editor :deep(.account-currency p:not([role])) {font-size:12px}
+.account-editor :deep(.account-currency .currency-list small) {font-size:12px}
+.account-editor :deep(.account-currency .currency-list .quote) {font-size:14px}
+.account-editor :deep(.account-currency::backdrop),:global(dialog.amount-sheet.account-amount::backdrop) {background:rgb(0 0 0 / 30%)}
 .account-note-dialog {max-width:min(90vw,360px);border:none;border-radius:18px;background:var(--card);color:inherit;padding:20px}
 .account-note-dialog label {display:grid;gap:8px;margin-bottom:12px}
 .account-note-dialog :is(input,select,textarea) {font:inherit;width:100%;min-width:0}

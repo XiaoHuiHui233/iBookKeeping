@@ -131,14 +131,14 @@ const originalLoan = (a: Row) => {
 }
 .hidden-group-name { min-width: 0; }
 
-.hidden-asset-group-toggle > svg { flex: none; margin-inline-start: auto; color: light-dark(#6b6d74, #a7a7a7); }
+.hidden-asset-group-toggle > svg { flex: none; margin-inline-start: auto; color: light-dark(#6b6d74, #929292); }
 .hidden-asset-group-toggle[aria-expanded="false"] > svg { transform: rotate(-90deg); }
 .hidden-asset-group-toggle .asset-group-total {
   margin-inline-start: auto;
   text-align: end;
-  color: light-dark(#555760, #b8b8ba);
-  font-size: 13px;
-  font-weight: 500;
+  color: light-dark(#555760, #919191);
+  font-size: 12px;
+  font-weight: 400;
   overflow-wrap: anywhere;
 }
 .hidden-asset-group-toggle .asset-group-total + svg { margin-inline-start: 0; }
@@ -147,17 +147,17 @@ const originalLoan = (a: Row) => {
   padding: 0;
   list-style: none;
   background: var(--card);
-  border-radius: 20px;
+  border-radius: 24px;
   overflow: hidden;
 }
 .hidden-asset-row {
   position: relative;
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, max-content);
-  align-items: start;
-  gap: 12px;
+  align-items: center;
+  gap: 6px;
   min-height: 65px;
-  padding: 14px 14px 11px 20px;
+  padding: 12px 18px 12px 20px;
 }
 
 .hidden-asset-swipe + .hidden-asset-swipe .hidden-asset-row::before {
@@ -184,8 +184,8 @@ const originalLoan = (a: Row) => {
   font-variant-numeric: tabular-nums;
 }
 .hidden-asset-figures:has(.hidden-asset-secondary) { align-content: start; }
-.hidden-asset-figures .asset-row-balance { font-size: 16px; line-height: 20px; font-weight: 550; }
-.hidden-asset-secondary { color: light-dark(#62646b, #a7a7a7); font-size: 11px; line-height: 16px; }
+.hidden-asset-figures .asset-row-balance { font-size: 15px; line-height: 20px; font-weight: 400; }
+.hidden-asset-secondary { color: light-dark(#62646b, #929292); font-size: 11.5px; line-height: 16px; }
 @media (max-width: 360px) {
   .hidden-asset-row { padding-inline: 12px; gap: 8px; }
   .hidden-asset-swipe + .hidden-asset-swipe .hidden-asset-row::before { inset-inline-start: 12px; }

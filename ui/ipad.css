@@ -10,19 +10,6 @@
   --coral: #c24b43;
   --mint: #21865e;
 }
-[data-theme="light"] .tabs.bottom-tabs {
-  background: #fffffff2;
-  border-color: var(--line);
-}
-[data-theme="light"] .bottom-tabs button {
-  color: var(--text);
-}
-[data-theme="light"] .bottom-tabs button.active {
-  color: var(--blue);
-}
-[data-theme="light"] .tab-track i {
-  background: #e6effa;
-}
 [data-theme="light"] .popover {
   background: var(--card);
   border-color: var(--line);
@@ -32,43 +19,67 @@
 }
 @media (min-width: 960px) and (orientation: landscape) {
   :root {
-    --rail: 6.7vw;
-    --gutter: clamp(12px, 1.35vw, 24px);
+    --rail: 80px;
+    --gutter: clamp(14px, 1.6vw, 24px);
   }
   .ipad-rail {
     position: fixed;
     inset: 0 auto 0 0;
     width: var(--rail);
     background: var(--card);
-    border-right: 1px solid var(--line);
     display: flex;
     align-items: center;
     flex-direction: column;
-    gap: 10px;
-    padding: 16px 6px;
+    gap: clamp(6px, 8dvh - 35px, 31px);
+    padding: max(env(safe-area-inset-top), clamp(16px, 16dvh - 67px, 66px)) 0
+      max(8px, calc(env(safe-area-inset-bottom) - 10px));
+    overflow-y: auto;
+    scrollbar-width: none;
     z-index: 5;
   }
   .ipad-rail button {
     background: transparent;
     display: grid;
+    place-content: center;
     justify-items: center;
+    flex: none;
     gap: 4px;
-    width: 100%;
-    padding: 10px 0;
-    color: var(--muted);
-    font-size: 13px;
+    width: 50px;
+    height: 56px;
+    border-radius: 15px;
+    padding: 0;
+    color: light-dark(#808080, var(--muted));
+    font-size: 12px;
+    line-height: 15px;
+    -webkit-tap-highlight-color: transparent;
   }
   .ipad-rail button[aria-current] {
     color: var(--blue);
-    background: color-mix(in srgb, var(--blue) 10%, transparent);
+    background: light-dark(#f6f6f6, var(--cell));
   }
   .ipad-rail .avatar {
-    width: 42px;
-    height: 42px;
+    height: 50px;
     background: var(--cell);
     border-radius: 50%;
-    margin-bottom: 22px;
+    margin-bottom: clamp(0px, 12dvh - 69px, 30px);
     overflow: hidden;
+    place-content: stretch;
+    place-items: center;
+  }
+  .ipad-rail .rail-actions {
+    margin-top: auto;
+    min-height: 88px;
+  }
+  .ipad-rail .rail-actions button {
+    height: 44px;
+    color: light-dark(#999, var(--muted));
+  }
+  .ipad-rail .rail-actions [data-menu-trigger] svg {
+    background: light-dark(#aaa, var(--muted));
+    color: var(--card);
+    border-radius: 50%;
+    width: 18px;
+    height: 18px;
   }
   .ipad-rail .avatar img {
     width: 100%;
@@ -171,9 +182,6 @@
   .metric-cards article:first-child strong {
     color: var(--coral);
   }
-  .day-pane {
-    padding-bottom: 80px;
-  }
   .week-strip,
   .week-nav {
     display: flex;
@@ -198,6 +206,7 @@
   }
   .ipad-fab {
     position: fixed;
+    z-index: 2;
     right: 32px;
     bottom: 30px;
     width: 54px;
@@ -252,8 +261,7 @@
     margin-top: 8px;
   }
   .week-strip [aria-pressed="true"],
-  .week-nav button,
-  .ipad-rail button {
+  .week-nav button {
     transition: background-color 0.12s;
   }
   .day-pane .period {
@@ -273,13 +281,7 @@
 .account-flow .row b { text-align: end }
 
 @media (min-width: 960px) and (orientation: landscape) {
-  :root { --rail:clamp(72px,6.76vw,105px); --gutter:clamp(14px,1.55vw,24px) }
   :root[data-theme="light"] { --bg:#f4f4f4; --cell:#f8f8f8; --blue:#008aff; --text:#191919 }
-  .ipad-rail {padding-top:18vh;gap:clamp(13px,3.8vh,41px)}
-  .ipad-rail .avatar {position:absolute;top:7vh;margin:0}
-  .ipad-rail button:not(.avatar) {width:66px;height:72px;border-radius:17px;font-size:16px}
-  .ipad-rail button svg {width:28px;height:28px}
-  .ipad-rail button[aria-current] {background:var(--cell)}
   main.page {padding-top:106px}
   .page > .topline {height:92px;padding-top:42px}
   .page .popover {top:90px}
@@ -292,6 +294,7 @@
   .choose-empty {background:transparent;font-size:24px;font-weight:600;color:var(--muted);opacity:.52}
   .ledger-panes {grid-template-columns:minmax(0,2fr) minmax(0,1fr);margin:0;height:calc(100dvh - 106px);gap:14px}
   .ledger-panes > .ipad-pane {padding:0;border:0}
+  .ledger-panes > .day-pane {padding-bottom:calc(96px + env(safe-area-inset-bottom))}
   .metric-cards {gap:12px}
   .metric-cards article {min-height:184px;border-radius:24px}
   .metric-cards article small:first-child,.metric-cards article svg {color:var(--caption)}
@@ -305,7 +308,7 @@
   .day-pane .week-strip {display:grid;grid-template-columns:repeat(7,minmax(0,1fr));height:450px;align-items:stretch}
   .week-strip button {color:var(--text);background:var(--cell)}
   .ipad-fab {background:#ffbc00;color:white;width:80px;height:80px;bottom:5.5vh;right:26px}
-  .ipad-fab svg {width:36px;height:36px}
+  .ipad-fab svg {width:28px;height:28px;stroke-width:3.8}
   .reports {position:relative}
   .page .reports .controls {background:var(--card);border-radius:22px;margin:0 0 14px;height:66px;padding:0 20px}
   .page .reports > .period {position:absolute;top:0;height:66px;left:32%;right:32%;margin:0;justify-content:space-around}
@@ -341,8 +344,6 @@
   .category-legend,.category-tabs {display:flex;justify-content:center;gap:10px;margin:12px auto;flex-wrap:wrap}
   .category-legend span::before {content:"";display:inline-block;background:var(--rank);width:9px;height:9px;border-radius:50%;margin-right:4px}
   .page .category-tabs {width:max-content}
-  .ipad-rail {padding-top:21.3vh}
-  .ipad-rail button svg {stroke-width:2.4}
   .page .topline > .round,.savings .topline .tools > .round:not(.avatar) {background:var(--blue);color:white;width:29px;height:29px;min-height:29px}
   .savings .topline .tools {margin-left:0}
   .savings .ipad-pane:first-child {position:relative}
@@ -381,15 +382,12 @@
   .page .topline .tools > button:not(.round) {border:1px solid var(--line);border-radius:12px}
 }
 @media (min-width:960px) and (orientation:landscape) {
-  .ipad-rail .rail-actions {margin-top:auto}
-  .ipad-rail .rail-actions button {height:44px;font-size:28px;padding:4px}
   .month-picker {position:relative;font-size:19px;color:var(--text)}
   .month-picker input {position:absolute;inset:0;width:100%;height:100%;cursor:pointer;opacity:0}
   .month-picker:focus-within {outline:2px solid var(--blue)}
   .month-picker input::-webkit-calendar-picker-indicator {position:absolute;inset:0;width:100%;height:100%;cursor:pointer}
 }
 @media (min-width:960px) and (orientation:landscape) {
-  .ipad-rail button:nth-child(n+3):nth-child(-n+6) svg {fill:currentColor;fill-rule:evenodd;stroke-width:.6}
   .page .report-column h2::before {content:none}
   .report-column h2 svg {width:21px;height:21px;border-radius:6px;color:white;background:#ffce32;padding:3px;margin-right:8px}
   .metric-cards article {position:relative}
@@ -445,17 +443,27 @@
 }
 
 @media (min-width: 960px) and (orientation: landscape) {
-  #app:has(> .home-page) {
-    --rail: clamp(72px, 7vw, 105px);
-    --gutter: clamp(14px, 1.34vw, 24px);
-  }
-  main.page.home-page {
+  main.page:is(.home-page, .settings, .rules) {
     --home-header: max(72px, calc(env(safe-area-inset-top) + 48px));
     padding-top: calc(var(--home-header) + 13px);
+    padding-bottom: 0;
   }
-  .home-page > .topline { height: var(--home-header); padding-top: env(safe-area-inset-top); }
-  .home-page > .ipad-split:not(.ledger-panes) { height: calc(100dvh - var(--home-header)); }
-  .home-page .ledger-panes { height: calc(100dvh - var(--home-header) - 13px); }
+  /* Keep the sticky phone rules header out of the tablet pane flow. */
+  .page:is(.home-page, .settings, .rules) > .topline {
+    position: fixed;
+    height: var(--home-header);
+    padding-top: env(safe-area-inset-top);
+  }
+  .page:is(.home-page, .settings, .rules) > .ipad-split:not(.ledger-panes) {
+    height: calc(100dvh - var(--home-header));
+    margin-top: -13px;
+  }
+  .home-page .ledger-panes {
+    height: calc(100dvh - var(--home-header) - 13px);
+    grid-template-columns: minmax(0, 1fr) minmax(0, calc((100% - 22px) / 3));
+    gap: 11px;
+  }
+  .ledger-panes .home-report .report-columns { gap: 11px; }
   .home-page.savings .methods { gap: 11px 16px; }
   .home-page.savings .methods button { min-height: 52px; padding: 6px 12px; font-size: 17px; }
   .home-page.assets .hero { min-height: 120px; padding: 12px 16px; }

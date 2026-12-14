@@ -2,9 +2,10 @@
 import { monthAnchor } from "./ledgerRange";
 import { billClock, timePrefs } from "./store";
 import { billVisible } from "./assetPreferences";
-import { catalog as tagCatalog, sections as tagSections, tagColor } from "./tagCatalog";
+import { catalog as tagCatalog, sections as tagSections } from "./tagCatalog";
 import { eventsInReport, metricTotal, reportMetrics, claimLabels, flowLabels } from "./reportMetrics";
 import {catalog, categoryLabel, categoryOperation, type Category} from "./categoryCatalog";
+import AccountBadge from "./AccountBadge.vue";
 import SystemSymbol from "./SystemSymbol.vue";
 import { prefs as devicePrefs } from "./deviceAppearance";
 import CategorySymbol from "./CategorySymbol.vue";
@@ -34,6 +35,7 @@ const date = ref(month.value === today().slice(0,7) && today() >= selectedAnchor
   metric = ref("expense"),
   stock = ref("net"),
   selected = ref(""),
+  assetDate = ref(""),
   share = ref(false),
   color = ref(true),
   convert = ref(false);
@@ -49,6 +51,11 @@ const labels: Record<string, string> = {
   tags: "任一标签",
 };
 watch(book, value => { filters.value = {...filters.value, books:value ? [value] : []}; });
+const hasFilters = computed(() => {
+  const { tags, accounts, books } = filters.value;
+  const changedBooks = books.length ? books.length !== 1 || books[0] !== book.value : selectableBooks.value.length > 1;
+  return tags.length > 0 || accounts.length > 0 || changedBooks;
+});
 const range = ref({start: date.value, end: date.value});
 const rangeDraft = ref({...range.value});
 const rangeError = ref("");
@@ -100,6 +107,8 @@ watch(
         r.value = data;
         if (selected.value < data.start || selected.value > data.end)
           selected.value = data.start;
+        if (assetDate.value < data.start || assetDate.value > data.end)
+          assetDate.value = today() >= data.start && today() <= data.end ? today() : data.end;
       }
     } catch (e) {
       if (id === version) error.value = String(e);
@@ -125,6 +134,23 @@ const metricRows = computed(() => reportMetrics(scopedEvents.value, s.claims));
 const moneyFormat = computed(() => new Intl.NumberFormat("zh-CN", {style:"currency",currency:currency.value}));
 const fmt = (n: number) => formatAmount(n, currency.value);
 const money = (cents: number | null) => cents === null ? "—" : moneyFormat.value.format(cents / 100);
+const formatReport = (n: number) => tablet.value ? fmt(n) : money(n);
+const periodTitle = computed(() => {
+  const {start, end} = r.value!;
+  const [year, month, day] = start.split("-").map(Number);
+  if (period.value === "month" && day === 1) return `${year}年${month}月`;
+  if (period.value === "year") return `${year}年`;
+  const [y, m, d] = end.split("-").map(Number);
+  return `${year}年${month}月${day}日 ~ ${y !== year ? y + "年" : ""}${m !== month || y !== year ? m + "月" : ""}${d}日`;
+});
+function shortDate(date: string) {
+  return date ? `${Number(date.slice(5,7))}月${Number(date.slice(8))}日` : "—";
+}
+function dayLabel(date: string) {
+  return period.value === "week" ? "周" + "日一二三四五六"[new Date(date + "T00:00:00Z").getUTCDay()] : date.slice(5);
+}
+const tableDays = computed(() => tablet.value ? detailDays.value : [...detailDays.value].reverse());
+const expand = ref({ balance: false, claims: true, flow: false, exchange: false });
 const drill = ref<HTMLDialogElement>();
 const drillLabel = ref("");
 function showRows(label: string) {
@@ -179,18 +205,51 @@ function scopedRanks(report?: Row) {
 }
 const rankRows = computed(() => scopedRanks(r.value));
 const previousRows = computed(() => scopedRanks(previous.value));
+const rankChange = (name: string, amount: number) => amount - (previousRows.value.get(name)?.amount ?? 0);
+const changeFlow = (delta: number) => delta > 0 ? "expense" : delta < 0 ? "income" : undefined;
 const rankLabel = (id: string) => rankRows.value.get(id)?.label;
 const ranks = computed(() => [...rankRows.value]
   .map(([id, rank]): [string, number] => [id, rank.amount])
   .sort((a, b) => b[1] - a[1]));
-function pick(e: MouseEvent) {
+const parentPaths = computed(() => {
+  const parents = new Set<string>();
+  for (const b of s.books) {
+    for (const row of Object.values(catalog(b.id, categoryMetric.value))) {
+      if (row.parent) parents.add(JSON.stringify([b.id, categoryMetric.value, row.parent]));
+    }
+  }
+  return parents;
+});
+const categoryCounts = computed(() => {
+  const counts = new Map<string, number>();
+  for (const event of scopedEvents.value) {
+    if (!event[categoryMetric.value]) continue;
+    const transfer = categoryMetric.value === "expense" && ["transfer", "repayment", "principal"].includes(event.kind);
+    const op = transfer ? "" : event.kind === "income" ? "income" : "expense";
+    const paths = transfer ? [event.fee && "手续费", event.interest && "房贷利息"] : [event.categoryPath || event.category || "其他"];
+    for (const path of paths.filter(Boolean)) {
+      const row = catalog(event.book, op)[path];
+      const key = hierarchy.value === "root" ? row?.parent || path.split("/")[0] : path;
+      const id = JSON.stringify([event.book, op, key]);
+      counts.set(id, (counts.get(id) || 0) + 1);
+    }
+  }
+  return counts;
+});
+function pick(e: MouseEvent, assets: boolean) {
   const el = e.currentTarget as SVGSVGElement,
     rect = el.getBoundingClientRect();
-  const i = Math.round(
-    ((e.clientX - rect.left) / rect.width) * (r.value!.days.length - 1),
-  );
-  selected.value =
-    r.value!.days[Math.max(0, Math.min(i, r.value!.days.length - 1))].date;
+  const fraction = (e.clientX - rect.left) / rect.width;
+  const n = r.value!.days.length;
+  if (!n) return;
+  const line = assets || lineChart.value;
+  const i = line ? Math.round(fraction * (n - 1)) : Math.floor(fraction * n);
+  const selection = assets && !tablet.value ? assetDate : selected;
+  // In dense year views a CSS pixel may span multiple days. Click coordinates
+  // can be rounded or truncated, so prefer the labeled day within that pixel.
+  const tick = !tablet.value && n > rect.width && axisTicks.value.find(t =>
+    Math.abs((line ? t.x : t.barX) - fraction) * rect.width < 1);
+  selection.value = tick ? tick.date : r.value!.days[Math.max(0, Math.min(i, n - 1))].date;
 }
 const colors = ["#e27673", "#eead68", "#679fce", "#8ebeaa", "#a494c9"];
 const segmentColors = computed(() => new Map(
@@ -227,6 +286,9 @@ const ring = computed(() => {
         ")"
     : "var(--cell, #232323)";
 });
+function lineX(index: number, length: number) {
+  return length === 1 ? 0.5 : index / (length - 1);
+}
 function chartPath(key: string) {
   const values: (number | null)[] = r.value!.days.map((d: Row) => d[key]);
   const numbers = values.filter((n): n is number => n !== null);
@@ -237,18 +299,18 @@ function chartPath(key: string) {
       n === null
         ? ""
         : (i === 0 || values[i - 1] === null ? "M" : "L") +
-          (i * 300) / Math.max(1, values.length - 1) +
+          lineX(i, values.length) * 300 +
           "," +
           (70 - (65 * (n - min)) / (max - min)),
     )
     .join(" ");
 }
-function selectedValue(key: string) {
-  const day = r.value?.days.find((d: Row) => d.date === selected.value);
+function selectedValue(key: string, date = selected.value) {
+  const day = r.value?.days.find((d: Row) => d.date === date);
   if (!day) return "—";
   return day[key] === null
     ? "缺少 " + day.missing.join("、") + " 汇率"
-    : fmt(day[key]);
+    : formatReport(day[key]);
 }
 function scopeNames(k: string) {
   const ids = r.value!.scope[k];
@@ -261,6 +323,7 @@ function scopeNames(k: string) {
 }
 const dialog = ref<HTMLDialogElement>();
 function openSheet(kind: "filters" | "share") {
+  collapsed.value.clear();
   share.value = kind === "share";
   draft.value =
     kind === "filters" ? JSON.parse(JSON.stringify(filters.value)) : null;
@@ -273,23 +336,34 @@ function applyFilters() {
   if (draft.value) filters.value = draft.value;
   closeSheet();
 }
-const filterTags = computed(() => {
+const collapsed = ref(new Set<string>());
+function toggleSection(key: string) {
+  if (collapsed.value.has(key)) collapsed.value.delete(key);
+  else collapsed.value.add(key);
+}
+const tagGroups = computed(() => {
   const books = draft.value?.books || [];
-  const tags = new Map<string,string>();
+  const seen = new Set<string>();
+  const groups = new Map<string, string[]>();
   for (const b of s.books) {
     if (books.length && !books.includes(b.id)) continue;
     for (const group of tagSections(tagCatalog(b.id),draft.value?.tags)) {
-      for (const tag of group.tags) if (!tags.has(tag.name)) tags.set(tag.name,tagColor(tag));
+      for (const tag of group.tags) {
+        if (seen.has(tag.name)) continue;
+        seen.add(tag.name);
+        if (!groups.has(group.name)) groups.set(group.name, []);
+        groups.get(group.name)!.push(tag.name);
+      }
     }
   }
-  return tags;
+  return groups;
 });
 function choices(k: string) {
   if (k==="accounts") {
     const books=draft.value?.books ?? [];
     return s.accounts.filter(a=>!a.placeholder && (a.assetBook==null || !books.length || books.includes(a.assetBook)));
   }
-  return k === "tags" ? Array.from(filterTags.value.keys(),name=>({id:name,name})) : k === "books" ? selectableBooks.value : s.accounts;
+  return selectableBooks.value;
 }
 const bars = computed(() => {
   const values: number[] = (r.value?.days || []).map(
@@ -306,18 +380,60 @@ const bars = computed(() => {
     height: Math.abs(v) * scale,
   }));
 });
+// A bar occupies a full day slot; lines run from the first to the last day.
+const axisTicks = computed(() => {
+  const days: Row[] = r.value?.days || [];
+  // Short custom ranges can round neighboring labels onto consecutive days.
+  // Leave at least 1/7 of the line width between them on narrow screens.
+  const intervals = days.length - 1;
+  const stride = period.value === "custom" ? Math.max(1, Math.ceil(intervals / 7)) : 1;
+  const count = Math.min(7, 1 + Math.floor(intervals / stride));
+  return Array.from({ length: count }, (_, i) => {
+    const index = Math.round(i * intervals / Math.max(1, count - 1));
+    const date = days[index].date;
+    return { date, label: dayLabel(date), x: lineX(index, days.length), barX: (index + 0.5) / days.length };
+  });
+});
+const average = computed(() => {
+  const days: Row[] = r.value?.days || [];
+  const values = days.map(d => d[metric.value]);
+  const value = values.reduce((a, b) => a + b, 0) / (days.length || 1);
+  const lo = Math.min(0, ...values), hi = Math.max(0, ...values);
+  return { value, y: 5 + 62 * (hi - value) / (hi - lo || 1) };
+});
+const assetSeries = computed(() => {
+  const days: Row[] = r.value?.days || [];
+  const values: number[] = days.map(d => d[stock.value]).filter(Number.isFinite);
+  if (!values.length) return { path: "", ticks: [], point: undefined };
+  const hi = Math.max(...values), lo = Math.min(...values);
+  const spread = hi - lo || Math.max(100, Math.abs(hi) / 50);
+  const y = (value:number) => 40 + ((hi + lo) / 2 - value) / spread * 52;
+  const ticks = [lo, (hi + lo) / 2, hi].filter((v,i,arr) => i === arr.indexOf(v))
+    .map(value => ({ y: y(value), label: Math.abs(value) >= 1e6 ? (value / 1e6).toFixed(2) + "w" : fmt(value) }));
+  const points = days.map((d, i) => Number.isFinite(d[stock.value])
+    ? { x: lineX(i, days.length) * 300, y: y(d[stock.value]), date: d.date } : null);
+  // Start a fresh subpath after each missing quote, never bridge unknown balances.
+  const path = points.map((pt, i) => {
+    if (!pt) return "";
+    const prev = points[i - 1];
+    if (!prev) return `M${pt.x},${pt.y}`;
+    const mid = (prev.x + pt.x) / 2;
+    return `C${mid},${prev.y} ${mid},${pt.y} ${pt.x},${pt.y}`;
+  }).join(" ");
+  return { path, ticks, point: points.find(pt => pt?.date === assetDate.value) };
+});
 const area = computed(() =>
-  chartPath(stock.value)
+  (tablet.value ? chartPath(stock.value) : assetSeries.value.path)
     .split(/(?=M)/)
     .map((segment) => {
-      const points = Array.from(segment.matchAll(/[ML]([\d.]+),/g));
+      const points = Array.from(segment.matchAll(/(?:[ML]| )([\d.]+),/g));
       return points.length
         ? segment +
             " L" +
             points[points.length - 1][1] +
-            ",75 L" +
+            (tablet.value ? ",75 L" : ",80 L") +
             points[0][1] +
-            ",75 Z"
+            (tablet.value ? ",75 Z" : ",80 Z")
         : "";
     })
     .join(" "),
@@ -340,11 +456,8 @@ const area = computed(() =>
       </div>
       <Teleport defer to="#report-header-filter" :disabled="tablet">
         <button class="filter" @click="openSheet('filters')">
-          <Icon name="filter" :size="17" />
-          筛选<span
-            v-if="Object.values(filters).some((a) => a.length)"
-            class="indicator"
-          ></span>
+          <Icon v-if="tablet" name="filter" :size="17" />
+          筛选<span v-if="hasFilters" class="indicator"></span>
         </button>
       </Teleport>
     </div>
@@ -357,10 +470,10 @@ const area = computed(() =>
       <div v-if="!home" class="period">
         
         <button v-if="period!=='custom'" aria-label="上期" @click="move(-1)">
-          <Icon name="back" :size="16" /></button
-        ><b>{{ tablet && period==="month" ? r.start.slice(0,4)+"年"+Number(r.start.slice(5,7))+"月" : r.start+" 至 "+r.end }}</b
+          <Icon v-if="tablet" name="back" :size="16" /><svg v-else viewBox="0 0 24 24"><path d="M17 12H7m4-4-4 4 4 4"/></svg></button
+        ><b>{{ tablet && period==="month" ? r.start.slice(0,4)+"年"+Number(r.start.slice(5,7))+"月" : tablet ? r.start+" 至 "+r.end : periodTitle }}</b
         ><button v-if="period!=='custom'" aria-label="下期" @click="move(1)">
-          <Icon name="back" style="transform: rotate(180deg)" :size="16" />
+          <Icon v-if="tablet" name="back" style="transform: rotate(180deg)" :size="16" /><svg v-else viewBox="0 0 24 24"><path d="M7 12h10m-4-4 4 4-4 4"/></svg>
         </button>
       </div>
       <p v-if="!home && !visibleCharts.length">所有图表已隐藏，可在统计设置中开启。</p>
@@ -368,7 +481,10 @@ const area = computed(() =>
       <template v-for="chart in column" :key="chart">
       <template v-if="chart==='balance'">
         <section class="report-summary">
-          <h2><Icon name="coins"/>收支统计</h2>
+          <div class="heading">
+            <h2><Icon name="coins"/>收支统计</h2>
+            <button v-if="!tablet" aria-label="更多收支指标" :aria-expanded="expand.balance" @click="expand.balance=!expand.balance"><Icon :name="expand.balance?'down':'right'" :size="16"/></button>
+          </div>
           <div v-if="tablet" class="details">
             <div v-for="[label,value] in [['支出',r.expense],['收入',r.income],['结余',r.income-r.expense],['日均支出',r.expense/r.days.length],['退款',r.components.refund],['退款收入',r.components.refundIncome],['优惠',r.components.discount],['手续费',r.components.fee]]" :key="label">
               <span>{{ label }}</span>
@@ -377,20 +493,16 @@ const area = computed(() =>
           </div>
           <div v-else class="details totals metric-grid">
             <article v-for="key in ['expense', 'income']" :key="key" :class="key">
-              <span>{{ labels[key] }} · {{ currency }}</span>
-              <strong>{{ fmt(r[key]) }}</strong>
+              <span>{{ labels[key] }}</span>
+              <strong>{{ money(r[key]) }}</strong>
             </article>
             <div v-for="[name, n] in [
-              ['期间结余', r.income - r.expense],
-              ['上期支出', r.previousExpense],
-              ['支出变化', r.expense - r.previousExpense],
-              ['优惠', r.components.discount],
-              ['手续费', r.components.fee],
-              ['退款冲减', r.components.refund],
-              ['退款收入', r.components.refundIncome],
-              ['报销实际到账', r.receipts],
+              ['结余', r.income - r.expense], ['日均支出', r.expense / (r.days.length || 1)],
+              ['退款', r.components.refund], ['退款收入', r.components.refundIncome],
+              ['优惠', r.components.discount], ['手续费', r.components.fee],
+              ...(expand.balance ? [['上期支出', r.previousExpense], ['支出变化', r.expense - r.previousExpense], ['报销实际到账', r.receipts]] : []),
             ]" :key="name">
-              <span>{{ name }}</span><b>{{ fmt(n) }}</b>
+              <span>{{ name }}</span><b>{{ money(n) }}</b>
             </div>
           </div>
         </section>
@@ -398,8 +510,8 @@ const area = computed(() =>
       </template>
       <section v-if="chart==='category'">
         <div class="heading">
-          <h2><Icon v-if="tablet" name="pie"/>{{ tablet ? labels[categoryMetric]+"分类详情" : "分类详情" }}</h2>
-          <button v-if="tablet && categoryMetric==='expense'" :aria-pressed="compareRanks" @click="compareRanks=!compareRanks">{{ compareRanks ? "隐藏环比金额" : "显示环比金额" }} ⇄</button>
+          <h2><Icon name="pie"/>{{ labels[categoryMetric] }}分类详情</h2>
+          <button v-if="categoryMetric==='expense'" :aria-pressed="compareRanks" @click="compareRanks=!compareRanks">{{ compareRanks ? "隐藏环比金额" : "显示环比金额" }} ⇄</button>
           <select v-model="hierarchy" aria-label="分类层级">
             <option value="leaf">明细分类</option>
             <option value="root">一级分类</option>
@@ -407,25 +519,33 @@ const area = computed(() =>
         </div>
         <div class="ring-wrap"><div class="donut" :style="{ background: ring }">
           <div>
-            <span>总{{ labels[categoryMetric] }}</span><b>{{ fmt(r[categoryMetric]) }}</b><small v-if="tablet">{{ currency }}</small>
+            <span>总{{ labels[categoryMetric] }}</span><b>{{ formatReport(r[categoryMetric]) }}</b><small v-if="tablet">{{ currency }}</small>
           </div>
         </div>
-        <svg v-if="tablet" class="ring-lines" viewBox="0 0 340 246" aria-hidden="true"><g v-for="c in callouts"><polyline :points="c.x+','+c.y+' '+(c.end-c.side*8)+','+(c.y-5)+' '+c.end+','+(c.y-5)" fill="none" :stroke="c.color"/><text :x="c.end+c.side*2" :y="c.y" :text-anchor="c.side>0?'start':'end'">{{ c.percent }}</text></g></svg></div>
+        <svg v-if="tablet" class="ring-lines" viewBox="0 0 340 246" aria-hidden="true"><g v-for="c in callouts"><polyline :points="c.x+','+c.y+' '+(c.end-c.side*8)+','+(c.y-5)+' '+c.end+','+(c.y-5)" fill="none" :stroke="c.color"/><text :x="c.end+c.side*2" :y="c.y" :text-anchor="c.side>0?'start':'end'">{{ c.percent }}</text></g></svg>
+        <small v-else-if="positiveTotal && ranks.length" class="ring-note" :style="{'--rank':rankColor(ranks[0][0])}">
+          {{ (ranks[0][1]*100 / positiveTotal).toFixed(2) }}%<br>{{ rankLabel(ranks[0][0]) }}
+        </small></div>
         <div v-if="tablet" class="category-legend"><span v-for="c in callouts" :style="{'--rank':c.color}">{{ rankLabel(c.name) }}</span></div>
-        <div v-if="tablet" class="segments category-tabs"><button v-for="k in ['expense','income']" :aria-pressed="categoryMetric===k" @click="categoryMetric=k">{{ labels[k] }}</button></div>
+        <div class="segments category-tabs"><button v-for="k in ['expense','income']" :aria-pressed="categoryMetric===k" @click="categoryMetric=k">{{ labels[k] }}</button></div>
         <div
           v-for="([name, n], i) in ranks"
           :key="name"
           class="rank"
           :style="{ '--rank': rankColor(name) }"
         >
-          <CategorySymbol v-if="rankRows.get(name)?.row" :style="devicePrefs.icons==='跟随饼图颜色' ? {backgroundColor:rankColor(name)} : undefined" :row="rankRows.get(name)?.row" :path="rankRows.get(name)!.path" /><SystemSymbol v-else-if="rankRows.get(name)?.systemIcon" :name="rankRows.get(name)!.systemIcon!" :style="devicePrefs.icons==='跟随饼图颜色' ? {backgroundColor:rankColor(name)} : undefined" /><span v-else class="badge">{{ i + 1 }}</span>
+          <CategorySymbol v-if="rankRows.get(name)?.row" :has-children="!tablet && parentPaths.has(name)" :style="devicePrefs.icons==='跟随饼图颜色' ? {backgroundColor:rankColor(name)} : undefined" :row="rankRows.get(name)?.row" :path="rankRows.get(name)!.path" /><SystemSymbol v-else-if="rankRows.get(name)?.systemIcon" :name="rankRows.get(name)!.systemIcon!" :style="devicePrefs.icons==='跟随饼图颜色' ? {backgroundColor:rankColor(name)} : undefined" /><span v-else class="badge">{{ i + 1 }}</span>
           <div>
             <div class="ranklabel">
-              <b>{{ rankLabel(name) }}</b
-              ><b>{{ fmt(n) }}<small v-if="tablet && positiveTotal"> · {{ (100*n/positiveTotal).toFixed(1) }}%</small></b>
+              <b>{{ rankLabel(name) }}</b>
+              <span v-if="!tablet && positiveTotal">{{ (100*n/positiveTotal).toFixed(2) }}%</span>
+              <small v-if="!tablet && compareRanks && previous && categoryMetric==='expense'" :data-flow="changeFlow(rankChange(name, n))">
+                {{ money(rankChange(name, n)) }}
+              </small>
+              <b>{{ formatReport(n) }}<small v-if="tablet && positiveTotal"> · {{ (100*n/positiveTotal).toFixed(1) }}%</small></b>
             </div>
-            <small v-if="tablet && compareRanks && previous && categoryMetric==='expense'">环比 {{ fmt(n-(previousRows.get(name)?.amount ?? 0)) }} {{ currency }}</small>
+            <small v-if="tablet && compareRanks && previous && categoryMetric==='expense'">环比 {{ fmt(rankChange(name, n)) }} {{ currency }}</small>
+            <small v-if="!tablet && categoryCounts.has(name)" class="rank-count">{{ categoryCounts.get(name) }} 笔</small>
             <div class="track">
               <i
                 :style="{
@@ -438,29 +558,37 @@ const area = computed(() =>
         <p v-if="!ranks.length">所选范围没有分类{{ labels[categoryMetric] }}</p>
       </section>
       <section v-if="chart==='claims' || chart==='flow'">
-        <h2><Icon :name="chart==='claims' ? 'coins' : 'transfer'"/>{{ charts[chart] }}</h2>
+        <div class="heading">
+          <h2><Icon :name="chart==='claims' ? 'coins' : 'transfer'"/>{{ charts[chart] }}</h2>
+          <button v-if="!tablet" :aria-label="'展开'+charts[chart]" :aria-expanded="expand[chart]" @click="expand[chart]=!expand[chart]"><Icon :name="expand[chart]?'down':'right'" :size="16"/></button>
+        </div>
         <div class="details metric-grid">
-          <component v-for="label in (chart==='claims' ? claimLabels : flowLabels)" :key="label" :is="metricRows[label].length ? 'button' : 'div'" @click="metricRows[label].length && showRows(label)">
+          <component v-for="label in (chart==='claims' ? claimLabels : flowLabels).slice(0, tablet || expand[chart] ? undefined : 2)" :key="label" :is="metricRows[label].length ? 'button' : 'div'" @click="metricRows[label].length && showRows(label)">
             <span>{{ label }}</span><b>{{ money(metricTotal(label,metricRows[label])) }}</b>
             <Icon v-if="metricRows[label].length" name="right" :size="16"/>
           </component>
         </div>
       </section>
-      <section v-if="chart==='spending' || chart==='assets'">
+      <section v-if="chart==='spending' || chart==='assets'" :class="{ 'asset-trend': chart==='assets' }">
         <div class="heading">
-          <h2><Icon v-if="tablet" name="trend"/>{{ tablet ? (chart==='assets' ? '净资产趋势图' : labels[metric]+'统计图') : (chart==='assets' ? '净资产趋势' : '每日趋势') }}</h2>
-          <button v-if="tablet && chart==='spending'" aria-label="切换图表类型" :aria-pressed="lineChart" @click="lineChart=!lineChart"><Icon :name="lineChart?'trend':'bars'"/></button>
-          <input
-            type="date"
-            aria-label="查看日期"
-            v-model="selected"
-            :min="r.start"
-            :max="r.end"
-          />
+          <h2><Icon name="trend"/>{{ chart==='assets' ? labels[stock]+'趋势图' : labels[metric]+'统计图' }}</h2>
+          <small v-if="!tablet && chart==='spending'">平均值: {{ money(average.value) }}</small>
+          <button v-if="chart==='spending'" aria-label="切换图表类型" :aria-pressed="lineChart" @click="lineChart=!lineChart"><Icon :name="lineChart?'trend':'bars'"/></button>
+          <input v-if="tablet" type="date" aria-label="查看日期" v-model="selected" :min="r.start" :max="r.end" />
+          <button v-else-if="chart==='assets'" aria-label="汇率折算设置" :aria-expanded="expand.exchange" @click="expand.exchange=!expand.exchange"><Icon name="down" :size="16"/></button>
         </div>
-        <div
-          class="chart"
-        >
+        <div class="chart">
+          <label v-if="!tablet" class="date-value">
+            <template v-if="chart==='assets'">
+              {{ shortDate(assetDate) }} {{ selectedValue(stock,assetDate) }}
+              <input type="date" aria-label="查看资产日期" v-model="assetDate" :min="r.start" :max="r.end"/>
+            </template>
+            <template v-else>
+              {{ shortDate(selected) }} {{ selectedValue(metric) }}
+              <input type="date" aria-label="查看日期" v-model="selected" :min="r.start" :max="r.end"/>
+            </template>
+            <Icon name="right" :size="13"/>
+          </label>
           <div class="segments">
             <button
               v-for="k in chart==='assets'
@@ -473,67 +601,68 @@ const area = computed(() =>
               {{ labels[k] }}
             </button>
           </div>
-          <svg
-            viewBox="0 0 300 80" :preserveAspectRatio="tablet ? 'none' : 'xMidYMid meet'"
-            role="img"
-            :aria-label="labels[chart==='assets' ? stock : metric] + '每日趋势'"
-            @click="pick"
-          >
-            <path
-              d="M0 5H300 M0 39H300 M0 74H300"
-              fill="none"
-              stroke="var(--line)"
-              stroke-dasharray="2 3"
-            />
+          <div v-if="!tablet && chart==='assets'" class="y-axis">
+            <span v-for="tick in assetSeries.ticks" :key="tick.y" :style="{top:tick.y/80*100+'%'}">{{ tick.label }}</span>
+          </div>
+          <svg viewBox="0 0 300 80" preserveAspectRatio="none" role="img"
+            :aria-label="labels[chart==='assets' ? stock : metric] + '每日趋势'" @click="pick($event,chart==='assets')">
+            <path v-if="tablet" d="M0 5H300 M0 39H300 M0 74H300" fill="none" stroke="var(--line)" stroke-dasharray="2 3" />
             <template v-if="chart==='assets'">
-              <path :d="area" fill="#f6bf4821" />
-              <path
-                :d="chartPath(stock)"
-                fill="none"
-                stroke="#f6bf48"
-                stroke-width="2"
-                vector-effect="non-scaling-stroke"
-              />
+              <template v-if="!tablet">
+                <defs>
+                  <linearGradient id="balance-fill" x2="0" y2="1">
+                    <stop stop-color="#ffbf22" stop-opacity=".35"/><stop offset="1" stop-color="#ffbf22" stop-opacity=".12"/>
+                  </linearGradient>
+                </defs>
+                <g stroke="currentColor" opacity=".22" stroke-width=".5" stroke-dasharray="2 2">
+                  <line v-for="tick in assetSeries.ticks" :y1="tick.y" :y2="tick.y" x2="300"/>
+                  <line v-for="tick in axisTicks" :x1="tick.x*300" :x2="tick.x*300" y2="80"/>
+                </g>
+              </template>
+              <path :d="area" :fill="tablet ? '#f6bf4821' : 'url(#balance-fill)'" />
+              <path :d="tablet ? chartPath(stock) : assetSeries.path" fill="none" stroke="#ffbf22" stroke-width="2" vector-effect="non-scaling-stroke" />
             </template>
-            <path v-else-if="tablet && lineChart" :d="chartPath(metric)" fill="none" stroke="var(--blue)" stroke-width="2" vector-effect="non-scaling-stroke"/>
-            <rect
-              v-else
-              v-for="(bar, i) in bars"
-              :key="i"
-              v-bind="bar"
-              :fill="
-                metric === 'expense'
-                  ? 'var(--expense-ink)'
-                  : metric === 'income'
-                    ? 'var(--income-ink)'
-                    : '#55b0f9'
-              "
-            />
+            <path v-else-if="lineChart" :d="chartPath(metric)" fill="none" stroke="var(--blue)" stroke-width="2" vector-effect="non-scaling-stroke"/>
+            <template v-else>
+              <template v-if="!tablet">
+                <rect v-for="(bar,i) in bars" :key="i" :x="bar.x" y="5" :width="bar.width" height="62" rx="3" fill="currentColor" opacity=".17" />
+              </template>
+              <rect v-for="(bar, i) in bars" :key="i" v-bind="bar" :rx="tablet ? 0 : 2"
+                :fill="metric==='expense' ? 'var(--expense-ink)' : metric==='income' ? 'var(--income-ink)' : tablet ? '#55b0f9' : r.days[i].surplus < 0 ? 'var(--coral)' : 'var(--mint)'"/>
+              <line v-if="!tablet" :y1="average.y" :y2="average.y" x2="300" stroke="var(--coral)" stroke-width=".45" stroke-dasharray="3 2"/>
+            </template>
+            <!-- Endpoints lie on the SVG boundary; include taps just outside either edge. -->
+            <rect v-if="!tablet && (chart==='assets' || lineChart)" x="-4" width="308" height="80" fill="transparent"/>
           </svg>
-          <div class="axis">
+          <i v-if="!tablet && chart==='assets' && assetSeries.point" class="point" :style="{left:assetSeries.point.x/3+'%',top:`calc(${assetSeries.point.y/80} * var(--plot-height))`}"/>
+          <div v-if="tablet" class="axis">
             <span>{{ r.start }}</span><span>{{ r.end }}</span>
           </div>
-          <div class="value">
+          <div v-else class="axis">
+            <button v-for="tick in axisTicks" :key="tick.date"
+              :style="{ left: (chart==='assets' || lineChart ? tick.x : tick.barX) * 100 + '%' }"
+              @click="chart==='assets' ? (assetDate = tick.date) : (selected = tick.date)">
+              <span>{{ tick.label }}</span>
+            </button>
+          </div>
+          <div v-if="tablet" class="value">
             {{ selected }} · {{ labels[chart==='assets' ? stock : metric] }}
             <b>{{ selectedValue(chart==='assets' ? stock : metric) }}</b>
           </div>
         </div>
-        <label v-if="chart==='assets'" class="switch"
+        <label v-if="chart==='assets' && (tablet || expand.exchange)" class="switch"
           >按各日有效汇率折算为 {{ currency
           }}<input type="checkbox" v-model="convert"
         /></label>
-        <p v-if="chart==='assets'">
+        <p v-if="chart==='assets' && (tablet || expand.exchange)">
           资产按所选账本、账户及币种统计，包含期初余额。标签筛选仅作用于收支。
         </p>
       </section>
       <section v-if="chart==='summary'">
         <div class="heading">
-          <h2><Icon v-if="tablet" name="layers"/>{{ tablet ? ({month:"月",week:"周",year:"年",custom:"自定义"}[period]+"账单汇总 ("+currency+")") : "每日汇总" }}</h2>
-          <button v-if="tablet" :aria-pressed="color" @click="color=!color">显示结余颜色 ⇄</button><button v-else @click="openSheet('share')">分享预览</button>
+          <h2><Icon name="layers"/>{{ {month:"月",week:"周",year:"年",custom:"自定义"}[period] }}账单汇总 ({{ currency }})</h2>
+          <button :aria-pressed="color" @click="color=!color">{{ tablet || color ? '显示结余颜色' : '不显示结余颜色' }} ⇄</button>
         </div>
-        <label v-if="!tablet" class="switch"
-          >突出负结余<input type="checkbox" v-model="color"
-        /></label>
         <div class="tablebox">
           <table>
             <thead>
@@ -545,30 +674,32 @@ const area = computed(() =>
               </tr>
             </thead>
             <tbody>
-              <tr v-for="d in detailDays" :key="d.date">
-                <td>{{ d.date.slice(5) }}</td>
-                <td data-flow="expense">{{ fmt(d.expense) }}</td>
-                <td data-flow="income">{{ fmt(d.income) }}</td>
+              <tr v-for="d in tableDays" :key="d.date">
+                <td>{{ tablet ? d.date.slice(5) : dayLabel(d.date) }}</td>
+                <td :data-flow="tablet ? 'expense' : undefined">{{ formatReport(d.expense) }}</td>
+                <td :data-flow="tablet ? 'income' : undefined">{{ formatReport(d.income) }}</td>
                 <td :class="{ loss: color && d.surplus < 0 }">
-                  {{ fmt(d.surplus) }}
+                  {{ formatReport(d.surplus) }}
                 </td>
               </tr>
             </tbody>
             <tfoot>
               <tr v-for="avg in [false, true]" :key="String(avg)">
-                <th>{{ avg ? "日均" : "合计" }}</th>
+                <th>{{ avg ? "日均" : tablet ? "合计" : "总计" }}</th>
                 <td
                   v-for="(v, i) in [r.expense, r.income, r.income - r.expense]"
                   :key="i"
                 >
-                  {{ fmt(v / (avg ? r.days.length : 1)) }}
+                  {{ formatReport(v / (avg ? r.days.length || 1 : 1)) }}
                 </td>
               </tr>
             </tfoot>
           </table>
         </div><button v-if="tablet" @click="openSheet('share')">分享预览</button>
-        <p>日均按区间全部 {{ r.days.length }} 天计算</p>
-      </section></template></div></div>
+        <p :class="{'sr-only':!tablet}">日均按区间全部 {{ r.days.length }} 天计算</p>
+      </section>
+      <button v-if="chart==='summary' && !tablet" class="share-report" @click="openSheet('share')">分享当前页面 <Icon name="right" :size="14"/></button>
+      </template></div></div>
     </template>
     <dialog class="metric-drill" ref="drill" :aria-label="drillLabel">
       <div class="heading"><h2>{{ drillLabel }}</h2><button @click="drill?.close()">关闭</button></div>
@@ -578,6 +709,7 @@ const area = computed(() =>
     </dialog>
     <dialog
       ref="dialog"
+      :class="{ 'report-filter': draft }"
       aria-labelledby="report-sheet-title"
       @close="
         draft = null;
@@ -591,27 +723,43 @@ const area = computed(() =>
           <button aria-label="关闭" @click="closeSheet()">
             <Icon name="close" :size="17" />
           </button>
-          <h2 id="report-sheet-title">{{ share ? "分享预览" : "统计筛选" }}</h2>
+          <h2 id="report-sheet-title" :aria-label="share ? '分享预览' : '统计筛选'">{{ share ? '分享预览' : '筛选' }}</h2>
           <button v-if="draft" @click="applyFilters">完成</button>
         </div>
         <div class="sheetbody" v-if="draft">
-          <fieldset v-for="k in ['tags', 'books', 'accounts']" :key="k">
-            <legend>{{ labels[k] }}</legend>
-            <div :class="k === 'tags' ? 'chips' : 'choices'">
-              <label
-                ><input
-                  type="checkbox"
-                  :checked="!draft[k].length"
-                  @change="draft[k] = []"
-                /><span>全部</span></label
-              ><label v-for="x in choices(k)" :key="x.id ?? x"
-                ><input
-                  type="checkbox"
-                  v-model="draft[k]"
-                  :value="x.id ?? x"
-                /><span :style="k==='tags'?{color:filterTags.get(x.name)}:undefined">{{ x.name ?? x }}</span></label
-              >
+          <fieldset v-for="k in ['tags', 'books', 'accounts']" :key="k" :data-filter="k">
+            <legend class="sr-only">{{ labels[k] }}</legend>
+            <div class="filter-title">
+              <button :aria-expanded="!collapsed.has(k)" @click="toggleSection(k)">
+                筛选{{ k==='tags' ? '标签' : labels[k] }}<Icon :name="collapsed.has(k)?'right':'down'" :size="16"/>
+              </button>
+              <span v-if="k==='tags'">匹配规则：任一标签</span>
+              <span v-if="k==='books' && selectableBooks.length > 1 && !draft.books.length">全部账本</span>
+              <button @click="draft[k]=[]">重置筛选</button>
             </div>
+            <template v-if="!collapsed.has(k)">
+              <template v-if="k==='tags'">
+                <div class="tag-group" v-for="[name,tags] in tagGroups" :key="name">
+                  <button :aria-expanded="!collapsed.has('tag:'+name)" @click="toggleSection('tag:'+name)">
+                    {{ name }}<Icon :name="collapsed.has('tag:'+name)?'right':'down'" :size="16"/>
+                  </button>
+                  <div v-if="!collapsed.has('tag:'+name)" class="chips">
+                    <label v-for="tag in tags" :key="tag">
+                      <input type="checkbox" v-model="draft.tags" :value="tag"/><span>{{ tag }}</span>
+                    </label>
+                  </div>
+                </div>
+                <p v-if="!tagGroups.size">暂无标签</p>
+              </template>
+              <div v-else class="choices">
+                <label v-for="x in choices(k)" :key="x.id">
+                  <input type="checkbox" v-model="draft[k]" :value="x.id" :aria-label="x.name"/>
+                  <AccountBadge v-if="k==='accounts'" :account="x"/>
+                  <i v-else class="book-icon"><Icon name="book" :size="19"/></i>
+                  <span>{{ x.name }}<small v-if="k==='accounts'">{{ x.subtype || x.kind }}</small></span>
+                </label>
+              </div>
+            </template>
           </fieldset>
         </div>
         <div class="sheetbody" v-if="share && r">
@@ -850,7 +998,7 @@ const area = computed(() =>
 .chart {
   margin: 16px 0;
 }
-.chart svg {
+.chart > svg {
   width: 100%;
   height: auto;
   display: block;
@@ -978,78 +1126,141 @@ const area = computed(() =>
   margin: 0 0 14px;
   padding: 0;
 }
-.reports legend {
-  padding: 4px 0 7px;
+.reports .report-filter, .report-filter .panel {
+  height: min(81dvh, calc(100dvh - env(safe-area-inset-top)));
+  background: var(--bg);
+  border-radius: 32px 32px 0 0;
 }
-.chips,
-.choices {
-  display: flex;
-  gap: 8px;
+.reports .report-filter::backdrop { background: #0005; }
+.report-filter .grab { flex: none; height: 3px; margin: 7px auto 1px; background: light-dark(#666, #ccc); }
+.report-filter .sheethead { padding: 0 12px; flex: none; }
+.report-filter .sheethead h2, .report-filter .sheethead button { font-size: 16px; font-weight: 500; }
+.report-filter .sheethead button { min-height: 40px; width: auto; background: transparent; }
+.report-filter .sheethead button:first-child { color: var(--text); display: grid; place-items: center; width: 40px; }
+.report-filter .sheetbody { padding: 0 12px max(24px,env(safe-area-inset-bottom)); overscroll-behavior: contain; }
+.report-filter fieldset { margin: 0 0 8px; }
+.filter-title, .tag-group > button, .filter-title button:first-child { display: flex; align-items: center; }
+.filter-title { min-height: 40px; gap: 8px; color: var(--muted); margin-bottom: 1px; }
+.filter-title > span, .filter-title button:last-child {
+  font-size: 13px; color: inherit; background: var(--cell); padding: 4px 6px; border-radius: 10px; min-height: 26px;
 }
-.chips {
-  flex-wrap: wrap;
+.filter-title button:first-child, .tag-group > button {
+  color: inherit; background: none; font-size: 16px; margin-right: auto; padding: 0 3px;
 }
-.choices {
-  flex-direction: column;
-  gap: 0;
-  border-radius: 15px;
-  overflow: hidden;
-  background: var(--cell, #232323);
-}
-.sheetbody label {
-  position: relative;
-  display: flex;
-  align-items: center;
-  cursor: pointer;
-  margin: 0;
-}
-.sheetbody label input {
-  position: absolute;
-  opacity: 0;
-  width: 1px;
-  height: 1px;
-}
-.sheetbody label span {
-  font-size: 15px;
-}
+.tag-group, .choices { border-radius: 19px; background: var(--card); }
+.tag-group { padding: 0 10px 10px; }
+.tag-group + .tag-group { margin-top: 10px; }
+.tag-group > button { width: 100%; justify-content: space-between; padding-left: 8px; font-size: 13px; }
+.tag-group > button svg { color: var(--muted); }
+.chips { display: flex; flex-wrap: wrap; gap: 8px; }
+.sheetbody label { position: relative; display: flex; align-items: center; cursor: pointer; margin: 0; max-width: 100%; }
+.sheetbody label input { position: absolute; opacity: 0; width: 1px; height: 1px; min-height: 0; padding: 0; }
+.sheetbody label:has(:focus-visible) { outline: 2px solid var(--blue); outline-offset: -2px; }
 .chips span {
-  padding: 6px 13px;
-  border-radius: 18px;
-  background: var(--cell, #232323);
+  padding: 6px 10px; border-radius: 10px; background: var(--cell); font-size: 14px;
+  overflow-wrap: anywhere; line-height: 20px; color: light-dark(var(--text), #b2b2b6);
 }
-.chips :checked + span {
-  background: #273d50;
-  color: var(--blue, #55b0f9);
+.chips :checked + span { background: color-mix(in srgb,var(--blue) 19%,var(--card)); color: var(--blue); }
+.choices label { min-height: 60px; padding: 6px 16px; gap: 10px; }
+.choices label + label::before { content:""; position:absolute; inset:0 0 auto 16px; border-top:1px solid var(--line); }
+.choices .account-badge, .book-icon { width: 35px; height: 35px; flex: none; }
+.book-icon { display: grid; place-items: center; border-radius: 50%; background: #ffc433; color: white; }
+.choices label > span:last-child { overflow-wrap:anywhere; }
+.choices label::after {
+  content:""; margin-left:auto; flex:none; box-sizing:border-box; width:19px; height:19px;
+  border:1px solid var(--muted); border-radius:50%;
 }
-.choices span {
-  width: 100%;
-  padding: 11px 14px;
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
+.choices label:has(:checked)::after {
+  content:"✓"; text-align:center; line-height:17px; color:white; font-size:13px; background:var(--blue); border-color:transparent;
 }
-.choices label + label {
-  border-top: 1px solid var(--line, #292929);
-}
-.choices span:after {
-  content: "";
-  border: 1px solid #555;
-  border-radius: 50%;
-  width: 17px;
-  height: 17px;
-}
-.choices :checked + span:after {
-  content: "✓";
-  text-align: center;
-  font-size: 12px;
-  color: light-dark(var(--text), white);
-  background: var(--blue, #55b0f9);
-  border-color: transparent;
-}
-.sheetbody input:focus-visible + span {
-  outline: 2px solid var(--blue, #55b0f9);
-  outline-offset: -2px;
+@media (max-width: 360px) {
+  .filter-title { gap: 4px; flex-wrap: wrap; }
+  .filter-title button:first-child { font-size: 14px; }
+  .filter-title > span, .filter-title button:last-child { padding-inline: 4px; font-size: 11px; }
 }
 .range-fields{display:flex;flex-wrap:wrap;align-items:end;gap:8px;margin:10px 0}
 .range-fields label{display:grid;gap:4px}
+@media not all and (min-width: 960px) and (orientation: landscape) {
+  .controls .segments, .controls .segments button { border-radius: 20px; }
+  .period { gap: 4px; margin: 12px -2px; }
+  .period b { flex: 1; text-align: center; font-size: 15px; font-weight: 400; color: var(--muted); }
+  .period button { display: grid; place-items: center; background: transparent; }
+  .period button svg { width: 24px; height: 24px; background: #3478f6; color:white; border-radius:50%; fill:none; stroke:currentColor; stroke-width:3; stroke-linecap:round; stroke-linejoin:round; }
+  .reports section { padding: 9px 15px 10px; border-radius: 22px; margin-block: 10px; }
+  .heading { min-height: 22px; gap: 5px; }
+  .heading h2 { margin-right: auto; font-size: 15px; display: flex; align-items: center; font-weight: 500; }
+  .heading h2 svg { width: 16px; height: 16px; margin-right: 8px; border-radius: 5px; color: white; background: #ffce34; padding: 2px; }
+  .heading button, .heading select {
+    display: inline-flex; align-items: center; justify-content: center; font-size: 12px; border-radius: 7px; min-height: 21px;
+    padding: 2px 5px; color: var(--muted); background: light-dark(var(--cell), #292929); position:relative;
+  }
+  .heading button::before { content: ""; position: absolute; inset: -7px 0; }
+  .heading button[aria-expanded] { background: transparent; padding: 0; width: 24px; }
+  .heading button[aria-pressed=true] { background: light-dark(#e0e5eb, #303030); }
+  .heading button svg { width: 17px; height: 17px; }
+  .heading:has(> small) h2 { margin-right: 4px; }
+  .heading small { font-size: 10px; margin-right: auto; }
+  .ring-wrap { position: relative; display: grid; place-items: center; padding: 35px 0 37px; }
+  .donut { margin: 0; padding: min(37px,12vw); }
+  .donut div { box-shadow: 0 0 0 4px #0002; }
+  .donut b { font-size: 16px; font-weight: 500; max-width: 94%; }
+  .donut span { font-size: 11px; }
+  .ring-note { position: absolute; top: calc(100% - 40px); left: 56%; font-size: 9px; line-height: 11px; max-width: 42%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--text); }
+  .ring-note::before { content: ""; display: inline-block; width: 8px; height: 1px; background:var(--rank); margin: 0 2px 3px 0; }
+  .chart .segments, .category-tabs { margin: 0 auto; width: max-content; padding: 2px; border-radius: 18px; background:light-dark(var(--cell),#29282d); }
+  .chart .segments button, .category-tabs button { font-size: 11px; min-width: 46px; min-height: 26px; border-radius: 15px; padding: 3px 8px; color:var(--text); }
+  .category-tabs button { min-width: 36px; }
+  .category-tabs { margin-bottom: 4px; }
+  .rank { min-height: 65px; grid-template-columns: 36px minmax(0,1fr); gap: 10px; padding-inline: 2px; }
+  .rank + .rank { border-top: 1px solid var(--line); }
+  .ranklabel { gap: 4px; justify-content: flex-start; }
+  .ranklabel span { color: var(--muted); font-size: 13px; margin-right: auto; }
+  .ranklabel b:last-child { font-weight: 400; }
+  .ranklabel small[data-flow=income]::before { content: "▼ "; }
+  .ranklabel small[data-flow=expense]::before { content: "▲ "; }
+  .ranklabel small { font-size: 10px; font-weight: 600; background:var(--cell); padding:1px 3px; border-radius:4px; }
+  .rank-count { float: right; line-height: 18px; font-size: 11px; }
+  .track { height: 6px; margin-right: 64px; }
+  .chart {
+    display: flex; flex-direction: column; align-items: center; margin: 0; padding: 41px 3px 0; position: relative;
+    --plot-height: 208px;
+  }
+  .chart .segments { order: 1; margin-top: 10px; }
+  .chart > svg { width: 100%; height: var(--plot-height); overflow: visible; margin-top: -10px; margin-bottom: -30px; }
+  .chart .axis { position: relative; width: 100%; height: 1lh; font-size: 12px; }
+  .chart .axis button {
+    position: absolute; transform: translateX(-50%); white-space: nowrap; padding: 0; min-height: 100%;
+    background: transparent; color: inherit; font: inherit;
+  }
+  .date-value {
+    position: absolute; top: 9px; display: flex; align-items: center; gap: 2px; font-size: 12px;
+    margin: 0; padding: 4px 8px; background: light-dark(var(--cell), #212121); border-radius: 12px;
+  }
+  .date-value svg { flex: none; color: var(--muted); }
+  .date-value input { position: absolute; inset: 0; opacity: 0; width: 100%; cursor: pointer; }
+  .date-value input::-webkit-calendar-picker-indicator { position: absolute; inset: 0; width: 100%; height: 100%; padding:0; margin:0; }
+  .date-value:has(input:focus-visible) { outline:2px solid var(--blue); }
+  .asset-trend .chart { --plot-height: 167px; margin-inline: 54px 11px; padding-inline: 0; }
+  .asset-trend .chart > svg { margin: 0; }
+  .asset-trend .segments { position:relative; left:-21px; }
+  .y-axis { position:absolute; top:41px; height:var(--plot-height); right:calc(100% + 3px); color:var(--muted); font-size:10px; }
+  .y-axis span { position:absolute; right:0; transform:translateY(-50%); white-space:nowrap; }
+  .point { position:absolute; width:10px; height:10px; transform: translate(-50%, -50%); border-radius:50%; border:2px solid #ffbf22; background:var(--card); pointer-events:none; }
+  .asset-trend .chart .point { margin-top: 41px; }
+  .tablebox { margin: 11px 2px 0; padding: 0 3px 6px; }
+  .reports table { font-size: 13px; }
+  .reports th, .reports td { text-align:center; border-bottom:0; padding: 8px 3px; }
+  .reports th { font-weight: 500; color: var(--text); }
+  .reports thead { border-bottom:1px solid var(--line); font-size:14px; }
+  .reports tr > :first-child { text-align:center; }
+  .reports tfoot { display:table-row-group; }
+  .reports tbody { display:table-footer-group; }
+  .reports .share-report { background:none; display:flex; margin:12px auto 0; align-items:center; gap:2px; font-size:13px; }
+}
+@media (max-width:360px) {
+  .heading { flex-wrap:wrap; }
+  .heading h2 { font-size:14px; }
+  .heading button, .heading select { font-size:11px; padding-inline:3px; }
+  .chart .axis { font-size:10px; }
+}
 </style>

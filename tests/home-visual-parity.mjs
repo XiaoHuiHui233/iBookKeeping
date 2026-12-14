@@ -9,7 +9,7 @@ const browser = await chromium.launch({
 });
 try {
   for (const [width, height, top, colorScheme] of [
-    [393, 852, 47, "dark"],
+    [393, 852, 59, "dark"],
     [320, 568, 0, "light"],
     [393, 852, 47, "light"],
     [744, 1133, 0, "light"],
@@ -151,6 +151,11 @@ try {
       if (width === 393) {
         near((await box(".topline .avatar")).y, route === "assets" ? top : 59, 5);
         near((await box(".bottom-tabs")).y, 771, 5);
+        await expect(main.locator(":scope > h1")).toHaveCSS("font-size", "28px");
+        if (route === "books") {
+          const amount = main.locator('.summary-panel[data-position="0"] strong');
+          assert.equal(await amount.evaluate(el => getComputedStyle(el).transform), "none", "preserve headline glyph proportions");
+        }
         if (route === "books") {
           const summary = main.locator(".ledger-summary");
           const list = main.locator(".day-group .transaction-list");
@@ -205,6 +210,7 @@ try {
           near(fab.height, 60, 1);
           await expect(entry).toHaveCSS("background-color", "rgb(255, 188, 32)");
           await entry.tap();
+          await expect(page.getByRole("dialog").locator(".entry-money input")).toHaveCSS("transform", "none");
           await page.getByRole("dialog").getByRole("button", { name: "返回", exact: true }).tap();
         }
       }
@@ -239,6 +245,14 @@ try {
           await expect(toggle).toContainText("总"+kind);
           await expect(toggle).toContainText(kind==="借入" ? "12.34" : "56.78");
           await toggle.tap();
+          if (width <= 600) {
+            const panel = page.locator("main.loan-management");
+            await expect(panel.getByRole("button", { name: kind, exact:true })).toHaveAttribute("aria-pressed","true");
+            await expect(panel.getByRole("button", { name:"新增"+kind+"账户" })).toBeVisible();
+            await panel.getByRole("button", { name:"返回", exact:true }).tap();
+            await expect(main).toBeVisible();
+            continue;
+          }
           await expect(toggle).toHaveAttribute("aria-expanded","true");
           await expect(main.getByRole("button",{name:"新增"+kind+"账户"})).toBeVisible();
           await toggle.tap();

@@ -20,7 +20,7 @@ function position() {
     Math.max(8, document.documentElement.clientWidth - rect.right) + "px";
   panel.value.style.top =
     Math.min(
-      rect.bottom + 6,
+      props.anchor.closest("#rule-bills-tools") ? rect.top : rect.bottom + 6,
       window.innerHeight - panel.value.offsetHeight - 8,
     ) + "px";
 }
@@ -39,6 +39,7 @@ function choose(direction: Direction) {
   <dialog
     ref="panel"
     class="rule-sort"
+    :class="{ schedule: !!anchor.closest('#rule-bills-tools') }"
     :aria-label="
       pending ? (pending === 'time' ? '按时间排序' : '按金额排序') : '账单排序'
     "
@@ -109,4 +110,12 @@ dialog.rule-sort {
   outline: 2px solid var(--blue);
   outline-offset: -2px;
 }
+dialog.rule-sort.schedule {
+  width: min(248px, calc(100vw - 32px));
+  padding: 7px 20px;
+  border-radius: 30px;
+  background: light-dark(#ffffffe0, #343434d9);
+}
+.schedule button { font-size: 16px; }
+.schedule span { color: inherit; font-size: 23px; }
 </style>

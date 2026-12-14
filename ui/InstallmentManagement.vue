@@ -3,6 +3,7 @@ import { computed, nextTick, ref } from "vue";
 import { acct, book, fmt, names, profileId, s, write, type Row } from "./store";
 import { randomUUID } from "./uuid";
 import { paramsCategoryLabel } from "./categoryCatalog";
+import Icon from "./Icon.vue";
 import Form from "./InstallmentForm.vue";
 import Swipe from "./RuleSwipe.vue";
 import HistoricalCard from "./HistoricalInstallmentCard.vue";
@@ -64,7 +65,7 @@ function amount(p: Row, value: number) {
     s.accounts.find((a) => a.id === p.params.account)?.currency ||
     p.params.currency ||
     "CNY";
-  return code + " " + fmt(value, code);
+  return (code === "CNY" ? "¥" : code + " ") + fmt(value, code);
 }
 function openPosted(id: number) {
   const event = s.events.find((row) => row.id === id);
@@ -196,7 +197,7 @@ async function change(action: string, p: Row) {
         aria-label="添加"
         @click="openForm()"
       >
-        +
+        <Icon name="plus" :size="26" />
       </button>
       <span v-else />
     </header>
@@ -270,19 +271,19 @@ async function change(action: string, p: Row) {
               <small>{{
                 p.next
                   ? "下一次将在 " +
-                    p.next +
+                    p.next.replaceAll("-", "/") +
                     (p.params.time ? " " + p.params.time : "") +
                     " 执行"
                   : "不再执行"
               }}</small> </span
-            ><span class="money"
+            ><span class="money bookkeeping-number"
               ><strong>{{ amount(p, sum(p.rows, true)) }}</strong>
               <small>{{
                 p.rows.some((r: Row) => r.interest)
                   ? "利息 " + amount(p, sum(p.rows) - sum(p.rows, true))
                   : "无利息"
               }}</small></span
-            ><span>›</span></span
+            ><span class="chevron"><Icon name="right" :size="19" /></span></span
           >
         </Swipe>
         <HistoricalCard
@@ -340,18 +341,16 @@ async function change(action: string, p: Row) {
 </template>
 <style scoped>
 .inst-page {
-  --card: #1c1c1c;
   position: relative;
   box-sizing: border-box;
   margin: auto;
   width: 100%;
   height: 100dvh;
-  padding: env(safe-area-inset-top) 16px env(safe-area-inset-bottom);
+  padding: max(10px, env(safe-area-inset-top)) 16px 0;
   display: flex;
   flex-direction: column;
-  background: #111;
-  color: #f6f6f6;
-  color-scheme: dark;
+  background: var(--bg);
+  color: var(--text);
   font-family:
     -apple-system, BlinkMacSystemFont, "PingFang SC", system-ui, sans-serif;
 }
@@ -359,6 +358,7 @@ async function change(action: string, p: Row) {
 .inst-page :deep(input),
 .inst-page :deep(textarea) {
   font-family: inherit;
+  -webkit-tap-highlight-color: transparent;
 }
 header {
   display: grid;
@@ -366,6 +366,7 @@ header {
   justify-content: space-between;
   align-items: center;
   flex: none;
+  padding-bottom: 10px;
 }
 header > button {
   width: 44px;
@@ -373,8 +374,8 @@ header > button {
   display: grid;
   place-items: center;
   font-size: 26px;
-  background: #2a2a2a;
-  color: white;
+  background: light-dark(var(--card), #303030);
+  color: inherit;
   border-radius: 50%;
   padding: 0;
 }
@@ -382,70 +383,65 @@ header div {
   display: flex;
   padding: 3px;
   border-radius: 24px;
-  background: #2a2a2a;
+  background: light-dark(#e5e5ea, #2a2a2a);
 }
 header div button {
   min-height: 32px;
   padding: 0 8px;
   background: transparent;
-  color: #aaa;
+  color: var(--muted);
   border-radius: 20px;
   font-size: 14px;
 }
 header div button[aria-pressed="true"] {
-  background: #131313;
-  color: white;
+  background: light-dark(var(--card), #131313);
+  color: var(--text);
+  font-weight: 600;
 }
 .list {
   position: relative;
   flex: 1;
   overflow: auto;
-  padding-top: 28px;
+  padding-top: 18px;
+  overscroll-behavior: contain;
   min-height: 0;
 }
 .cards {
   display: grid;
-  gap: 8px;
-}
-.archive {
-  border-radius: 22px;
+  grid-template-columns: minmax(0, 1fr);
+  border-radius: 23px;
   overflow: hidden;
-  gap: 0;
 }
-.archive > :deep(button),
-.archive :deep(.rule-item),
-.archive :deep(.rule-shell) {
+.list:has(.archive) { padding-bottom: calc(env(safe-area-inset-bottom) + 7px); }
+.cards :deep(.rule-shell) {
+  background: var(--bg);
   border-radius: 0;
 }
-.archive > :deep(button),
-.archive :deep(.rule-shell) {
-  position: relative;
-}
-.archive > :deep(button:not(:last-of-type))::after,
-.archive :deep(.rule-shell:not(:last-child))::after {
+.cards :deep(.rule-shell:not(:last-child) > button)::after {
   content: "";
   position: absolute;
   inset: auto 0 0 20px;
   height: 1px;
-  z-index: 1;
-  background: #2b2b2b;
+  background: light-dark(var(--line), #2b2b2b);
   pointer-events: none;
 }
 .empty {
   position: absolute;
-  top: 54%;
+  top: 53%;
   left: 0;
   right: 0;
   margin: 0;
   text-align: center;
-  color: #5e5e5e;
+  color: var(--muted);
+  font-size: 18px;
 }
 footer {
   text-align: center;
-  padding: 6px 0;
+  padding: 6px 0 max(10px, calc(env(safe-area-inset-bottom) - 6px));
 }
 footer button {
-  color: #999;
+  color: var(--muted);
+  font-size: 11px;
   background: transparent;
   min-height: 44px;
 }
@@ -459,19 +455,14 @@ footer button {
   height: 176px;
   box-sizing: border-box;
   grid-template-rows: 22px 1fr;
-  padding: 12px 16px 12px 20px;
-  border-radius: 22px;
+  padding: 12px 15px 12px 20px;
+  border-radius: 0;
   background: var(--card);
   color: inherit;
   text-align: left;
 }
-.inst-page :deep(.rule-shell) {
-  border-radius: 22px;
-}
-.inst-page .archive :deep(.rule-shell),
-.inst-page .archive :deep(.rule-item),
-.inst-page .archive :deep(.history-card) {
-  border-radius: 0;
+.cards :deep(.rule-shell > button:is([aria-expanded="true"], .dragging)) {
+  border-radius: 0 22px 22px 0;
 }
 .inst-row {
   display: contents;
@@ -483,7 +474,7 @@ footer button {
   min-width: 0;
   align-items: center;
   gap: 4px;
-  margin-bottom: 4px;
+  margin-bottom: 2px;
   font-size: 16px;
   line-height: 1.2;
   overflow-wrap: anywhere;
@@ -493,15 +484,15 @@ footer button {
   display: grid;
   align-self: start;
   justify-items: start;
-  gap: 3.5px;
+  gap: 4px;
 }
 .inst-page :deep(.chips small),
 .inst-page :deep(.title small) {
-  font-size: 10.5px;
+  font-size: 10px;
   line-height: 18px;
   padding: 0 5px;
-  background: #2a2a2a;
-  color: #c2c2c2;
+  background: light-dark(#e5e5ea, #2a2a2a);
+  color: light-dark(#464649, #e1e1e1);
   border-radius: 6px;
   overflow-wrap: anywhere;
 }
@@ -510,6 +501,7 @@ footer button {
   grid-row: 1/3;
   text-align: right;
   font-size: 16px;
+  line-height: 1.25;
   max-width: 10em;
   overflow-wrap: anywhere;
 }
@@ -517,13 +509,14 @@ footer button {
 dialog small {
   display: block;
   font-size: 12px;
-  color: #999;
+  color: var(--muted);
 }
 .inst-page :deep(.chevron),
 .inst-row > span:last-child {
   grid-column: 3;
+  justify-self: center;
   grid-row: 1/3;
-  color: #777;
+  color: var(--muted);
 }
 .inst-page :deep(.chips small),
 .inst-page :deep(.title strong) {
@@ -533,15 +526,14 @@ dialog small {
   white-space: nowrap;
 }
 .inst-page :deep(.title small) {
-  color: #999;
+  color: var(--muted);
   flex: none;
+  font-size: 10px;
 }
 .inst-page :deep(.chips) {
   min-width: 0;
 }
-.inst-page :deep(.money small) {
-  color: #aaa;
-}
+.inst-page :deep(.money strong) { font-weight: 400; }
 .inst-page :deep(.rule-tray) {
   justify-content: center;
 }
@@ -550,17 +542,19 @@ dialog small {
   min-width: 80px;
 }
 .inst-page :deep(.rule-tray button.linked span) {
-  background: #4682b4;
+  background: #4984b5;
 }
 .inst-page :deep(.rule-tray button) {
   width: 60px;
+  min-width: 0;
 }
 .inst-page :deep(.rule-tray button span) {
   width: 50px;
   height: 50px;
+  max-width: 100%;
 }
 .inst-page :deep(.rule-tray button:first-child span) {
-  background: #4682b4;
+  background: #4984b5;
 }
 .inst-page :deep(.rule-tray button:nth-child(2) span) {
   background: #444;
@@ -569,8 +563,8 @@ dialog small {
   background: #ff4245;
 }
 .inst-page > dialog:not(.inst-form) {
-  color: white;
-  background: #262626;
+  color: var(--text);
+  background: light-dark(var(--card), #262626);
   border: 0;
   border-radius: 20px;
   max-height: 80dvh;

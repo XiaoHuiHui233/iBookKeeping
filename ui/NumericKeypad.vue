@@ -58,6 +58,20 @@ const emit = defineEmits<{ press: [key: string] }>();
   padding: 0;
   min-width: 0;
 }
+.numeric-keypad.entry-pad button[aria-label="删除"] {
+  font-size: 0;
+  position: relative;
+}
+.numeric-keypad.entry-pad button[aria-label="删除"]::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  margin: auto;
+  width: 24px;
+  height: 20px;
+  background: currentColor;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 20'%3E%3Cpath fill-rule='evenodd' d='M1.4 8.7 7.7 2.5Q8.3 2 9.2 2H20Q23 2 23 5V15Q23 18 20 18H9.2Q8.3 18 7.7 17.5L1.4 11.3Q.1 10 1.4 8.7ZM10 7.4 12.6 10 10 12.6 10.9 13.5 13.5 10.9 16.1 13.5 17 12.6 14.4 10 17 7.4 16.1 6.5 13.5 9.1 10.9 6.5Z'/%3E%3C/svg%3E") center/contain no-repeat;
+}
 .numeric-keypad :is(.entry-done, .equals) {
   grid-column: 4;
   grid-row: 3 / span 2;

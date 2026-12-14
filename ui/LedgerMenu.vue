@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, ref, watch } from "vue";
 import CategorySymbol from "./CategorySymbol.vue";
+import { describe } from "./currencyCatalog";
 import Icon from "./Icon.vue";
 import { timePrefs, currency, fmt, names, type Row } from "./store";
 import { eventCategoryLabel, categoryOperation, catalog } from "./categoryCatalog";
@@ -21,8 +22,8 @@ const dialog = ref<HTMLDialogElement>();
 const state = ref<"root" | "time" | "data" | "receipt">("root");
 const rect = props.anchor.getBoundingClientRect();
 const rail = props.anchor.closest(".ipad-rail");
-const x = Math.max(8, Math.min(innerWidth - 258, rail ? rect.right + 8 : rect.right - 261));
-const y = Math.max(8, Math.min(innerHeight - (rail ? 190 : 378), rail ? rect.bottom - 182 : rect.bottom + 5));
+const x = Math.max(8, Math.min(innerWidth - 258, rail ? rect.right + 8 : rect.right - 244));
+const y = Math.max(8, Math.min(innerHeight - (rail ? 190 : 378), rail ? rect.bottom - 182 : rect.top));
 onMounted(() => dialog.value?.querySelector("button")?.focus());
 function close() { emit("close"); }
 const timeButton = ref<HTMLButtonElement>(),
@@ -197,14 +198,18 @@ async function share() {
         :inert="state !== 'root'"
         :class="{ dim: state !== 'root' }"
       >
-        <button @click="receipt"><Icon name="receipt" />记账小票</button>
+        <button @click="receipt"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M8 9H6a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-9a2 2 0 0 0-2-2h-2M12 15V2m-4 4 4-4 4 4" />
+        </svg>记账小票</button>
         <button aria-label="选择时间范围" ref="timeButton" @click="child('time')">
           <Icon name="calendar" /><span
             >选择时间范围<small>{{ range }}</small></span
           ><Icon name="right" :size="15" />
         </button>
         <button aria-label="选择数据类型" ref="dataButton" @click="child('data')">
-          <Icon name="filter" /><span
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="9" /><path d="M8 10h8m-6 4h4" />
+          </svg><span
             >选择数据类型<small>{{ dataType }}</small></span
           ><Icon name="right" :size="15" />
         </button>
@@ -215,7 +220,10 @@ async function share() {
         :class="state"
       >
         <button class="child-heading" @click="parent">
-          <Icon :name="state === 'time' ? 'calendar' : 'filter'" /><span
+          <Icon v-if="state === 'time'" name="calendar" />
+          <svg v-else width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="9" /><path d="M8 10h8m-6 4h4" />
+          </svg><span
             >{{ state === "time" ? "选择时间范围" : "选择数据类型"
             }}<small>{{ state === "time" ? range : dataType }}</small></span
           ><Icon name="down" :size="15" />
@@ -247,21 +255,21 @@ async function share() {
               <option value="">全部分类</option>
               <option v-for="[id, c] in categories" :value="id">{{ c.label }}</option>
             </select>
+            <small>{{ range }} · {{ currency }}</small>
           </div>
           <h2>iBookKeeping</h2>
           <input v-model="tagline" class="tagline" aria-label="小票标语" />
           <div class="ticket-meta">
             <label
-              >小票日期<input
+              >小票日期：<input
                 v-model="ticketDate"
                 type="date"
                 aria-label="小票日期"
                 @change="ticketDate ||= props.date"
             /></label>
             <div>
-              票号 <span>{{ ticket }}</span>
+              小票单号：<span>No.{{ ticket }}</span>
             </div>
-            <small>{{ range }} · {{ currency }}</small>
           </div>
           <table>
             <thead>
@@ -284,18 +292,18 @@ async function share() {
           </table>
           <dl>
             <div v-for="[key, value] in lines" :key="key">
-              <dt>{{ key }}</dt>
-              <dd>{{ value }}</dd>
+              <dt>{{ key }}：</dt>
+              <dd>{{ key === '记账笔数' ? '' : describe(currency).symbol }}{{ value }}</dd>
             </div>
           </dl>
           <div class="ticket-code">
             <svg
-              :viewBox="'0 0 ' + barcode.width + ' 28'"
+              :viewBox="'0 0 ' + barcode.width + ' 28'" preserveAspectRatio="none"
               role="img"
               :aria-label="'条码 ' + ticket"
             >
               <path :d="barcode.path" /></svg
-            ><small>{{ ticket }}</small>
+            ><small>*{{ ticket }}*</small>
           </div>
         </article>
         <button class="ticket-share" @click="share">分享</button>

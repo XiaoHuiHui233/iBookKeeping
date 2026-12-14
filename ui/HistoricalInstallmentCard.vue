@@ -3,13 +3,14 @@ import { computed, ref } from "vue";
 import { paramsCategoryLabel } from "./categoryCatalog";
 import { book, acct, fmt, s, type Row } from "./store";
 
+import Icon from "./Icon.vue";
 import Swipe from "./RuleSwipe.vue";
 
 const props = defineProps<{ card: Row; active: boolean }>();
 const emit = defineEmits<{ transaction: [event: Row]; reveal: [boolean] }>();
 const panel = ref<HTMLDialogElement>();
 const money = (value: number) =>
-  props.card.currency + " " + fmt(value, props.card.currency);
+  (props.card.currency === "CNY" ? "¥" : props.card.currency + " ") + fmt(value, props.card.currency);
 const roles: Record<string, string> = {
   header: "首笔流水",
   principal: "本金",
@@ -72,11 +73,11 @@ const groups = computed(() => {
         card.nextDisplay ? "历史下期：" + card.nextDisplay : "无下期记录"
       }}</small>
     </span>
-    <span class="money"
+    <span class="money bookkeeping-number"
       ><strong>{{ money(card.total) }}</strong
       ><small>利息 {{ money(card.interest) }}</small></span
     >
-    <span class="chevron" aria-hidden="true">›</span>
+    <span class="chevron" aria-hidden="true"><Icon name="right" :size="19" /></span>
   </Swipe>
   <Teleport to="body">
     <dialog
@@ -117,17 +118,17 @@ const groups = computed(() => {
   padding: 14px;
   border-radius: 12px;
   text-align: left;
-  background: #212122;
-  color: #eee;
+  background: light-dark(var(--cell), #212122);
+  color: light-dark(var(--blue), #8ac1ff);
 }
 
 dialog {
-  background: #272728;
-  color: white;
+  background: light-dark(var(--card), #272728);
+  color: var(--text);
+  border: 0;
+  border-radius: 22px;
   max-height: 80dvh;
   overflow: auto;
 }
-.transaction {
-  color: #8ac1ff;
-}
+
 </style>

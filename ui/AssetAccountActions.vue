@@ -52,14 +52,14 @@ h3, p { flex-basis: 100%; margin: 0; overflow-wrap: anywhere; }
 button { min-height: 44px; background: light-dark(#e9e9ec, #373739); }
 .action-pill {
   width: 100%;
-  min-height: 46px;
+  min-height: 48px;
   padding: 5px 12px;
   border: 0;
   border-radius: 999px;
-  background: light-dark(rgb(0 0 0 / 6%), rgb(255 255 255 / 10%));
+  background: light-dark(rgb(0 0 0 / 6%), rgb(255 255 255 / 15%));
   color: inherit;
   font-size: 16px;
-  font-weight: 600;
+  font-weight: 500;
   overflow-wrap: anywhere;
 }
 .action-pill:focus-visible { outline: 2px solid var(--blue); outline-offset: -2px; }

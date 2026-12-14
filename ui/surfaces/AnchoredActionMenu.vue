@@ -3,7 +3,7 @@ import { onBeforeUnmount, onMounted, ref } from "vue";
 import { cycleFocus, outsideDialog } from "./dialog";
 import { useSurfacePlacement } from "./placement";
 
-const props = defineProps<{ anchor: HTMLElement; label: string; placement?: "below" }>();
+const props = defineProps<{ anchor: HTMLElement; label: string; placement?: "trigger" }>();
 const emit = defineEmits<{ dismiss: [] }>();
 const panel = ref<HTMLDialogElement>();
 const position = ref<Record<string, string>>({});
@@ -12,18 +12,19 @@ let observer: ResizeObserver | undefined;
 function place() {
   if (!panel.value?.open) return;
   const {left, right, top, bottom} = props.anchor.getBoundingClientRect();
-  if (props.placement === "below") {
+  if (props.placement === "trigger") {
     const width = Math.min(248, Math.max(0, window.innerWidth - 16));
     const x = Math.max(8, Math.min(right - width, window.innerWidth - width - 8));
-    const y = Math.max(8, Math.min(bottom + 5, window.innerHeight - panel.value.offsetHeight - 8));
+    const y = Math.max(8, Math.min(top, window.innerHeight - panel.value.offsetHeight - 8));
     position.value = {left: `${x}px`, top: `${y}px`, width: `${width}px`};
     return;
   }
   const edge = Math.max(13, Math.min(window.innerWidth - 12, left - 10));
-  const width = Math.min(220, edge - 12);
+  const width = Math.min(240, edge - 12);
   const height = panel.value.offsetHeight;
   const center = (top + bottom) / 2;
-  const y = Math.max(8, Math.min(center - height / 2, window.innerHeight - height - 8));
+  const safeTop = parseFloat(window.getComputedStyle?.(panel.value).getPropertyValue?.("--action-safe-top")) || 8;
+  const y = Math.max(8, Math.min(Math.max(safeTop, center - height / 2), window.innerHeight - height - 8));
   const tip = Math.max(16, Math.min(height - 16, center - y));
   position.value = {left: `${edge - width}px`, top: `${y}px`, width: `${width}px`, "--tip-y": `${tip}px`};
 }
@@ -63,7 +64,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <dialog ref="panel" class="anchored-action-menu" :class="{ 'anchored-action-below': placement === 'below' }" :aria-label="label" :style="position"
+  <dialog ref="panel" class="anchored-action-menu" :class="{ 'anchored-action-trigger': placement === 'trigger' }" :aria-label="label" :style="position"
     @click="outside" @cancel.stop.prevent="dismiss" @keydown="keydown">
     <div class="anchored-action-rows"><slot /></div>
   </dialog>
@@ -72,6 +73,7 @@ onBeforeUnmount(() => {
 <style scoped>
 .anchored-action-menu {
   --action-menu-glass: light-dark(rgb(245 245 248 / 94%), rgb(52 52 55 / 94%));
+  --action-safe-top: env(safe-area-inset-top, 0px);
   position: fixed;
   inset: auto;
   box-sizing: border-box;
@@ -81,7 +83,7 @@ onBeforeUnmount(() => {
   padding: 0;
   border: 0;
   overflow: visible;
-  border-radius: 21px;
+  border-radius: 32px;
   background: transparent;
   color: light-dark(var(--text), #fff);
   box-shadow: 0 8px 30px rgb(0 0 0 / 32%);
@@ -94,8 +96,9 @@ onBeforeUnmount(() => {
   max-height: calc(100dvh - 16px);
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 6px;
-  padding: 8px;
+  gap: 8px;
+  padding: 16px;
+  box-shadow: inset 0 0 1px 1px rgb(127 127 127 / 20%);
   border-radius: inherit;
   overflow-y: auto;
   overscroll-behavior: contain;
@@ -111,11 +114,11 @@ onBeforeUnmount(() => {
   clip-path: polygon(0 0, 100% 50%, 0 100%);
   pointer-events: none;
 }
-.anchored-action-below::after { content: none; }
-.anchored-action-below > .anchored-action-rows { gap: 0; padding: 4px 12px; }
+.anchored-action-trigger::after { content: none; }
+.anchored-action-trigger > .anchored-action-rows { gap: 0; padding: 8px 14px; }
 @supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
   .anchored-action-menu {
-    --action-menu-glass: light-dark(rgb(245 245 248 / 78%), rgb(52 52 55 / 80%));
+    --action-menu-glass: light-dark(rgb(245 245 248 / 78%), rgb(52 52 52 / 78%));
   }
   .anchored-action-rows, .anchored-action-menu::after {
     -webkit-backdrop-filter: blur(22px) saturate(135%);

@@ -44,9 +44,6 @@ export function assetRowExclusion(members: Row[]) {
   if (excluded.length === members.length) return "不计入";
   return `${excluded.map(member => member.currency).join("/")} 不计入`;
 }
-export function assetRowTypeLabel(account: Row, type: string) {
-  return accountGroup(account) === "信用账户" ? `[${type}]` : type;
-}
 export function accountCreditProfile(account: Row) {
   return creditProfile(account, mortgageLiabilities.value.has(account.id));
 }

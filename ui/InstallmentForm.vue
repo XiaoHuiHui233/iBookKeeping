@@ -22,6 +22,7 @@ import DatePicker from "./RuleDateDialog.vue";
 import Catalog from "./RuleCatalogSheet.vue";
 import Currency from "./RuleCurrencySheet.vue";
 import { useRulePicker } from "./useRulePicker";
+import Icon from "./Icon.vue";
 import Picker from "./InstallmentPicker.vue";
 const props = defineProps<{ mode: string; plan?: Row }>();
 const emit = defineEmits<{ close: [] }>();
@@ -94,12 +95,9 @@ const groups = [
   ["余数计算规则", ["rounding", "digits", "roundFirst"]],
 ] as [string, string[]][];
 const tips: Record<string, string> = {
-  date: "一般为信用卡申请分期的日期，执行时分固定",
+  date: "申请分期的日期，执行时分固定",
   releaseAmount: "向银行申请分期后立即恢复的额度",
   upfront: "分期本金计入欠款的方式",
-  interestFirst: "选择利息分摊至各期或全部记入首期",
-  interestQuotaFirst: "选择利息占用账户额度的时点",
-  roundFirst: "将按所选精度分摊后的差额计入指定期次",
 };
 type Choices = [any, string][];
 const accounts = computed(() =>
@@ -155,6 +153,7 @@ const choices = computed<Record<string, Choices>>(() => ({
   ],
 }));
 const help = ref(false);
+const pointerFocus = ref(false);
 const field = ref(""),
   message = ref(""),
   pending = ref(false),
@@ -305,10 +304,13 @@ async function submit(save: boolean) {
     ref="panel"
     aria-label="分期"
     class="inst-form"
+    :class="{ 'rule-pointer-focus': pointerFocus }"
+    @pointerdown.capture="pointerFocus = true"
+    @keydown.capture="pointerFocus = false"
     @cancel.prevent="!pending && dismiss()"
   >
     <header>
-      <button aria-label="返回" :disabled="pending" @click="dismiss">‹</button
+      <button aria-label="返回" :disabled="pending" @click="dismiss"><Icon name="back" :size="25" /></button
       ><strong
         >{{ purchase ? "消费分期" : "账单分期" }}
         <button
@@ -317,9 +319,9 @@ async function submit(save: boolean) {
           @click="help = !help"
         >
           ?</button
-        ><small>{{ plan ? "编辑分期" : "新增分期" }}</small></strong
+        ><small>{{ plan ? "编辑分期" : (purchase ? "购买商品时申请的分期" : "将已消费的账单分期") }}</small></strong
       ><button aria-label="保存分期" :disabled="blocked" @click="submit(!rebuilding)">
-        {{ rebuilding ? "预览" : "✓" }}
+        <template v-if="rebuilding">预览</template><Icon v-else name="check" :size="26" />
       </button>
     </header>
     <div class="body" :class="{ bill: !purchase }">
@@ -363,7 +365,7 @@ async function submit(save: boolean) {
                 >{{ labels[k]
                 }}<small v-if="tips[k]">{{ tips[k] }}</small></span
               ><span class="value" :class="{'bookkeeping-number':['amount','interest','releaseAmount'].includes(k)}">{{ display(k) }}</span
-              ><span aria-hidden="true" class="chevron">›</span>
+              ><span aria-hidden="true" class="chevron"><Icon name="right" :size="19" /></span>
             </button>
           </template>
         </div></template
@@ -410,11 +412,14 @@ async function submit(save: boolean) {
     </div>
     <Amount
       v-if="['amount', 'interest', 'releaseAmount'].includes(field)"
-      :title="labels[field]"
+      :title="field === 'releaseAmount' ? '额度恢复' : labels[field]"
+      class="schedule-amount"
+      :class="{ 'rule-pointer-focus': pointerFocus }"
+      @keydown.capture="pointerFocus = false"
       :hint="
         field === 'releaseAmount'
           ? '请输入恢复的额度（不能超过分期金额）'
-          : undefined
+          : field === 'amount' ? '请输入分期本金' : '请输入金额'
       "
       :digits="fractionDigits(f.currency)"
       :value="f[field]"
@@ -471,11 +476,6 @@ async function submit(save: boolean) {
 </template>
 <style scoped>
 .inst-form {
-  --card: #1c1c1c;
-  --text: #fafafa;
-  --cell: #343434;
-  --muted: #999;
-  --blue: #408ff7;
   box-sizing: border-box;
   position: fixed;
   inset: 0;
@@ -486,10 +486,10 @@ async function submit(save: boolean) {
   max-width: none;
   border: 0;
   border-radius: 0;
-  padding: env(safe-area-inset-top) 0 0;
-  background: #111;
+  padding: max(10px, env(safe-area-inset-top)) 0 0;
+  background: var(--bg);
   color: var(--text);
-  color-scheme: dark;
+  color-scheme: inherit;
   overflow: hidden;
   font: inherit;
 }
@@ -502,21 +502,24 @@ header {
   grid-template-columns: 44px 1fr 44px;
   align-items: center;
   text-align: center;
-  padding: 0 16px;
+  padding: 0 16px 10px;
   flex: none;
 }
 header > button {
   width: 44px;
   height: 44px;
   border-radius: 50%;
-  background: #2a2a2a;
-  color: white;
+  background: light-dark(var(--card), #303030);
+  color: inherit;
+  display: grid;
+  place-items: center;
   padding: 0;
   font-size: 26px;
 }
 header > button:last-child {
   font-size: 16px;
-  background: #408ff7;
+  background: #0391ff;
+  color: white;
 }
 header strong {
   font-size: 17px;
@@ -527,24 +530,26 @@ header strong button {
   height: 18px;
   min-height: 0;
   border-radius: 50%;
-  background: #363636;
-  color: #ddd;
+  background: #3979e9;
+  color: white;
+  vertical-align: middle;
   font-size: 12px;
 }
 header small {
   display: block;
   font-weight: 400;
-  color: #929292;
+  color: light-dark(var(--muted), #828282);
   font-size: 11px;
 }
 .body {
   overflow: auto;
   flex: 1;
   min-height: 0;
-  padding: 20px 16px max(24px, env(safe-area-inset-bottom));
+  padding: 10px 16px max(24px, env(safe-area-inset-bottom));
+  overscroll-behavior: contain;
 }
 .body.bill {
-  padding-bottom: calc(34px + max(24px, env(safe-area-inset-bottom)));
+  padding-bottom: calc(72px + max(24px, env(safe-area-inset-bottom)));
 }
 fieldset { margin: 16px 0; border: 1px solid #666; border-radius: 14px; }
 fieldset label { display: block; padding: 8px 0; }
@@ -553,18 +558,18 @@ fieldset input[type="number"] { width: 6em; }
 .group {
   border-radius: 23px;
   overflow: hidden;
-  background: #1c1c1c;
+  background: var(--card);
   margin: 0 0 15px;
 }
 .line {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 4px;
   width: 100%;
   min-height: 52.5px;
   box-sizing: border-box;
   margin: 0;
-  padding: 10px 20px;
+  padding: 7px 20px;
   border: 0;
   border-radius: 0;
   background: transparent;
@@ -573,76 +578,45 @@ fieldset input[type="number"] { width: 6em; }
   font-size: 16px;
 }
 .line + .line {
-  border-top: 1px solid #2b2b2b;
+  background: linear-gradient(light-dark(var(--line), #2b2b2b) 0 0) right top / calc(100% - 20px) 1px no-repeat;
 }
+.line:has(small) { min-height: 65px; }
+.line > span:first-child { flex: none; max-width: 70%; }
 .line small {
   display: block;
-  margin-top: 4px;
-  font-size: 12px;
-  line-height: 1.4;
-  color: #999;
+  font-size: 11px;
+  line-height: 15px;
+  color: light-dark(var(--muted), #777);
 }
 .value {
   margin-left: auto;
+  min-width: 0;
   max-width: 52%;
   text-align: right;
-  color: #909090;
-  overflow-wrap: anywhere;
+  color: light-dark(var(--muted), #909090);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 15px;
 }
 .chevron {
-  color: #777;
-}
-.line input {
-  appearance: none;
-  flex: none;
-  position: relative;
-  width: 63px;
-  height: 28px;
-  min-height: 0;
-  margin: 0 0 0 auto;
-  padding: 0;
-  border: 0;
-  border-radius: 18px;
-  background: #59595c;
-}
-.line input:before {
-  content: "";
-  position: absolute;
-  left: 3px;
-  top: 2px;
-  width: 37px;
-  height: 24px;
-  border-radius: 16px;
-  background: white;
-  transition: transform 0.16s;
-}
-.line input:checked {
-  background: #24884c;
-}
-.line input:checked:before {
-  transform: translateX(20px);
+  color: var(--muted);
+  margin-right: -9px;
 }
 h3 {
   font-size: 12px;
   line-height: 16px;
   font-weight: 400;
-  color: #999;
-  margin: 0 0 9px 20px;
+  color: light-dark(var(--muted), #777);
+  margin: 0 0 9px;
 }
 [role="alert"] {
   position: sticky;
   top: 0;
-  background: #452622;
+  background: light-dark(#ffe2dc, #452622);
   padding: 8px;
   z-index: 1;
 }
-.inst-form :deep(.field-bar) { margin-inline: 12px; }
-.inst-form :deep(.rule-catalog[data-mode="book"] .sheet-handle) {
-  height: 3px;
-  margin-block: 5px;
-}
-.inst-form :deep(.rule-catalog[data-mode="book"] .sheet-bar button) { padding: 0; }
-.inst-form :deep(.rule-catalog[data-mode="book"] .sheet-choices) { padding: 1px 0; }
 .inst-form::backdrop {
   background: #0006;
 }
@@ -670,11 +644,6 @@ h3 {
     to {
       opacity: 1;
     }
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  .line input:before {
-    transition: none;
   }
 }
 </style>

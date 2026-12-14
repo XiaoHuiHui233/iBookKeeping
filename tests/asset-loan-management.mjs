@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { setMaxListeners } from 'node:events';
+import { getEventListeners, setMaxListeners } from 'node:events';
 import { test } from 'node:test';
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
@@ -9,8 +9,15 @@ import { createRenderer, h, markRaw, nextTick, reactive } from 'vue';
 import { readLoanRoute } from '../ui/assetLoans.ts';
 
 // Only the platform boundary is stubbed. There is no browser or network.
-const windowEvents = new EventTarget();
-const documentEvents = new EventTarget();
+// Node 26.7 accepts `true` on add but only reads options.capture on removal.
+// Match the DOM so unmounted capture listeners cannot swallow later popstates.
+class BrowserEvents extends EventTarget {
+  removeEventListener(type, listener, options) {
+    super.removeEventListener(type, listener, typeof options === 'boolean' ? { capture: options } : options);
+  }
+}
+const windowEvents = new BrowserEvents();
+const documentEvents = new BrowserEvents();
 // Repeated in-memory mounts exercise a root whose production listeners live for the page lifetime.
 setMaxListeners(0,windowEvents,documentEvents);
 const storage = new Map();
@@ -459,7 +466,7 @@ test('assets and hidden assets share classification and keep the book’s explic
     assert.match(text(byClass(funds, 'asset-group-total')[0]), /^余额：¥/);
     assert.ok(byClass(funds, 'asset-row-balance').some(row => /^HKD/.test(text(row))));
     assert.ok(byClass(funds, 'asset-row-balance').some(row => /^¥ 2(?:\.00)?$/.test(text(row))));
-    assert.match(text(home[homeNames.indexOf('信用账户')]), /计划对应样本\[房贷\]/);
+    assert.match(text(home[homeNames.indexOf('信用账户')]), /计划对应样本房贷/);
     assert.match(text(home[homeNames.indexOf('自定义组')]), /样本2公积金/);
     assert.doesNotMatch(text(root), /归档充值样本|往来样本/);
     const eye = flatten(root).find(el => el.props['aria-keyshortcuts'] === 'Shift+Enter');
@@ -470,7 +477,7 @@ test('assets and hidden assets share classification and keep the book’s explic
     assert.deepEqual(hiddenNames, [...saved.groups, '自定义组']);
     verifyRows(hiddenGroups, hiddenNames, 'hidden-asset-name');
     assert.match(text(hiddenGroups[hiddenNames.indexOf('自定义组')]), /样本2不计入公积金/);
-    assert.match(text(hiddenGroups[hiddenNames.indexOf('信用账户')]), /\[蚂蚁花呗\]/);
+    assert.match(text(hiddenGroups[hiddenNames.indexOf('信用账户')]), /蚂蚁花呗/);
     history.back();
     await settle();
     assert.match(loanAmount('借入'), /^¥ 2(?:\.00)?$/);
@@ -667,13 +674,16 @@ test('visible detail menu uses the existing delete guard and moves the selected 
   try {
     await choose('菜单样本详情');
     const trigger = await choose('更多');
+    const beforeEdit = getEventListeners(windowEvents, 'popstate');
     await choose('修改');
-    assert.ok(v.find('p','币种 USD'));
-    const editorTitle = v.find('h2','编辑账户');
+    assert.match(text(v.find('div','账户币种')), /\(USD\).*已锁定/);
+    const editorTitle = v.find('h2','修改账户');
     assert.ok(editorTitle, 'More → 修改 opens the editor');
     v.click('返回', flatten(editorTitle.parent));
     await v.settle();
-    assert.ok(!v.find('h2','编辑账户'), 'editor Back closes the editor');
+    assert.ok(!v.find('h2','修改账户'), 'editor Back closes the editor');
+    assert.deepEqual(getEventListeners(windowEvents, 'popstate'), beforeEdit,
+      'a closed editor must not intercept later Back events on #assets');
     assert.ok(document.activeElement === trigger, 'closing account editor restores focus to More');
     await choose('更多');
     await choose('删除账户');
@@ -715,22 +725,25 @@ test('visible merged row selects the native member before editing', async () => 
     assert.deepEqual(v.writes, []);
     v.click('HKD');
     await v.settle();
-    assert.ok(v.find('h2','编辑账户'));
+    assert.ok(v.find('h2','修改账户'));
     assert.deepEqual(v.writes, []);
     v.handleWrite = ({action,data}) => {
       assert.equal(action,'editAccount');
       assert.equal(data.id,103);
       assert.equal(data.book,7);
-      assert.equal(data.currency,'HKD');
-      assert.equal(data.visible,true);
+      assert.equal(data.editVersion,1);
+      assert.equal(Object.hasOwn(data,'currency'),false);
+      assert.equal(Object.hasOwn(data,'visible'),false);
       assert.ok(!Object.hasOwn(data, 'presentationLogo'));
       return {ok:true,json:async()=>({id:103})};
     };
     const form = v.all().find(el=>el.props.id==='ledger-editor-form');
+    assert.match(text(v.find('div','账户币种')), /\(HKD\).*已锁定/);
     assert.ok(flatten(form).some(el=>el.props['data-logo']==='bank-icbc'));
     await form.props.onSubmit({preventDefault(){}});
     await v.settle();
     assert.equal(v.writes.length,1);
+    assert.ok(!v.find('h2','修改账户'));
     assert.ok(v.all().some(n=>n.props['data-account-ids']==='101,103'));
   } finally {v.app.unmount();}
 });
@@ -825,8 +838,8 @@ test('hidden detail scopes transactions and returns to the mounted list', async 
     const row = v.click('[原名]合并样本 CNY详情',v.inside());
     await v.settle();
     assert.ok(v.find('h1','账户详情',v.inside()));
-    assert.match(text(v.dialog()), /样本更多账户余额 \(CNY\)¥7\.00/);
-    assert.match(text(v.dialog()), /2025年 05月05-01 — 05-31流出 ¥1\.00流入 ¥3\.00/);
+    assert.match(text(v.dialog()), /样本不计入更多账户余额 \(CNY\)¥7\.00/);
+    assert.match(text(v.dialog()), /2025年 05月5月1日 - 5月31日流出 ¥1\.00流入 ¥3\.00/);
     assert.match(text(v.dialog()), /05-05 星期一流入 ¥3\.00流出 ¥1\.00.*样本转入.*样本转出/s);
     assert.doesNotMatch(text(v.dialog()), /美元流水|其他账本流水/);
     assert.deepEqual(v.inside().filter(el => el.tag==='details').map(el => el.props.open),[true,false]);
@@ -895,11 +908,11 @@ test('hidden detail actions use the chosen native account and only write on conf
   try {
     await v.open();
     await choose('[原名]合并样本 USD详情');
-    assert.equal(v.find('button','记一笔',v.inside()).props.disabled,true);
+    assert.equal(v.find('button','记一笔',v.inside()).props.disabled,false, 'explicitly selected hidden wallets remain usable');
     await more();
     await choose('修改');
-    assert.ok(v.find('h2','编辑账户'));
-    assert.ok(v.find('p','币种 USD'));
+    assert.ok(v.find('h2','修改账户'));
+    assert.match(text(v.find('div','账户币种')), /\(USD\).*已锁定/);
     assert.equal(v.find('input','名称').props['onUpdate:modelValue'] instanceof Function,true);
     history.back();
     await v.settle();
@@ -1055,8 +1068,9 @@ test('swiping a hidden row reveals the three shortcuts without writing or openin
     assert.equal(data.book,7);
     if (action==='editAccount') {
       assert.equal(data.id,104);
-      assert.equal(data.currency,'CNY');
-      assert.equal(data.visible,false);
+      assert.equal(data.editVersion,1);
+      assert.equal(Object.hasOwn(data,'currency'),false);
+      assert.equal(Object.hasOwn(data,'visible'),false);
       return returned({id:104});
     }
     assert.equal(action,'assetPreferences');
@@ -1092,14 +1106,18 @@ test('swiping a hidden row reveals the three shortcuts without writing or openin
     assert.ok(v.find('h2','已隐藏资产',v.inside()));
     assert.deepEqual(v.writes,[]);
 
-    v.dialog().scrollTop=155;
+    const listDialog = v.dialog();
+    listDialog.scrollTop=155;
     v.click('编辑',inRow());
     await v.settle();
-    assert.ok(v.find('h2','编辑账户'));
+    assert.equal(listDialog.open,false);
+    assert.ok(v.find('h2','修改账户'));
     const editForm = v.all().find(el=>el.props.id==='ledger-editor-form');
+    assert.match(text(v.find('div','账户币种')), /\(CNY\).*已锁定/);
     await editForm.props.onSubmit({preventDefault(){}});
     await v.settle();
     assert.ok(v.find('h2','已隐藏资产',v.inside()));
+    assert.strictEqual(v.dialog(),listDialog);
     assert.equal(v.dialog().scrollTop,155);
     assert.strictEqual(document.activeElement,front());
     assert.equal(v.accounts.find(a=>a.id===104).visible,false);

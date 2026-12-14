@@ -114,10 +114,10 @@ function move(from: number, to: number) {
         </div>
         <div v-if="menu" class="loan-popover" id="loan-actions-menu" role="group" aria-label="借款管理操作">
           <button ref="firstAction" type="button" @click="navigate('scope')">
-            <Icon name="filter" :size="20" /><span>显示范围<small>{{ onHome ? '同时显示在资产首页' : '仅在借入／借出管理页显示' }}</small></span><Icon name="right" :size="15" />
+            <span>显示范围<small>{{ onHome ? '同时显示在资产首页' : '仅在借入／借出管理页显示' }}</small></span><Icon name="right" :size="15" />
           </button>
-          <button type="button" @click="navigate('archive')"><Icon name="briefcase" :size="20" />查看已归档</button>
-          <button type="button" @click="navigate('sort')"><Icon name="list" :size="20" />排序</button>
+          <button type="button" @click="navigate('archive')">查看已归档</button>
+          <button type="button" @click="navigate('sort')">排序</button>
         </div>
       </template>
     </header>
@@ -164,8 +164,8 @@ function move(from: number, to: number) {
 <style scoped>
 .loan-management {
   --loan-top: max(12px, env(safe-area-inset-top));
-  --loan-left: max(14px, env(safe-area-inset-left));
-  --loan-right: max(14px, env(safe-area-inset-right));
+  --loan-left: max(16px, env(safe-area-inset-left));
+  --loan-right: max(16px, env(safe-area-inset-right));
   position: fixed;
   inset: 0;
   z-index: 5;
@@ -199,12 +199,13 @@ function move(from: number, to: number) {
   box-shadow: inset 0 1px 2px rgb(255 255 255 / 13%), inset 0 -1px 1px rgb(0 0 0 / 22%);
 }
 .loan-back, .loan-segments, .loan-actions { grid-row: 1; }
-.loan-back, .loan-actions button { display: grid; place-items: center; padding: 0; width: 42px; height: 42px; }
-.loan-back { grid-column: 1; justify-self: start; }
+.loan-back, .loan-actions button { display: grid; place-items: center; padding: 0; width: 48px; height: 42px; }
+.loan-back { grid-column: 1; justify-self: start; width: 44px; height: 44px; }
 .loan-segments { grid-column: 2; justify-self: center; display: flex; padding: 3px; }
 .loan-segments button {
-  min-height: 36px; min-width: clamp(45px, 15vw, 68px); padding: 0 7px; border-radius: inherit; background: none; font-size: 15px;
+  position: relative; min-height: 26px; min-width: clamp(40px, 14vw, 56px); padding: 0 7px; border-radius: inherit; background: none; font-size: 13px;
 }
+.loan-segments button::after { content: ""; position: absolute; inset: -9px 0; }
 .loan-segments button[aria-pressed="true"] {
   background: light-dark(#fff, #181818); font-weight: 700; box-shadow: 0 1px 2px rgb(0 0 0 / 24%);
 }
@@ -214,26 +215,29 @@ function move(from: number, to: number) {
 .loan-popover {
   position: absolute;
   z-index: 1;
-  top: calc(100% - 4px);
+  top: var(--loan-top);
+  max-height: calc(100dvh - var(--loan-top) - 8px);
+  overflow-y: auto;
   right: var(--loan-right);
   width: min(250px, calc(100vw - var(--loan-left) - var(--loan-right)));
-  padding: 5px;
+  padding: 9px 15px;
   border: 1px solid light-dark(rgb(0 0 0 / 12%), rgb(255 255 255 / 14%));
-  border-radius: 22px;
+  border-radius: 32px;
   background: light-dark(rgb(248 248 250 / 94%), rgb(45 45 46 / 94%));
   -webkit-backdrop-filter: blur(18px) saturate(125%);
   backdrop-filter: blur(18px) saturate(125%);
   box-shadow: 0 12px 35px rgb(0 0 0 / 36%);
 }
 .loan-popover button, .loan-scope button {
-  display: flex; align-items: center; gap: 12px; width: 100%; min-height: 48px; text-align: left; background: none;
+  display: flex; align-items: center; gap: 12px; width: 100%; min-height: 44px; text-align: left; background: none;
 }
+.loan-popover button { font-size: 17px; }
 .loan-popover button > span { flex: 1; }
 .loan-popover button > span small { margin-top: 2px; color: light-dark(var(--muted), #b0b0b3); }
-.loan-popover button + button, .loan-scope button + button, .loan-row + .loan-row { border-top: 1px solid var(--line); }
+.loan-scope button + button, .loan-row + .loan-row { border-top: 1px solid var(--line); }
 .loan-popover button:is(:hover, :focus-visible), .loan-row button:is(:hover, :focus-visible) { background: light-dark(rgb(0 0 0 / 5%), rgb(255 255 255 / 6%)); }
 .loan-dismiss { position: fixed; inset: 0; z-index: 1; }
-.loan-empty { flex: 1; display: grid; place-items: center; margin: 0; color: light-dark(var(--muted), #68686e); font-size: 15px; }
+.loan-empty { flex: 1; display: grid; place-items: center; margin: 0; padding-bottom: 22px; color: light-dark(var(--muted), #686868); font-size: 17px; font-weight: 600; }
 .loan-body { width: min(100%, 620px); margin: 0 auto; padding: 12px var(--loan-right) 24px var(--loan-left); }
 .loan-list { margin: 0; padding: 0; border-radius: 18px; background: var(--card); }
 .loan-row { display: flex; align-items: center; gap: 5px; min-width: 0; padding-right: 8px; }

@@ -1,5 +1,6 @@
 .tag-management {
   --surface: var(--card);
+  --tm-top: max(16px, env(safe-area-inset-top));
   background: var(--bg);
   color: var(--text);
   position: fixed;
@@ -20,7 +21,6 @@
 }
 [data-theme="dark"] .tag-management {
   --bg: #111;
-  --surface: #1e1e1e;
   --cell: #292929;
   --text: #fafafa;
   --muted: #999;
@@ -40,19 +40,26 @@
   text-align: center;
 }
 .tm-bar {
-  height: 64px;
+  height: calc(var(--tm-top) + 54px);
   flex: none;
-  padding: 8px 16px;
+  padding: var(--tm-top) 16px 10px;
+  font-size: 17px;
+}
+.tm-bar strong, .tm-formbar strong { font-weight: 500; }
+.tm-bar:not(.overlay) {
+  box-shadow: inset 0 -1px var(--line);
 }
 .tm-bar button {
   justify-self: start;
-  background: var(--cell);
+  display: grid;
+  place-items: center;
+  background: light-dark(var(--card), #303030);
+  box-shadow: inset 0 0 0 1px #9992;
   border-radius: 30px;
   padding: 0 16px;
   height: 44px;
 }
 .tm-bar button:first-child {
-  font-size: 34px;
   width: 44px;
   padding: 0;
   line-height: 1;
@@ -61,11 +68,10 @@
   justify-self: end;
 }
 .tm-bar button.tm-check {
-  background: #4898ff;
+  background: #0093ff;
   color: white;
   width: 44px;
   padding: 0;
-  font-size: 27px;
 }
 .tm-scroll,
 .tm-sort {
@@ -75,7 +81,7 @@
   min-height: 0;
 }
 .tm-scroll {
-  padding: 10px 18px 20px;
+  padding: 10px 18px max(20px, env(safe-area-inset-bottom));
 }
 .tm-toggle {
   width: 100%;
@@ -83,16 +89,16 @@
   align-items: center;
   justify-content: space-between;
   height: 50px;
-  padding: 0 18px;
+  padding: 0 18px 0 20px;
 }
 .tag-management .tm-toggle {
-  background: var(--cell);
+  background: light-dark(var(--cell), #232323);
   border-radius: 14px;
 }
 .tm-toggle i {
-  width: 64px;
+  width: 63px;
   height: 28px;
-  background: #888;
+  background: light-dark(#d3d3d7, #59585d);
   border-radius: 20px;
   padding: 2px;
   box-sizing: border-box;
@@ -101,12 +107,12 @@
   content: "";
   display: block;
   background: white;
-  width: 36px;
+  width: 37px;
   height: 24px;
   border-radius: 20px;
 }
 .tm-toggle[aria-checked="true"] i {
-  background: #18c752;
+  background: #2fd159;
 }
 .tm-toggle[aria-checked="true"] i:after {
   margin-left: auto;
@@ -120,8 +126,16 @@
   height: 40px;
 }
 .tm-group button {
-  font-size: 14px;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 15px;
+  min-width: 0;
   padding: 8px 6px;
+}
+.tm-group button span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.tm-group button:last-child:not(:only-child) {
+  flex: none;
 }
 .tm-group button + button {
   padding-inline: 16px;
@@ -131,7 +145,7 @@
   display: flex;
   flex-wrap: wrap;
   gap: 9px;
-  padding: 12px 13px;
+  padding: 11px 13px;
   border-radius: 15px;
   background: var(--surface);
 }
@@ -151,62 +165,71 @@
   box-shadow: inset 0 0 0 1px var(--muted);
 }
 .tag-management .tm-footer {
-  height: clamp(50px, 9dvh, 76px);
-  font-size: 12px;
+  flex: none;
+  height: calc(40px + max(16px, env(safe-area-inset-bottom)));
+  font-size: 11px;
   color: var(--muted);
-  padding-bottom: env(safe-area-inset-bottom);
+  padding-bottom: max(16px, env(safe-area-inset-bottom));
 }
 .tm-dialog {
   position: fixed;
-  inset: 0;
+  inset: env(safe-area-inset-top) 0 env(safe-area-inset-bottom);
   margin: auto;
-  width: min(81%, 350px);
+  width: min(320px, calc(100% - 32px));
   height: fit-content;
   border: 1px solid #8883;
-  border-radius: 30px;
-  background: color-mix(in srgb, var(--surface) 85%, transparent);
+  border-radius: 38px;
+  background: color-mix(in srgb, var(--surface) 80%, transparent);
+  -webkit-backdrop-filter: blur(20px);
   backdrop-filter: blur(20px);
   color: inherit;
   padding: 15px;
   box-sizing: border-box;
-  max-height: 90dvh;
+  max-height: calc(100dvh - env(safe-area-inset-top) - env(safe-area-inset-bottom) - 16px);
   overflow: auto;
 }
 .tm-dialog::backdrop {
-  background: #0007;
+  background: #0008;
+}
+.tm-sheet::backdrop {
+  background: #0005;
 }
 .tm-menu {
   display: grid;
   gap: 8px;
   text-align: center;
+  font-size: 17px;
+  font-weight: 500;
 }
 .tm-menu strong {
-  padding: 6px 0 12px;
+  padding: 5px 0 10px;
+  overflow-wrap: anywhere;
   font-weight: 500;
 }
 .tm-menu button {
   min-height: 48px;
   border-radius: 30px;
-  background: color-mix(in srgb, var(--text) 12%, transparent);
+  background: color-mix(in srgb, var(--text) 14%, transparent);
 }
 .tm-menu .danger {
   color: #fa6469;
 }
 .tm-dialog.tm-sheet {
-  inset: auto 0 calc(var(--ime) + max(10px, env(safe-area-inset-bottom)));
+  inset: auto 0 max(calc(var(--ime) + 12px), env(safe-area-inset-bottom));
   width: min(calc(100% - 20px), 540px);
   background: var(--surface);
   border: 0;
-  padding: 8px 16px 14px;
-  max-height: calc(100dvh - var(--ime) - 12px);
+  padding: 8px 18px 14px;
+  max-width: 100%;
+  max-height: calc(100dvh - max(calc(var(--ime) + 12px), env(safe-area-inset-bottom)) - env(safe-area-inset-top) - 8px);
 }
 .tm-grip {
   display: block;
   margin: auto;
   width: 36px;
-  height: 4px;
+  height: 3px;
   border-radius: 4px;
-  background: var(--muted);
+  background: light-dark(var(--muted), #bfbfbf);
 }
 .tm-formbar {
   height: 42px;
@@ -214,12 +237,14 @@
 }
 .tm-formbar button {
   justify-self: start;
-  font-size: 22px;
+  display: grid;
+  place-items: center;
+  min-height: 42px;
 }
 .tm-formbar button:last-child {
   justify-self: end;
   font-size: 16px;
-  color: var(--blue);
+  color: light-dark(var(--blue), #0093ff);
 }
 .tm-dialog form > input {
   box-sizing: border-box;
@@ -229,13 +254,15 @@
   color: inherit;
   background: var(--cell);
   font: inherit;
-  padding: 13px;
+  padding: 12px 15px;
+  line-height: 21px;
 }
 .tm-mode {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  margin-top: 10px;
+  margin-top: 9px;
+  padding-left: 5px;
   color: var(--muted);
   font-size: 12px;
 }
@@ -245,7 +272,8 @@
   padding: 2px;
 }
 .tm-mode button {
-  padding: 3px 10px;
+  padding: 3px 0;
+  width: 71px;
   border-radius: 16px;
   color: var(--text);
   font-size: 11px;
@@ -258,7 +286,7 @@
   display: flex;
   overflow-x: auto;
   gap: 15px;
-  padding: 10px 6px 0;
+  padding: 9px 6px 0;
   scrollbar-width: none;
 }
 .tm-colors > * {
@@ -297,13 +325,20 @@
   border-radius: 50%;
 }
 .tm-sort > div {
-  padding: 0 16px;
+  padding: 0 10px 0 16px;
+  position: relative;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  background: var(--surface);
+  background: light-dark(var(--bg), #000);
   height: 52px;
-  border-bottom: 1px solid var(--line);
+}
+.tm-sort > div::after {
+  content: "";
+  position: absolute;
+  inset: auto 16px 0;
+  height: 1px;
+  background: var(--line);
 }
 .tm-sort button {
   color: var(--muted);
@@ -330,19 +365,9 @@
 .tm-mode button {
   background: none;
 }
-.tm-footer {
-  flex: none;
-}
-
 .tm-colors label {
   margin: 0;
   display: block;
-}
-.tm-sort > div {
-  background: var(--bg);
-}
-[data-theme="dark"] .tm-sort > div {
-  background: #000;
 }
 .tm-formbar button:first-child {
   padding-left: 6px;
@@ -351,16 +376,9 @@
   padding-right: 0;
 }
 
-.tm-dialog:not(.tm-sheet) {
-  transform: translateY(-1.4dvh);
-  background: color-mix(in srgb, var(--surface) 66%, transparent);
-}
 .tm-dialog form > input:focus {
   outline: none;
   caret-color: var(--blue);
-}
-.tag-management .tm-footer {
-  padding-bottom: max(16px, env(safe-area-inset-bottom));
 }
 .tm-colors label {
   align-self: start;
@@ -374,16 +392,13 @@
   background: color-mix(in srgb, var(--bg) 84%, transparent);
 }
 .tm-bar.overlay ~ .tm-scroll {
-  padding-top: 74px;
+  padding-top: calc(var(--tm-top) + 64px);
   padding-bottom: 46px;
 }
 .tm-bar.overlay ~ p[role="alert"] {
   position: relative;
   z-index: 2;
   background: var(--surface);
-}
-.tm-dialog.tm-sheet {
-  max-width: 100%;
 }
 .tm-sort button {
   font-size: 0;
@@ -395,8 +410,9 @@
 }
 .tm-sort button::before {
   content: "";
-  width: 20px;
+  width: 22px;
   height: 11px;
+  opacity: .6;
   background: linear-gradient(var(--muted) 1px, transparent 1px) 0 0/100% 5px;
 }
 

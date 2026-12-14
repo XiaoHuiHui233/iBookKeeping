@@ -63,7 +63,9 @@ function apply(value: string | number) {
           :aria-pressed="draft.book === b.id"
           @click="apply(b.id)"
         >
-          <i aria-hidden="true">💡</i>{{ b.name }}<span>›</span>
+          <i aria-hidden="true"><svg width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="1.7" stroke-linecap="round">
+            <path d="M10 21h4m-5-3h6m0-2c0-3 3-3 3-8a6 6 0 0 0-12 0c0 5 3 5 3 8zM12 16v-5m-2-2 2 2 2-2"/>
+          </svg></i>{{ b.name }}<span>›</span>
         </button>
       </template>
       <EntryCategories
@@ -89,10 +91,10 @@ function apply(value: string | number) {
   max-width: 100%;
   max-height: 82dvh;
   border: 0;
-  border-radius: 22px 22px 0 0;
-  padding: 0 14px max(18px, env(safe-area-inset-bottom));
+  border-radius: 29px 29px 0 0;
+  padding: 0 16px max(18px, env(safe-area-inset-bottom));
   box-sizing: border-box;
-  background: light-dark(var(--card), #222225);
+  background: var(--card);
   color: var(--text);
 }
 .rule-catalog[open] {
@@ -100,24 +102,25 @@ function apply(value: string | number) {
   flex-direction: column;
 }
 .rule-catalog::backdrop {
-  background: #0008;
+  background: #0005;
 }
 .rule-catalog[data-mode="category"] {
   height: min(48dvh, 460px);
 }
 .sheet-handle {
   width: 36px;
-  height: 4px;
+  height: 3px;
   flex: none;
-  margin: 8px auto;
-  background: #8888;
+  margin: 7px auto 0;
+  background: light-dark(#888, #c3c3c3);
   border-radius: 4px;
 }
 .sheet-bar {
   display: grid;
   grid-template-columns: 1fr auto 1fr;
   align-items: center;
-  min-height: 48px;
+  min-height: 44px;
+  font-size: 16px;
 }
 .sheet-bar button {
   justify-self: start;
@@ -125,11 +128,14 @@ function apply(value: string | number) {
   color: inherit;
   min-height: 44px;
   min-width: 44px;
-  font-size: 24px;
+  font-size: 22px;
+  text-align: left;
+  padding: 0;
 }
 .sheet-bar button:last-child {
   justify-self: end;
-  color: #368cfa;
+  color: var(--blue);
+  text-align: right;
   font-size: 16px;
 }
 .sheet-choices {
@@ -142,7 +148,9 @@ function apply(value: string | number) {
   gap: 12px;
   align-items: center;
   width: 100%;
-  min-height: 52px;
+  min-height: 51px;
+  padding-inline: 4px;
+  font-weight: 600;
   background: transparent;
   color: inherit;
 }
@@ -160,6 +168,7 @@ function apply(value: string | number) {
   color: var(--muted);
 }
 .rule-catalog :deep(.category-grid) {
-  row-gap: 14px;
+  row-gap: 5px;
+  --symbol-size: 43px;
 }
 </style>

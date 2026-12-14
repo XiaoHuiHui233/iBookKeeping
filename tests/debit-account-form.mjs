@@ -760,7 +760,7 @@ try {
   await expect(nested).toBeFocused();
 
   await visit("savings");
-  await button("定额存钱计划").click();
+  await button("定额存钱法").click();
   const savingUnit = page.getByRole("button", {name:/^货币单位/});
   await savingUnit.click();
   await option("USD").click();

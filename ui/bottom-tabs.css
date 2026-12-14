@@ -1,59 +1,110 @@
 .tabs.bottom-tabs {
-  background: #252529;
-  border-color: rgb(255 255 255 / 18%);
-  box-shadow: 0 4px 18px rgb(0 0 0 / 22%);
-  -webkit-backdrop-filter: none;
-  backdrop-filter: none;
+  /* A wider highlight than the hit slot keeps the outer caps concentric. */
+  --overhang: 6.5px;
+  --entry-space: 0px;
+  --tab-glass: light-dark(rgb(250 250 252 / 76%), rgb(35 35 35 / 78%));
+  --tab-blur: 3.5px;
+  --tab-highlight: light-dark(rgb(0 0 0 / 8%), rgb(255 255 255 / 15%));
+  --tab-active: light-dark(#097ac2, #1fb3ff);
+  position: fixed;
+  z-index: 3;
+  left: 50%;
+  transform: translateX(-50%);
+  bottom: max(8px, calc(env(safe-area-inset-bottom) - 13px));
+  width: min(351px, calc(100% - 32px));
+  height: 62px;
+  display: flex;
+  padding: 4px calc(4px + var(--overhang));
+  border-radius: 32px;
+  background: light-dark(#f8f8fa, #252525);
+  box-shadow: inset 0 0 0 .6px light-dark(rgb(0 0 0 / 12%), rgb(255 255 255 / 18%)),
+    0 4px 16px light-dark(rgb(0 0 0 / 10%), rgb(0 0 0 / 20%));
+}
+
+/* The asset list uses the brighter glass with a dark selection. */
+.bottom-tabs.asset-mobile-tabs {
+  --tab-glass: light-dark(rgb(250 250 252 / 76%), rgb(73 73 73 / 55%));
+  --tab-highlight: light-dark(rgb(0 0 0 / 9%), rgb(0 0 0 / 52%));
+  --tab-active: light-dark(#097ac2, #0c9fff);
+  --tab-blur: 2.5px;
 }
 
 @supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
   .tabs.bottom-tabs {
-    background: rgb(30 30 34 / 78%);
-    -webkit-backdrop-filter: blur(18px) saturate(135%);
-    backdrop-filter: blur(18px) saturate(135%);
+    background: var(--tab-glass);
+    -webkit-backdrop-filter: blur(var(--tab-blur)) saturate(145%);
+    backdrop-filter: blur(var(--tab-blur)) saturate(145%);
   }
 }
 
 .bottom-tabs .tab-track {
   position: absolute;
-  inset: 5px;
+  inset: 4px calc(4px + var(--overhang));
+  right: calc(4px + var(--overhang) + var(--entry-space));
   pointer-events: none;
 }
 
 .tab-track i {
   display: block;
-  width: calc(100% / var(--tab-count, 4));
+  margin-left: calc(-1 * var(--overhang));
+  width: calc(100% / var(--tab-count, 4) + 2 * var(--overhang));
   height: 100%;
-  border-radius: 32px;
-  background: #383839;
-  transform: translateX(calc(var(--tab-index) * 100%));
+  border-radius: 28px;
+  background: var(--tab-highlight);
+  transform: translateX(calc(var(--tab-index) * (100% - 2 * var(--overhang))));
 }
 
-.tabs.bottom-tabs button {
+.bottom-tabs button {
   position: relative;
+  flex: 1;
   min-width: 0;
   min-height: 44px;
-  color: #e5e5e9;
+  padding: 2px 0 0;
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  grid-template-rows: 24px 14px;
+  gap: 1.5px;
+  background: none;
+  border-radius: 28px;
+  color: light-dark(#313135, #f4f4f4);
+  font-size: 9.5px;
+  line-height: 14px;
+  font-weight: 500;
+  -webkit-tap-highlight-color: transparent;
 }
 
-.tabs.bottom-tabs button.active {
-  background: transparent;
-  color: #83caff;
+.bottom-tabs button.active { color: var(--tab-active); }
+.bottom-tabs button:not(.dock-entry) svg,
+.ipad-rail .rail-tab svg {
+  fill: currentColor;
+  fill-rule: evenodd;
+  stroke: none;
+  overflow: visible;
 }
 
-.tabs.bottom-tabs.with-dock-entry .tab-track { right: 49px; }
-.tabs.bottom-tabs .dock-entry {
-  padding: 0;
+.tabs.bottom-tabs.with-dock-entry { --entry-space: 52px; }
+.bottom-tabs .dock-entry {
   flex: 0 0 44px;
-  background: var(--gold);
+  margin-left: 8px;
+  padding: 0;
+  height: 44px;
+  align-self: center;
+  grid-template-rows: auto;
+  background: #ffbc20;
   color: #302613;
   touch-action: manipulation;
 }
 
 @media (prefers-reduced-motion: no-preference) {
   .tab-track i {
-    transition: transform 160ms ease-out;
+    transition: transform 260ms cubic-bezier(.22,.8,.22,1), background-color 180ms;
   }
+  .tabs.bottom-tabs, .ipad-rail .rail-tab { transition: background-color 180ms, color 150ms; }
+  .bottom-tabs button, .ipad-rail .rail-tab svg, .ipad-rail .rail-actions button {
+    transition: color 150ms, transform 160ms ease-out;
+  }
+  .bottom-tabs button:active, .ipad-rail .rail-tab:active svg, .ipad-rail .rail-actions button:active { transform: scale(.93); }
 
   /* Distinct names restart the entrance on the existing, focusable page. */
   .bottom-tabs + .page {
@@ -69,12 +120,3 @@
   @keyframes enter-savings { from { opacity: .86; } }
   @keyframes enter-reports { from { opacity: .86; } }
 }
-
-.tabs.bottom-tabs {
-  bottom: max(8px, calc(env(safe-area-inset-bottom) - 12px));
-  width: min(362px, calc(100% - 32px));
-}
-:root[data-theme="dark"] .tabs.bottom-tabs { background: rgb(35 35 35 / 78%); }
-:root[data-theme="dark"] .bottom-tabs .tab-track i { background: rgb(255 255 255 / 15%); }
-#app:has(> main.home-page) .bottom-tabs button { padding-block: 3.5px; }
-:root[data-theme="dark"] #app:has(> main.home-page) .bottom-tabs .tab-track i { background: #404040; }

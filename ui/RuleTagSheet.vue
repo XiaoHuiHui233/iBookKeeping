@@ -3,7 +3,6 @@ import { computed, nextTick, ref } from "vue";
 import {
   catalog as bookCatalog,
   sections,
-  tagColor,
   type TagChange,
 } from "./tagCatalog";
 import { useRulePicker } from "./useRulePicker";
@@ -132,7 +131,7 @@ function confirm() {
               v-for="t in g.tags"
               :key="t.name"
               :aria-pressed="selected.includes(t.name)"
-              :style="{ color: tagColor(t) }"
+              :style="{ color: t.color || undefined }"
               @click="toggle(t.name)"
             >
               {{ t.name }}
@@ -167,7 +166,7 @@ dialog.rule-tag-sheet {
   box-sizing: border-box;
   padding: 8px 16px max(12px, env(safe-area-inset-bottom));
   border: 0;
-  border-radius: 20px 20px 0 0;
+  border-radius: 29px 29px 0 0;
   background: var(--card);
   color: var(--text);
   overflow: hidden;
@@ -182,25 +181,25 @@ dialog.rule-tag-sheet {
   min-height: 0;
 }
 .rule-tag-sheet::backdrop {
-  background: rgba(0, 0, 0, 0.55);
+  background: #0005;
 }
 .grabber {
   width: 36px;
-  height: 5px;
+  height: 3px;
   flex: none;
   border-radius: 5px;
-  background: var(--muted);
-  opacity: 0.6;
-  margin: 0 auto 4px;
+  background: light-dark(#888, #c3c3c3);
+  margin: 0 auto;
 }
 .tag-bar {
   display: grid;
   grid-template-columns: 1fr auto 1fr;
   align-items: center;
-  min-height: 46px;
+  min-height: 44px;
+  margin-bottom: 10px;
 }
 .tag-bar strong {
-  font-size: 18px;
+  font-size: 16px;
 }
 .tag-bar button,
 .group,
@@ -209,11 +208,14 @@ dialog.rule-tag-sheet {
 }
 .tag-bar button {
   justify-self: start;
-  font-size: 24px;
-  padding: 4px 8px;
+  font-size: 22px;
+  padding: 0;
+  min-width: 44px;
+  text-align: left;
 }
 .tag-bar .done {
   justify-self: end;
+  text-align: right;
   color: var(--blue);
   font-size: 16px;
   font-weight: 600;
@@ -239,15 +241,19 @@ dialog.rule-tag-sheet {
   display: flex;
   width: 100%;
   align-items: center;
-  justify-content: space-between;
+  gap: 4px;
+  color: var(--muted);
   text-align: start;
   padding: 12px 0;
 }
 .manage {
   border-radius: 0;
-  border-top: 1px solid var(--line);
+  justify-content: center;
+  font-size: 11px;
   min-height: 48px;
 }
+.group::after { content: "›"; }
+.group[aria-expanded="true"]::after { transform: rotate(90deg); }
 .group span,
 .manage span,
 small {
@@ -261,11 +267,11 @@ small {
 }
 .chips button,
 .create {
-  background: var(--cell);
-  color: var(--text);
-  min-height: 32px;
-  padding: 5px 11px;
-  border-radius: 9px;
+  background: light-dark(var(--cell), #272727);
+  color: light-dark(var(--text), #d1d1d1);
+  min-height: 28px;
+  padding: 3px 8px;
+  border-radius: 7px;
   max-width: 100%;
   overflow-wrap: anywhere;
 }

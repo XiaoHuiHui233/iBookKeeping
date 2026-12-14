@@ -3,7 +3,7 @@ import AmountCalculator from "./AmountCalculator.vue";
 import { catalog as tagCatalog, type TagChange } from "./tagCatalog";
 import { computed, nextTick, onMounted, reactive, ref, watch } from "vue";
 import { multiBookEnabled, book, fractionDigits, draftTransferTitle, names, s, today, write, reload, type Row } from "./store";
-import { converted, entryCurrency, useQuotes } from "./currencyCatalog";
+import { describe, converted, entryCurrency, useQuotes } from "./currencyCatalog";
 import RuleTagSheet from "./RuleTagSheet.vue";
 import RuleCountDialog from "./RuleCountDialog.vue";
 import RuleDateDialog from "./RuleDateDialog.vue";
@@ -12,7 +12,7 @@ import RuleCurrencySheet from "./RuleCurrencySheet.vue";
 import RuleNoteSheet from "./RuleNoteSheet.vue";
 import RuleCatalogSheet from "./RuleCatalogSheet.vue";
 import EntryPicker from "./EntryPicker.vue";
-import CategorySymbol from "./CategorySymbol.vue";
+import Icon from "./Icon.vue";
 import { available, catalog, categoryLabel } from "./categoryCatalog";
 import { randomUUID } from "./uuid";
 import { bookAccounts } from "./assetPreferences";
@@ -217,18 +217,18 @@ function toggle(key: string, n: number) {
           aria-label="返回"
           @click="emit('close')"
         >
-          ‹
+          <Icon name="back" :size="25" />
         </button>
         <h2 id="rule-editor-title">{{ r ? "修改" : "新增" }}周期入账</h2>
         <button class="round check" aria-label="保存" :disabled="busy">
-          ✓
+          <Icon name="check" :size="25" />
         </button>
       </header>
       <div class="rule-columns">
         <div>
           <div class="rule-group">
             <label
-              >周期名称<input v-model="f.name" placeholder="输入名称"
+              >周期名称<input aria-label="周期名称" v-model="f.name" placeholder="输入名称"
             /></label>
           </div>
           <h3>账单信息</h3>
@@ -245,16 +245,16 @@ function toggle(key: string, n: number) {
             >
           </div>
           <div class="rule-group">
-            <button v-if="multiBookEnabled" type="button" class="rule-date-row" aria-label="关联账本" @click="openPicker('book',$event)">关联账本 <span>{{ s.books.find(b => b.id === f.book)?.name }} ›</span></button>
-            <button v-if="!transfer" type="button" class="rule-date-row" aria-label="分类" @click="openPicker('category',$event)">分类 <span><CategorySymbol v-if="f.category" :row="catalog(f.book,f.operation)[f.category]" :path="f.category" /> {{ categoryLabel(catalog(f.book,f.operation),f.category || '') }} ›</span></button>
+            <button v-if="multiBookEnabled" type="button" class="rule-date-row" aria-label="关联账本" @click="openPicker('book',$event)">关联账本 <span>{{ s.books.find(b => b.id === f.book)?.name }}</span></button>
+            <button v-if="!transfer" type="button" class="rule-date-row" aria-label="分类" @click="openPicker('category',$event)">分类 <span>{{ categoryLabel(catalog(f.book,f.operation),f.category || '') }}</span></button>
           </div>
           <div class="rule-group">
             <button type="button" class="rule-date-row" :aria-label="transfer ? '转出账户' : names[f.operation]+'账户'" @click="openPicker('account',$event)">
-              {{ transfer ? '转出账户' : names[f.operation]+'账户' }} <span>{{ account?.name || (transfer ? '请选择' : '不选择账户') }} ›</span>
+              {{ transfer ? '转出账户' : names[f.operation]+'账户' }} <span>{{ account?.name || (transfer ? '请选择' : '不选择账户') }}</span>
             </button>
-            <button v-if="transfer" type="button" class="rule-date-row" aria-label="转入账户" @click="openPicker('to',$event)">转入账户 <span>{{ s.accounts.find(a => a.id === f.to)?.name || '请选择' }} ›</span></button>
+            <button v-if="transfer" type="button" class="rule-date-row" aria-label="转入账户" @click="openPicker('to',$event)">转入账户 <span>{{ s.accounts.find(a => a.id === f.to)?.name || '请选择' }}</span></button>
             <div v-if="transfer && f.account && f.to" class="rule-direction">{{ draftTransferTitle(f.account,f.to) }}</div>
-            <button type="button" class="rule-date-row" aria-label="账单金额" aria-haspopup="dialog" @click="openPicker('amount',$event)">账单金额 <span class="rule-field-summary bookkeeping-number">{{ f.amount || '未填写' }} ›</span></button>
+            <button type="button" class="rule-date-row" aria-label="账单金额" aria-haspopup="dialog" @click="openPicker('amount',$event)">账单金额 <span class="rule-field-summary bookkeeping-number">{{ f.amount || '未填写' }}</span></button>
             <label
               v-if="
                 transfer &&
@@ -263,10 +263,10 @@ function toggle(key: string, n: number) {
               "
               >到账金额<input required inputmode="decimal" @input="manualReceived=true" v-model="f.received"
             /><AmountCalculator v-model="f.received" @update:modelValue="manualReceived=true"/></label>
-            <button type="button" class="rule-date-row" aria-label="账单币种" aria-haspopup="dialog" @click="openPicker('currency',$event)">账单币种 <span class="rule-field-summary">{{ unit || '未填写' }} ›</span></button>
+            <button type="button" class="rule-date-row" aria-label="账单币种" aria-haspopup="dialog" @click="openPicker('currency',$event)">账单币种 <span class="rule-field-summary">{{ unit ? describe(unit).name + ' (' + unit + ')' : '未填写' }}</span></button>
           </div>
           <div class="rule-group">
-            <button type="button" class="rule-date-row" aria-label="账单备注" aria-haspopup="dialog" @click="openPicker('note',$event)">账单备注 <span class="rule-field-summary">{{ f.note || '未填写' }} ›</span></button>
+            <button type="button" class="rule-date-row" aria-label="账单备注" aria-haspopup="dialog" @click="openPicker('note',$event)">账单备注 <span class="rule-field-summary">{{ f.note || '未填写' }}</span></button>
             <label>是否报销<input type="checkbox" v-model="f.reimbursable"
               :disabled="f.operation !== 'expense' || !s.settings.claims"
             /></label>
@@ -278,19 +278,24 @@ function toggle(key: string, n: number) {
           </div>
           <div class="rule-group">
             <button type="button" :disabled="!tagCatalog(f.book).enabled" class="rule-date-row rule-tag-row" aria-label="标签" aria-describedby="rule-tag-summary" aria-haspopup="dialog" @click="openPicker('tags',$event)">
-              标签 <span id="rule-tag-summary">{{ f.tags.join("、") || "无" }}</span> ›
+              标签 <span id="rule-tag-summary">{{ f.tags.join("、") || "点此选择" }}</span>
             </button>
           </div>
         </div>
         <div>
           <h3>执行条件</h3>
           <div class="rule-group">
-            <button type="button" class="rule-date-row" aria-label="开始时间" @click="openPicker('start',$event)">开始时间 <span>{{f.date}} {{f.time}}</span></button>
-            <button type="button" class="rule-date-row" aria-label="结束时间" @click="openPicker('end',$event)">结束时间 <span>{{ f.endDate ? [f.endDate,f.endTime || '全天'].join(' ') : '永不结束' }}</span></button>
+            <button type="button" class="rule-date-row" aria-label="开始时间" @click="openPicker('start',$event)">
+              <span class="rule-count-label">开始时间<small>按 {{ f.timezone }} 执行</small></span>
+              <span>{{ f.date.replaceAll('-', '/') }} {{ f.time }}</span>
+            </button>
+            <button type="button" class="rule-date-row" aria-label="结束时间" @click="openPicker('end',$event)">
+              <span class="rule-count-label">结束时间<small>该周期最后执行时间</small></span>
+              <span>{{ f.endDate ? [f.endDate,f.endTime || '全天'].join(' ') : '永不结束' }}</span></button>
             <button type="button" class="rule-date-row rule-count-row" aria-label="执行次数"
               aria-describedby="count-description count-value" :disabled="!!r && !r.next" @click="openPicker('count', $event)">
               <span class="rule-count-label">执行次数<small id="count-description">该周期剩余执行的次数</small></span>
-              <span id="count-value">{{ f.count === null ? '不限制' : f.count + '次' }} <i aria-hidden="true">›</i></span>
+              <span id="count-value">{{ f.count === null ? '不限制' : f.count + '次' }}</span>
             </button>
           </div>
           <h3>重复</h3>
@@ -326,6 +331,7 @@ function toggle(key: string, n: number) {
                   f.interval
                 }}</label>
                 <label :for="'period-' + key">{{ text }}</label>
+                <label class="period-link" :for="'period-' + key" :aria-label="'选择每' + text"><Icon name="right" :size="19" /></label>
               </div>
               <div
                 class="rule-chips"
@@ -357,7 +363,8 @@ function toggle(key: string, n: number) {
       </div>
       <p role="alert" v-if="message">{{ message }}</p>
     </form>
-    <RuleAmountSheet v-if="picker === 'amount'" :value="String(f.amount)" @confirm="f.amount=$event" @close="closePicker"/>
+    <RuleAmountSheet v-if="picker === 'amount'" class="schedule-amount"
+      :class="{ 'rule-pointer-focus': pointerFocus }" @keydown.capture="pointerFocus = false" :value="String(f.amount)" @confirm="f.amount=$event" @close="closePicker"/>
     <RuleCurrencySheet v-else-if="picker === 'currency'" :owner="owner" :date="f.date" :value="unit" :locked="!!account" @confirm="f.currency=$event" @close="closePicker"/>
     <RuleNoteSheet v-else-if="picker === 'note'" :value="f.note || ''" @confirm="f.note=$event" @close="closePicker"/>
     <RuleCatalogSheet v-else-if="picker === 'book' || picker === 'category'" :mode="picker" :draft="f" :retained="retained" @select="(key,value) => f[key] = value" @close="closePicker"/>

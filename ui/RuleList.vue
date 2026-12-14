@@ -32,9 +32,12 @@ async function change(rule: Row, action: string, owner: number) {
     pending.value.delete(rule.id);
   }
 }
+function effectiveNext(rule: Row) {
+  return rule.effectiveNext === undefined ? rule.next : rule.effectiveNext;
+}
 function nextLabel(rule: Row) {
   if (rule.noMatchingDate) return "没有匹配的执行日期";
-  const next = rule.effectiveNext === undefined ? rule.next : rule.effectiveNext;
+  const next = effectiveNext(rule);
   if (!next) return "已完成";
   if (rule.paused || !s.settings.recurring) return "暂停执行";
   return "下一次将在 " + next.replaceAll("-", "/") + " " + (rule.params.time || "00:00") + " 执行";
@@ -106,7 +109,7 @@ function repeat(p: Row) {
           /><Icon v-else name="transfer" />
           <strong>{{
             r.params.name || paramsCategoryLabel(r.params) || r.operationLabel || names[r.params.operation]
-          }}</strong></span
+          }}</strong><small v-if="!r.noMatchingDate && !effectiveNext(r)" class="rule-complete">完成</small></span
         >
         <span>{{
           ["transfer", "repayment"].includes(r.params.operation)
@@ -128,7 +131,7 @@ function repeat(p: Row) {
       <b class="rule-amount" :aria-label="amount(r.params, true)">{{
         amount(r.params)
       }}</b>
-      <span aria-hidden="true" class="rule-arrow">›</span>
+      <span aria-hidden="true" class="rule-arrow"><Icon name="right" :size="19" /></span>
     </RuleSwipe>
   </div>
   <p v-if="!s.rules.length" class="rule-caption">还没有周期规则</p>

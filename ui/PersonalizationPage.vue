@@ -281,12 +281,13 @@ header {
   backdrop-filter: blur(18px);
 }
 header.scrolled {
+  background: color-mix(in srgb, var(--card) 76%, transparent);
   box-shadow: 0 1px 1px color-mix(in srgb, var(--line) 65%, transparent);
 }
 h1 {
   margin: 0;
   font-size: 17px;
-  font-weight: 600;
+  font-weight: 500;
 }
 .personal-back {
   position: absolute;
@@ -302,8 +303,8 @@ h1 {
   border: 1px solid var(--line);
 }
 :global(:root:not([data-theme="light"]) .personalization-page .personal-back) {
-  background: #2b2b2b;
-  border-color: transparent;
+  background: #303030;
+  border-color: #9992;
 }
 .personalization-group {
   margin: 0 auto 25px;
@@ -353,7 +354,7 @@ h1 {
   width: 63px;
   height: 28px;
   border-radius: 18px;
-  background: #57565b;
+  background: light-dark(#d3d3d7, #59585d);
   padding: 2px;
 }
 .personal-switch.on {
@@ -366,6 +367,7 @@ h1 {
   height: 24px;
   border-radius: 16px;
   background: white;
+  box-shadow: 0 1px 3px #0002;
 }
 .on:before {
   transform: translateX(22px);

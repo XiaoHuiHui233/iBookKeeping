@@ -398,7 +398,7 @@ try {
     assert.equal(writes.length, 0);
 
     await go("savings");
-    await button(width < 768 ? "定额存钱计划" : "定额存钱法").click();
+    await button("定额存钱法").click();
     const accumulation = page.locator("label").filter({ hasText: "已有积累" });
     const initial =
       width < 768 ? button(/^起始金额/) : accumulation.getByRole("button");

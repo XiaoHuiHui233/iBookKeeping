@@ -147,7 +147,7 @@ try {
     ["定额存钱计划", /^计划周期/], ["灵活存钱计划", /^目标金额/],
     ["52周存钱法", /^首期金额/], ["365存钱法", /^首期金额/],
   ]) {
-    const method = button(page, title);
+    const method = button(page, title.replace("存钱计划", "存钱法"));
     await method.click();
     const form = page.getByRole("dialog", { name: new RegExp(title) });
     await expect(form.getByRole("heading", { level: 2 })).toContainText(title);
