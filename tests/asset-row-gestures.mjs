@@ -349,7 +349,7 @@ for (const Component of [Visible, Hidden]) {
   assert.match(text(mortgageRow), /\[贷款\]28天后还款已结清 · 参考HKD 0\.00总贷款：HKD 1500\.00/);
   assert.doesNotMatch(text(mortgageRow), /可用额度|1200\.00/);
   const unknownRow = flatten(root).find(el => el.props['data-asset-row'] === 50);
-  assert.match(text(unknownRow), /\[贷款\]今日还款参考.*总贷款：暂无本息资料/);
+  assert.match(text(unknownRow), /\[贷款\]今日还款参考.*总贷款：待核对/);
   assert.doesNotMatch(text(unknownRow), /已结清/);
   prefs.masked = true;
   await nextTick();
