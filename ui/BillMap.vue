@@ -9,6 +9,7 @@ import {
 } from "vue";
 import gl from "maplibre-gl/dist/maplibre-gl-csp.js";
 import workerUrl from "maplibre-gl/dist/maplibre-gl-csp-worker.js?url";
+import { unassignedTransferRoute } from "./transferProjection";
 import "maplibre-gl/dist/maplibre-gl.css";
 import {
   billAmount,
@@ -294,6 +295,8 @@ function money(n: number, code: string, signed = false) {
   return sign + describe(code).symbol + fmt(Math.abs(n), code);
 }
 function accounts(r: Row) {
+  const unassigned = unassignedTransferRoute(r, acct);
+  if (unassigned !== undefined) return unassigned;
   const legs = [...r.postings];
   if (isMovement(r)) legs.sort((a, b) => a[1] - b[1]);
   return legs.map(([id]) => acct(id)).join(" → ");

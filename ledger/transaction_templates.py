@@ -6,6 +6,7 @@ from .asset_preferences import validate_selection
 from .categories import catalogs
 from .currency_catalog import preferences
 from .service import add, lookup, mutate, require
+from .transfers import account_ids
 
 ACTIONS = {"saveTemplate", "deleteTemplate", "postTemplate"}
 FIELDS = set("operation amount account currency category note tags location excludeBudget excludeStats "
@@ -35,15 +36,17 @@ def entry(state, book, fields, timing):
         tags = catalog(state, book)
         active = {tag["name"] for tag in tags["tags"] if not tag.get("archived")}
         require(tags["enabled"] and all(name in active for name in fields["tags"]), "标签已失效，请重新选择")
-    if fields["account"] is None:
+    if fields["account"] is None and op != "transfer":
         require(fields["currency"] in preferences(state)["enabled"], "请先启用该货币")
     if op != "transfer":
         row = catalogs(state)[str(book)][op].get(fields["category"])
         require(row and not row["hidden"], "分类不可用，请重新选择")
         require("to" not in fields and "received" not in fields, "收支字段无效")
     else:
-        require(fields.get("account") and fields.get("to") and "category" not in fields, "转账字段无效")
-        cross = lookup(state["accounts"], fields["account"])["currency"] != lookup(state["accounts"], fields["to"])["currency"]
+        source, target = account_ids(fields, optional=True)
+        require("category" not in fields, "转账字段无效")
+        cross = source is not None and target is not None and (
+            lookup(state["accounts"], source)["currency"] != lookup(state["accounts"], target)["currency"])
         require(cross == ("received" in fields), "请核对转入币种和实收金额")
     claim = fields.get("reimbursable", False)
     require(type(claim) is bool and (not claim or op == "expense" and state["settings"].get("claims", True)), "报销不可用")

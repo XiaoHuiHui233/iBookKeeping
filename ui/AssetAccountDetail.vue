@@ -15,7 +15,7 @@ import { describe } from "./currencyCatalog";
 import { bounds } from "./ledgerRange";
 import { billClock, book, month, profileId, s, timePrefs, type Row } from "./store";
 import { isTopUpAccount, topUpPosting, transferLegs } from "./topUpAccount";
-import { legacyTransferRoute } from "./legacyTransfer";
+import { unassignedTransferRoute } from "./transferProjection";
 
 type Posting = { event: Row; delta: number; balance: number };
 const props = defineProps<{
@@ -156,7 +156,7 @@ function postingView({event, delta, balance}: Posting) {
   return {
     event: projection ? {...event, operationLabel: projection.label} : event, mobile, disabled: props.blocked,
     time: mobile ? [event.date.slice(5), clock].filter(Boolean).join(" ") : clock || (timePrefs.value.billTime ? "—" : ""),
-    route: legacyTransferRoute(event, id => currentAccounts.value.get(id)?.name) ??
+    route: unassignedTransferRoute(event, id => currentAccounts.value.get(id)?.name) ??
       (from?.name && to?.name ? `${from.name} → ${to.name}` : undefined),
     amount: money(projection?.delta ?? delta, showSigns, mobile, projection?.currency),
     balance: money(balance, false, mobile) + (mobile ? "" : ` ${account.currency}`),

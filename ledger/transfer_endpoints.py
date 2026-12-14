@@ -190,7 +190,8 @@ def amend(ledger, payload):
                 and row["expense"] == row["income"] == 0 and not any(row.get(k) for k in ("fee", "discount")),
                 "历史转账类型或状态不符")
         historical = row.get("historical", {})
-        require(canonical(historical.get("source_ids")) == canonical(item["sourceIds"])
+        require(type(historical.get("source_type")) is int and historical["source_type"] == 4
+                and canonical(historical.get("source_ids")) == canonical(item["sourceIds"])
                 and all(source_counts[str(i)] == 1 for i in item["sourceIds"])
                 and canonical(row["postings"]) == canonical(item["postings"]), "历史转账来源或原分录不符")
         removed, retained = legacy_legs(item)
@@ -201,8 +202,7 @@ def amend(ledger, payload):
                 and existing[real]["currency"] == targets[gone]["currency"] == row["currency"],
                 "历史转账端点、方向或币种不符")
         if row["kind"] == "metadata":
-            require(historical.get("source_type") == 4 and real_delta == drop_delta == 0,
-                    "仅支持零记账历史分期创建头")
+            require(real_delta == drop_delta == 0, "仅支持零记账历史分期创建头")
         else:
             require(drop_delta == -real_delta and (real_delta > 0 if item["missing"] == "out" else real_delta < 0),
                     "历史转账原额或方向不符")

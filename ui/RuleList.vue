@@ -113,7 +113,7 @@ function repeat(p: Row) {
         >
         <span>{{
           ["transfer", "repayment"].includes(r.params.operation)
-            ? acct(r.params.account) + " → " + acct(r.params.to)
+            ? (r.params.account == null ? "" : acct(r.params.account)) + " → " + (r.params.to == null ? "" : acct(r.params.to))
             : names[r.params.operation] + " · " + (paramsCategoryLabel(r.params) || "其他")
         }}</span>
         <span

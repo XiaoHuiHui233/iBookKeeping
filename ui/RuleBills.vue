@@ -31,6 +31,7 @@ function compareTime(a: Row, b: Row) {
   );
 }
 function signedAmount(row: Row): number {
+  if (row.kind === "transfer" && row.missingTransferSide === "both") return 0;
   return row.postings[0]?.[1] ?? row.income - row.expense;
 }
 const weekday = new Intl.DateTimeFormat("zh-CN", {

@@ -211,6 +211,16 @@ def optional_amount(p, field, currency):
 
 
 def ordinary(s, action, p, *, retained_category=False, previous=None):
+    if action in ("transfer", "repayment"):
+        from .transfers import account_ids, unassigned_transfer
+
+        source, target = account_ids(p, optional=action == "transfer")
+        if source is None or target is None:
+            return unassigned_transfer(s, p, source, target, previous)
+        if previous and previous.get("missingTransferSide"):
+            # Replacing an optional transfer with a two-leg transfer is a new
+            # accounting shape, not a retained reversal or FX pair.
+            previous = None
     if action in ("expense", "income") and not retained_category:
         from .categories import validate_new_path
         validate_new_path(s, p["book"], action, p.get("category") or "其他")

@@ -103,7 +103,7 @@ import SupplementalHistory from "./SupplementalHistory.vue";
 import PersonalizationPage from "./PersonalizationPage.vue";
 import {usePersonalization} from "./personalization";
 import {amountMatches, copyDraft, displayAmount} from "./personalLedger";
-import {legacyEndpoints, legacyTransferDraft, legacyTransferRoute} from "./legacyTransfer";
+import {displayPostingAmount, unassignedEndpoints, unassignedTransferDraft, unassignedTransferRoute} from "./transferProjection";
 const {prefs:personal}=usePersonalization(()=>profileId.value);
 const tabs = {
     books: "账本",
@@ -191,15 +191,17 @@ const route = ref(routeFromHash()),
 provide("categoryBillDetails", (event:Row) => detail.value = event);
 provide("categoryBillAction", rowAction);
 const phoneBill = computed(() => phone.value && route.value === "books");
-const legacyDetail = computed(() => detail.value && legacyEndpoints(detail.value));
+const unassignedDetail = computed(() => detail.value && unassignedEndpoints(detail.value));
 const detailSides = computed(() => {
-  const legs = legacyDetail.value;
+  const legs = unassignedDetail.value;
   return legs ? (["out", "in"] as const).map(side => ({side, id: legs[side]?.[0],
     label: side === "out" ? "转出账户" : "转入账户"})) : [];
 });
 const billLegs = computed(() => {
   const event = detail.value;
   if (!event || !phoneBill.value) return [];
+  if (unassignedDetail.value?.missing === "both")
+    return [{ id: undefined, amount: unassignedDetail.value.principal, kind: undefined, unit: describe(event.currency) }];
   return event.postings.map(([id, amount]: [number, number]) => {
     const account = s.accounts.find(a => a.id === id);
     const code = account?.currency || event.currency;
@@ -482,7 +484,7 @@ function rowAction(action: "refund" | "correct" | "deleteEntry", row: Row) {
       account: row.postings[0]?.[0] ?? null, to: row.postings[1]?.[0],
       amount: String(amount / 100),
       received: String((row.postings[1]?.[1] || 0) / 100),
-      discount: String((row.discount || 0) / 100), fee: String((row.fee || 0) / 100), ...legacyTransferDraft(row) });
+      discount: String((row.discount || 0) / 100), fee: String((row.fee || 0) / 100), ...unassignedTransferDraft(row) });
   } else if (action === "refund" && row.canRefund) {
     const refunded = s.events.reduce((sum, e) => sum + (e.original === row.id ? e.refunded || 0 : 0), 0);
     const eligible = bookAccounts(row.book,true).filter(a => a.currency === row.currency);
@@ -578,7 +580,7 @@ const searchableEvents = computed(() => {
     || b.event.id - a.event.id);
 });
 const matches = computed(() => searchableEvents.value.filter(row =>
-  row.fields.some(field => field.includes(query.value)) || amountMatches(row.event.postings[0]?.[1] ?? row.event.income-row.event.expense,query.value,personal.value.fuzzyAmount)));
+  row.fields.some(field => field.includes(query.value)) || amountMatches(displayPostingAmount(row.event),query.value,personal.value.fuzzyAmount)));
 const dayCaption = new Intl.DateTimeFormat("zh-CN", {
   month: "numeric", day: "numeric", weekday: "long",
 });
@@ -2307,7 +2309,8 @@ window.addEventListener("keydown", (e) => {
         <div v-for="event in list" :key="event.id" class="row">
           <CategorySymbol v-if="categoryOperation(event.kind)" :row="catalog(event.book,categoryOperation(event.kind))[event.categoryPath ?? event.category]" :path="event.categoryPath ?? event.category ?? ''" />
           <span class="grow">{{ event.operationLabel || names[event.kind] }}<small>{{ eventCategoryLabel(event) }}</small><TransactionTags :event="event" /></span>
-          <span v-for="[id,delta] in event.postings" :key="id">{{ legacyTransferRoute(event, acct) ?? acct(id) }}<small class="bookkeeping-number" :data-flow="billFlow(event,devicePrefs.bills)">{{ fmt(delta,s.accounts.find(a=>a.id===id)?.currency) }} {{ s.accounts.find(a=>a.id===id)?.currency }}</small></span>
+          <span v-for="[id,delta] in event.postings" :key="id">{{ unassignedTransferRoute(event, acct) ?? acct(id) }}<small class="bookkeeping-number" :data-flow="billFlow(event,devicePrefs.bills)">{{ fmt(delta,s.accounts.find(a=>a.id===id)?.currency) }} {{ s.accounts.find(a=>a.id===id)?.currency }}</small></span>
+          <span v-if="event.missingTransferSide === 'both'">{{ unassignedTransferRoute(event, acct) }}<small class="bookkeeping-number">{{ fmt(displayPostingAmount(event), event.currency) }} {{ event.currency }}</small></span>
         </div>
         <button v-if="after" @click="fetchMonth(true)">加载更多流水</button>
         <p v-if="!list.length">暂无数据</p>
@@ -2949,7 +2952,7 @@ window.addEventListener("keydown", (e) => {
           <template v-for="leg in billLegs">
             <div><dt>金额</dt><dd :data-flow="billFlow(detail,devicePrefs.bills)">{{ leg.unit.symbol }}<span class="bookkeeping-number">{{ detailAmount(leg.amount,leg.unit.code) }}</span></dd></div>
             <div><dt>货币</dt><dd>{{ leg.unit.name }} ({{ leg.unit.code }})</dd></div>
-            <div v-if="!legacyDetail"><dt>账户</dt><dd>{{ acct(leg.id) }}<template v-if="leg.kind"> ({{ leg.kind }})</template></dd></div>
+            <div v-if="leg.id != null && !unassignedDetail"><dt>账户</dt><dd>{{ acct(leg.id) }}<template v-if="leg.kind"> ({{ leg.kind }})</template></dd></div>
           </template>
         </dl>
         <dl v-if="detail.note || detail.tags?.length">
@@ -2969,7 +2972,7 @@ window.addEventListener("keydown", (e) => {
         {{ detail.operationLabel ? detail.operationLabel : [names[detail.kind], eventCategoryLabel(detail)].filter(Boolean).join(" · ") }}
       </p>
       </template>
-      <dl v-if="legacyDetail" class="legacy-transfer-accounts">
+      <dl v-if="unassignedDetail" class="legacy-transfer-accounts">
         <div v-for="leg in detailSides" :key="leg.side"><dt>{{ leg.label }}</dt><dd :data-transfer-account="leg.side">{{ leg.id == null ? '' : acct(leg.id) }}</dd></div>
       </dl>
       <PostingBadges :event="detail" />
@@ -2978,8 +2981,9 @@ window.addEventListener("keydown", (e) => {
       </p>
       <p v-if="detail.confirmedRate && !(accountTransaction && hidden)">本笔确认汇率 · 1 {{detail.currency}} = {{detail.confirmedRate}} {{detail.rateTarget}}</p>
       <template v-if="!phoneBill">
+      <p v-if="unassignedDetail?.missing === 'both'">转账金额 <span class="bookkeeping-number">{{ fmt(unassignedDetail.principal, detail.currency) }}</span> {{ detail.currency }}</p>
       <p v-for="[id, n] in detail.postings">
-        <template v-if="!legacyDetail">{{ acct(id) }}　</template><span class="bookkeeping-number" :data-flow="billFlow(detail,devicePrefs.bills)">{{ detailAmount(n,s.accounts.find(a=>a.id===id)?.currency) }}</span>
+        <template v-if="!unassignedDetail">{{ acct(id) }}　</template><span class="bookkeeping-number" :data-flow="billFlow(detail,devicePrefs.bills)">{{ detailAmount(n,s.accounts.find(a=>a.id===id)?.currency) }}</span>
         {{ s.accounts.find((a) => a.id === id)?.currency }}
       </p>
       <p v-if="detail.note">{{ detail.note }}</p>

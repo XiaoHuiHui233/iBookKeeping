@@ -17,7 +17,8 @@ const p = defineProps<{
   owner: number;
   recurring?: boolean;
   existing?: number;
-  other?: number;
+  other?: number | null;
+  unassignedTransfer?: boolean;
 }>();
 const emit = defineEmits<{ close: []; apply: [Row] }>();
 const query = ref(""),
@@ -34,6 +35,7 @@ const budget = ref(!!p.draft.excludeBudget),
 const isAccount = computed(() =>
   ["账户", "转入账户", "转出账户"].includes(p.tool),
 );
+const optionalSide = computed(() => p.unassignedTransfer && (p.tool === "转出账户" || p.tool === "转入账户"));
 const adding = ref(false),
   name = ref(""),
   kind = ref("钱包"),
@@ -224,7 +226,7 @@ function confirm() {
           :disabled="
             busy ||
             (tool === '位置' && !location) ||
-            (adding ? !name.trim() : isAccount && tool !== '账户' && !account)
+            (adding ? !name.trim() : isAccount && tool !== '账户' && (optionalSide ? account === undefined : !account))
           "
           @click="
             adding ? addAccount() : confirm()
@@ -263,13 +265,13 @@ function confirm() {
               placeholder="请输入账户名称"
               v-model="query"
             /><button
-              v-if="tool === '账户'"
+              v-if="tool === '账户' || optionalSide"
               class="account-row"
-              :aria-pressed="account == null"
+              :aria-pressed="optionalSide ? account === null : account == null"
               @click="choose(null)"
             >
               <span v-if="!recurring" class="entry-no-account"><Icon name="wallet" :size="22" /></span>
-              不选择账户
+              {{ optionalSide ? '未指定账户' : '不选择账户' }}
             </button>
             <button
               v-for="a in accounts"

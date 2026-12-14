@@ -22,12 +22,16 @@ def references(state, rows):
     books = set()
     for row in rows:
         p = row["payload"]
+        require(type(p["book"]) is int and type(p["account"]) in (int, type(None)), "账本或账户编号无效")
         books.add(p["book"])
         if p["account"] is not None:
             accounts.add(p["account"])
-        if row["action"] in ("transfer", "repayment") or (
-            row["action"] == "correct" and p.get("to")
-        ):
+        if row["action"] in ("transfer", "repayment"):
+            from .transfers import account_ids
+
+            account_ids(p, optional=row["action"] == "transfer")
+        if row["action"] in ("transfer", "repayment", "correct") and p.get("to") is not None:
+            require(type(p["to"]) is int and p["to"] > 0, "转入账户编号无效")
             accounts.add(p["to"])
     return dict(
         books=[
@@ -97,5 +101,7 @@ def import_entries(user, p):
             data = {**data, "id": source.result["id"]}
         else:
             require(action in ORDINARY, "仅可导入普通流水")
+        if action == "transfer" and (data.get("account") is None or data.get("to") is None):
+            require(p["format"].endswith("-2"), "未指定转账端点须使用原生流水 JSON v2")
         apply(user, action, data, row["key"])
     return dict(count=len(entries))

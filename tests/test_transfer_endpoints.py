@@ -234,7 +234,7 @@ class TransferEndpointsTests(unittest.TestCase):
         self.assertIn("分期1/12", events[33]["postingLabels"])
         data = dict(id=31, version=1, book=1, account=None, to=13, amount="12", currency="CNY", note="Edited",
                     date="2026-01-01", tags=["tag"], time="11:22:33")
-        for changes in ({"account": 14}, {"to": 14}, {"amount": "13"}):
+        for changes in ({"account": 13}, {"to": 999}, {"currency": "USD"}):
             with self.assertRaises(ValueError):
                 apply(self.user, "correct", {**data, **changes}, "reject-edit")
         apply(self.user, "correct", data, "correct-old")
@@ -242,8 +242,6 @@ class TransferEndpointsTests(unittest.TestCase):
         row = self.ledger.state["events"][0]
         self.assertEqual((row["missingTransferSide"], row["postings"], row["note"], row["time"]),
                          ("out", [[13, 1200]], "Edited", "11:22:33"))
-        with self.assertRaises(ValueError):
-            apply(self.user, "transfer", {k: v for k, v in data.items() if k not in ("id", "version")}, "reject-copy")
         with self.assertRaises(ValueError):
             apply(self.user, "transfer", {**data, "account": 14, "missingTransferSide": "out"}, "reject-field")
         pair = apply(self.user, "transfer", dict(book=1, account=13, to=12, currency="CNY", amount="2",
@@ -267,6 +265,107 @@ class TransferEndpointsTests(unittest.TestCase):
         Ledger.objects.filter(owner=self.user).delete()
         restore(self.user, old)
         self.assertEqual(Ledger.objects.get(owner=self.user).state, self.ledger.state)
+
+    def test_native_optional_transfer_effects_delete_and_replay(self):
+        start = {a["id"]: a["balance"] for a in self.ledger.state["accounts"]}
+        data = dict(book=1, currency="CNY", amount="2.50", fee="0.10", date="2026-01-02", owner=self.user.pk)
+        for index, (source, target, side, legs) in enumerate([
+            (13, None, "in", [[13, -260]]), (None, 14, "out", [[14, 250]]), (None, None, "both", []),
+        ]):
+            result = apply(self.user, "transfer", {**data, "account": source, "to": target}, f"native-{index}")
+            state = Ledger.objects.get(pk=self.ledger.pk).state
+            event = state["events"][-1]
+            self.assertEqual((event["id"], event["missingTransferSide"], event["postings"],
+                              event["gross"], event["expense"], event["income"], event["currency"]),
+                             (result["id"], side, legs, 250, 10, 0, "CNY"))
+        balances = {**start, 13: start[13] - 260, 14: start[14] + 250}
+        self.assertEqual({a["id"]: a["balance"] for a in state["accounts"]}, balances)
+        from ledger.month import month_page
+        stats = month_page(state, 1, {"month": "2026-01", "currency": "CNY"})
+        self.assertEqual((stats["expense"], stats["income"]), (30, 0))
+        ident = state["events"][-1]["id"]
+        for i, (account, to, expected, side) in enumerate([
+            (13, None, [[13, -260]], "in"), (13, 14, [[13, -260], [14, 250]], None),
+            (None, 14, [[14, 250]], "out"), (None, None, [], "both"),
+        ], start=1):
+            apply(self.user, "correct", {**data, "id": ident, "version": i, "account": account, "to": to}, f"edit-{i}")
+            state = Ledger.objects.get(pk=self.ledger.pk).state
+            revised = state["events"][-1]
+            self.assertEqual((revised["id"], revised.get("missingTransferSide"), revised["postings"]), (ident, side, expected))
+        apply(self.user, "deleteEntry", {"book": 1, "id": ident, "version": 5, "owner": self.user.pk}, "remove-native")
+        snapshot = Ledger.objects.get(pk=self.ledger.pk).state
+        self.assertNotIn(ident, [e["id"] for e in snapshot["events"]])
+        self.assertEqual({a["id"]: a["balance"] for a in snapshot["accounts"]}, balances)
+        file = backup(self.user)
+        self.ledger.delete()
+        restore(self.user, file)
+        self.assertEqual(Ledger.objects.get(owner=self.user).state, snapshot)
+
+    def test_native_rejects_omitted_wrong_archived_or_fake_legs(self):
+        data = dict(book=1, currency="CNY", amount="2.50", date="2026-01-02", owner=self.user.pk)
+        for case in [dict(account=None), dict(to=None), dict(account=13, to=13), dict(account=None, to=False),
+                     dict(account=None, to=0), dict(account=None, to="13"), dict(account=10, to=None, currency="USD"),
+                     dict(account=None, to=12), dict(account=None, to=999), dict(account=None, to=None, currency="BAD"),
+                     dict(account=None, to=None, confirmedRate="1.2"), dict(account=None, to=13, received="3.0"),
+                     dict(account=13, to=None, missingTransferSide="in")]:
+            with self.subTest(case=case), self.assertRaises((ValueError, KeyError)):
+                apply(self.user, "transfer", {**data, **case}, "rejected")
+        with self.assertRaises(ValueError):
+            apply(self.user, "repayment", {**data, "account": 13, "to": None}, "reject-repayment")
+        state = deepcopy(self.ledger.state)
+        state["accounts"][-1]["assetBook"] = 2
+        Ledger.objects.filter(pk=self.ledger.pk).update(state=state)
+        with self.assertRaises(ValueError):
+            apply(self.user, "transfer", {**data, "account": None, "to": 14}, "reject-other-book")
+        self.assertEqual(self.ledger.command_set.count(), 1)
+
+    def test_native_template_cycle_and_exchange_preserve_explicit_nulls(self):
+        from ledger.bill_files import confirm, simulate
+        from ledger.exchange import export_entries, import_entries
+
+        fields = dict(operation="transfer", account=None, to=13, amount="3", currency="CNY")
+        scope = dict(book=1, owner=self.user.pk)
+        timing = {"date": "2026-01-01", "time": "12:01", "timezone": "Asia/Shanghai"}
+        template = apply(self.user, "saveTemplate", {**scope, "name": "Synthetic", "fields": fields}, "new-template")
+        apply(self.user, "postTemplate", {**scope, **timing, "id": template["id"], "version": 1, "fields": fields}, "post-template")
+        rule = apply(self.user, "rule", {**scope, **fields, **timing, "period": "day", "count": 1}, "new-rule")
+        self.ledger.refresh_from_db()
+        rule_row = self.ledger.state["rules"][-1]
+        self.assertIsNone(rule_row["params"]["account"])
+        due = rule_row["next"]
+        apply(self.user, "tick", {"group": "rules", "id": rule["id"], "due": due}, "schedule/fixture",
+              executed_at="2026-01-03T10:00:00+08:00")
+        self.ledger.refresh_from_db()
+        for e in self.ledger.state["events"][-2:]:
+            self.assertEqual((e["missingTransferSide"], e["postings"]), ("out", [[13, 300]]))
+
+        pre_exchange = backup(self.user)
+        apply(self.user, "transfer", {**scope, **timing, "account": None, "to": None, "amount": "9.87",
+                                     "currency": "CNY", "note": "No accounts"}, "export-native")
+        doc = export_entries(self.user)
+        self.assertEqual(doc["refs"]["accounts"], [])
+        self.assertEqual([doc["entries"][0]["payload"][k] for k in ("account", "to")], [None, None])
+        for mut in (lambda p: p.update(to="Unknown Name"), lambda p: p.update(to=999), lambda p: p.pop("to")):
+            bad = deepcopy(doc)
+            mut(bad["entries"][0]["payload"])
+            self.assertTrue(simulate(self.user, {"source": "json", "text": json.dumps(bad)})[0]["issues"])
+        exported = filtered_export(self.user, dict(start="2026-01-01", end="2026-01-31", book=1, output="csv"))
+        row, = [i for i in csv.DictReader(io.StringIO(exported["csv"].lstrip("\ufeff"))) if i["备注"] == "No accounts"]
+        self.assertEqual((row["转出账户"], row["转入账户"], row["转账本金"], row["账户变动（按账户币种）"]), ("", "", "9.87", ""))
+        self.assertEqual(import_entries(self.user, doc), {"count": 1})
+        self.ledger.refresh_from_db()
+        expected = self.ledger.state
+        data = backup(self.user)
+        self.ledger.delete()
+        restore(self.user, data)
+        self.assertEqual(Ledger.objects.get(owner=self.user).state, expected)
+        Ledger.objects.get(owner=self.user).delete()
+        restore(self.user, pre_exchange)
+        request = {"source": "json", "text": json.dumps(doc)}
+        preview, _ = simulate(self.user, request)
+        self.assertEqual((preview["count"], preview["issues"], preview["flows"]), (1, [], {}))
+        self.assertEqual(confirm(self.user, {**request, "token": preview["token"]}), {"count": 1})
+        self.assertEqual(Ledger.objects.get(owner=self.user).state, expected)
 
 
 if __name__ == "__main__":

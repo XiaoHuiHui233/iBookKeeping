@@ -183,6 +183,7 @@ globalThis.fetch = async (url, opts) => {
     case "/api/v1/receipts/851":
     case "/api/v1/receipts/852":
     case "/api/v1/receipts/853":
+    case "/api/v1/receipts/854":
       assert.equal(opts.method, "GET");
       result = {items: []};
       break;
@@ -222,6 +223,7 @@ const bundle = await build({
  export {default as App} from './ui/App.vue';
  export {default as BillSort} from './ui/RuleBillSortMenu.vue';
  export {default as RuleBills} from './ui/RuleBills.vue';
+ export {default as RuleEditor} from './ui/RuleEditor.vue';
  export {default as Tags} from './ui/TagManagement.vue';
  export {default as ChildSort} from './ui/ChildCategorySort.vue';
  export {default as ChildActions} from './ui/ChildCategoryActions.vue';
@@ -963,14 +965,17 @@ set("minimumDecimals", 5);
     postings: [[3, delta]], tags: ["单边夹具"], note: `单边流水${id}`,
   });
   const received = make(851, "out", 3123), sent = make(852, "in", -764), zero = make(853, "in", 0, "metadata");
-  const metrics = mod.exports.reportMetrics([received, sent, zero], []);
-  assert.deepEqual(metrics["转账"].map(x => [x.event.id, x.amount]), [[851, 3123], [852, 764]]);
-  s.events.push(received, sent, zero);
+  const both = {...make(854, "both", 0), historical: undefined, postings: [], gross: 8765};
+  const metrics = mod.exports.reportMetrics([received, sent, zero, both], []);
+  assert.deepEqual(metrics["转账"].map(x => [x.event.id, x.amount]), [[851, 3123], [852, 764], [854, 8765]]);
+  s.events.push(received, sent, zero, both);
   find(e => e.props.type === "search").props["onUpdate:modelValue"]("单边夹具");
   await settle();
   assert.match(contents(find(ledgerButton(851))), /\+31\.23000.*→.*测试账户/);
   assert.match(contents(find(ledgerButton(852))), /-7\.64000.*测试账户.*→/);
   assert.doesNotMatch(contents(find(ledgerButton(853))), /960|undefined/);
+  assert.match(contents(find(ledgerButton(854))), /87\.65000.*→/);
+  assert.doesNotMatch(contents(find(ledgerButton(854))), /\+87\.65000/);
   const accountValue = side => el => el.props["data-transfer-account"] === side;
   for (const phone of [false, true]) {
     mod.exports.phone.value = phone;
@@ -981,6 +986,13 @@ set("minimumDecimals", 5);
     assert.match(contents(nodes.find(accountValue("in"))), /测试账户/);
     if (phone) await click(el => el.props["aria-label"] === "关闭" && nodes.includes(el));
     else await click(transactionClose);
+    await click(ledgerButton(854));
+    const none = descendants(find(isTransaction));
+    assert.equal(contents(none.find(accountValue("out"))).trim(), "");
+    assert.equal(contents(none.find(accountValue("in"))).trim(), "");
+    assert.match(contents(find(isTransaction)), /87\.65000/);
+    if (phone) await click(el => el.props["aria-label"] === "关闭" && none.includes(el));
+    else await click(transactionClose);
   }
   mod.exports.phone.value = false;
   await settle();
@@ -988,22 +1000,31 @@ set("minimumDecimals", 5);
   const pick = side => e => e.type === "button" && e.props["aria-label"] === side;
   const textOnly = el => descendants(el).filter(n => n.type !== "comment").map(n => n.text).join("").trim();
   await click(e => e.type === "button" && contents(e) === "复制账单");
-  assert.equal(textOnly(find(pick("转出账户"))), "");
+  assert.equal(textOnly(find(pick("转出账户"))), "未指定账户");
   assert.match(contents(find(pick("转入账户"))), /测试账户/);
   const count = writes.length;
   await click(e => e.props["aria-label"] === "完成");
-  assert.equal(writes.length, count, "复制草稿不能绕过新转账的双端验证");
-  await click(e => e.props.class === "entry-close");
+  assert.equal(writes.length, count + 1);
+  assert.equal(writes.at(-1).action, "transfer");
+  assert.deepEqual([writes.at(-1).data.account, writes.at(-1).data.to], [null, 3]);
   await click(ledgerButton(851));
   await click(e => e.type === "button" && contents(e) === "更正流水");
-  assert.equal(textOnly(find(pick("转出账户"))), "");
+  assert.equal(textOnly(find(pick("转出账户"))), "未指定账户");
   assert.match(contents(find(pick("转入账户"))), /测试账户/);
-  assert.equal(find(pick("转入账户")).props.disabled, true);
-  assert.equal(find(e => e.type === "input" && e.props["aria-label"] === "金额").props.disabled, true);
+  assert.equal(!!find(pick("转入账户")).props.disabled, false);
+  assert.equal(!!find(e => e.type === "input" && e.props["aria-label"] === "金额").props.disabled, false);
   await click(e => e.props["aria-label"] === "完成");
   assert.equal(writes.at(-1).action, "correct");
   const {account: from, to, amount, id, missingTransferSide} = writes.at(-1).data;
   assert.deepEqual([from, to, amount, id, missingTransferSide], [null, 3, "31.23", 851, undefined]);
+  for (const [id, from, to] of [[852, 3, null], [854, null, null]]) {
+    await click(ledgerButton(id));
+    await click(e => e.type === "button" && contents(e) === "复制账单");
+    assert.equal(textOnly(find(pick("转出账户"))), from === null ? "未指定账户" : "测试账户");
+    assert.equal(textOnly(find(pick("转入账户"))), "未指定账户");
+    await click(e => e.props["aria-label"] === "完成");
+    assert.deepEqual([writes.at(-1).action, writes.at(-1).data.account, writes.at(-1).data.to], ["transfer", from, to]);
+  }
   for (const mobile of [true, false]) {
     const asset = mount(mod.exports.AccountDetail, {account, mobile, showSigns: true, display: ledgerFmt,
       flows: {"2026-01": [received, sent, zero].map(event => ({event, delta: event.postings[0][1], balance: 7000}))}});
@@ -1013,9 +1034,97 @@ set("minimumDecimals", 5);
     assert.match(contents(row(853)), /测试账户 →/);
     asset.unmount();
   }
-  s.events.splice(s.events.findIndex(e => e.id === 851), 3);
+  s.events.splice(s.events.findIndex(e => e.id === 851), 4);
   find(e => e.props.type === "search").props["onUpdate:modelValue"]("");
   await settle();
+}
+{
+  const seed = {book: 8, operation: "transfer", currency: "CNY", date: mod.exports.day.value,
+    time: "12:00", timezone: "Asia/Shanghai", tags: [], note: "Native optional transfer"};
+  const fields = ["转出账户", "转入账户"];
+  async function choose(draft, field, name) {
+    const opener = draft.all().find(el => el.type === "button" && el.props["aria-label"] === field);
+    assert.ok(opener, field);
+    await opener.props.onClick({currentTarget: opener});
+    await settle();
+    const picker = draft.all().find(el => el.type === "dialog" && el.props["data-tool"] === "account" && el.open);
+    assert.ok(picker, "actual account picker opens");
+    const choice = descendants(picker).find(el => el.props.class === "account-row" && contents(el).includes(name));
+    assert.ok(choice, name);
+    const inactive = descendants(picker).find(el => el.props.class === "confirm");
+    await choice.props.onClick();
+    await settle();
+    if (inactive) {
+      assert.ok(!inactive.props.disabled);
+      await inactive.props.onClick();
+      await settle();
+    }
+    assert.match(contents(opener), new RegExp(name));
+  }
+  for (const [source, target] of [["测试账户", "未指定账户"], ["未指定账户", "测试账户"], ["未指定账户", "未指定账户"]]) {
+    const draft = mount(Entry, {owner: 7, seed, templateAction: "entry"});
+    const clickDraft = async aria => {
+      const button = draft.all().find(el => el.type === "button" && el.props["aria-label"] === aria);
+      assert.ok(button, aria);
+      await button.props.onClick();
+      await settle();
+    };
+    await clickDraft("7");
+    const count = writes.length;
+    await choose(draft, fields[0], source);
+    await clickDraft("完成");
+    assert.equal(writes.length, count, "未选择不是显式未指定");
+    await choose(draft, fields[1], target);
+    const again = source === target;
+    if (again) {
+      const saveAgain = draft.all().find(el => el.props.class === "entry-again");
+      await saveAgain.props.onClick();
+      await settle();
+      assert.deepEqual([writes.at(-1).data.account, writes.at(-1).data.to], [null, null]);
+      await clickDraft("7");
+    }
+    await clickDraft("完成");
+    const write = writes.at(-1);
+    assert.equal(write.action, "transfer");
+    assert.deepEqual([write.data.account, write.data.to, write.data.currency, write.data.amount],
+      [source === "测试账户" ? 3 : null, target === "测试账户" ? 3 : null, "CNY", "7.00"]);
+    assert.equal(writes.length, count + (again ? 2 : 1));
+    draft.unmount();
+  }
+  const edit = mount(Entry, {owner: 7, templateAction: "correct", editing: true,
+    seed: {...seed, id: 854, owner: 7, version: 1, amount: "87.65", account: null, to: null,
+      original: {operationLabel: "转账"}}});
+  await choose(edit, fields[0], "测试账户");
+  await choose(edit, fields[1], "测试日元");
+  assert.ok(edit.all().some(el => el.type === "label" && contents(el).includes("对方实收（JPY）")),
+    "filling both real accounts restores the cross-currency editor");
+  await choose(edit, fields[1], "未指定账户");
+  assert.ok(!edit.all().some(el => el.type === "label" && contents(el).includes("对方实收（JPY）")));
+  await edit.all().find(el => el.props["aria-label"] === "完成").props.onClick();
+  assert.deepEqual([writes.at(-1).action, writes.at(-1).data.account, writes.at(-1).data.to], ["correct", 3, null]);
+  edit.unmount();
+  const template = mount(Entry, {owner: 7, templateAction: "saveTemplate",
+    seed: {...seed, name: "模板夹具", id: 855, version: 1, amount: "7.00", account: 3, to: null}});
+  await choose(template, fields[0], "未指定账户");
+  await template.all().find(el => el.props["aria-label"] === "保存模板").props.onClick();
+  assert.deepEqual([writes.at(-1).action, writes.at(-1).data.fields.account, writes.at(-1).data.fields.to],
+    ["saveTemplate", null, null]);
+  const savedTemplate = writes.at(-1).data.fields;
+  template.unmount();
+  const post = mount(Entry, {owner: 7, templateAction: "postTemplate",
+    seed: {...seed, ...savedTemplate, id: 855, version: 1}});
+  await post.all().find(el => el.props["aria-label"] === "完成").props.onClick();
+  assert.deepEqual([writes.at(-1).action, writes.at(-1).data.fields.account, writes.at(-1).data.fields.to],
+    ["postTemplate", null, null]);
+  post.unmount();
+  const rule = mount(mod.exports.RuleEditor, {owner: 7, rule: {id: 856, version: 1,
+    params: {...seed, account: 3, to: null, period: "month", amount: "12.00"}, next: null, paused: true}});
+  await choose(rule, fields[0], "未指定账户");
+  await rule.all().find(el => el.type === "form").props.onSubmit({preventDefault(){}});
+  assert.deepEqual([writes.at(-1).action, writes.at(-1).data.account, writes.at(-1).data.to], ["editRule", null, null]);
+  rule.all().find(el => String(el.props.class).includes("rule-editor") && el.type === "dialog").close();
+  rule.unmount();
+  console.log("Transfer: explicit three optional shapes, save again, copy, edit, reusable templates and recurring picker passed.");
 }
 // The same current-month event is reachable through the tablet's daily list and
 // receipt, the separate calendar route, and the phone's yearly filter.

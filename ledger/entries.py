@@ -176,34 +176,8 @@ def correct(s, p):
     require(old.get("version", 1) == p["version"], "流水已更改，请重新打开")
     reason = edit_block_reason(old, linked_events(s))
     require(not reason, reason)
-    if old.get("missingTransferSide") in ("out", "in"):
-        from .transfers import endpoints
-
-        source, target = endpoints(old)
-        posting = source or target
-        if posting is None:
-            raise ValueError("历史单边转账分录无效")
-        ident, delta = posting
-        account = lookup(s["accounts"], ident)
-        require(old["kind"] == "transfer" and type(p["book"]) is int and p["book"] == old["book"]
-                and (p.get("account") is None if source is None else type(p.get("account")) is int and p["account"] == ident)
-                and (p.get("to") is None if target is None else type(p.get("to")) is int and p["to"] == ident)
-                and p.get("currency") == old["currency"]
-                and money(p["amount"], signed=True) == abs(delta)
-                and not any(p.get(k) for k in ("fee", "discount", "received", "confirmedRate", "rateTarget"))
-                and account.get("assetBook") in (None, p["book"]), "历史单边转账只能编辑非账务资料")
-        # Use the normal metadata validator, with no postings and no balance write.
-        replacement = event(s, p, "transfer", [])
-        if "time" in p:
-            replacement["time"] = time.fromisoformat(p["time"]).isoformat(
-                timespec="seconds" if len(p["time"]) > 5 else "minutes"
-            )
-        s["events"].pop()
-        previous = {k: v for k, v in old.items() if k != "revisions"}
-        editable = {"date", "time", "timezone", "note", "tags", "location", "excludeStats", "excludeBudget"}
-        old.update({k: v for k, v in replacement.items() if k in editable}, version=p["version"] + 1,
-                   revisions=old.get("revisions", []) + [previous])
-        return old
+    if old["kind"] == "transfer":
+        require(type(p["book"]) is int and p["book"] == old["book"], "不能移动原流水")
     for ident, delta in old["postings"]:
         lookup(s["accounts"], ident)["balance"] -= delta
     replacement = ordinary(
@@ -220,11 +194,11 @@ def correct(s, p):
         )
     s["events"].pop()
     previous = {k: v for k, v in old.items() if k != "revisions"}
-    if old["kind"] in ("transfer", "repayment"):
+    if old["kind"] in ("transfer", "repayment") and not (old.get("missingTransferSide") and old.get("historical")):
         old.pop("category", None)
         old.pop("categoryPath", None)
     if old["kind"] == "transfer":
-        for field in ("gross", "fee"):
+        for field in ("gross", "fee", "missingTransferSide"):
             old.pop(field, None)
     old.pop("rateTarget", None)
     old.pop("confirmedRate", None)

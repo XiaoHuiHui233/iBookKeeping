@@ -16,7 +16,7 @@ from .categories import catalogs, event_path
 from .exchange import ORDINARY, export_entries, references, transaction_payload
 from .models import Command, Ledger
 from .service import apply, lookup, money, mutate, require, snapshot
-from .transfers import endpoints
+from .transfers import account_ids, endpoints, transfer_principal
 
 HEADER = ["日期", "类型", "金额", "币种", "备注"]
 LABEL = {"expense": "支出", "income": "收入", "transfer": "转账", "repayment": "还款"}
@@ -199,10 +199,9 @@ def simulate(user, p):
                 "账本或账户编号无效",
             )
             if kind in ("transfer", "repayment"):
-                require(
-                    type(data.get("to")) is int and type(data["account"]) is int,
-                    "转账两侧账户无效",
-                )
+                source, target = account_ids(data, optional=kind == "transfer")
+                if source is None or target is None:
+                    require(doc and doc["format"].endswith("-2"), "未指定转账端点须使用原生流水 JSON v2")
             require(not set(data).difference(fields), "含未支持的字段或拆分明细")
             refs = references(state, [row])
             if doc and doc["format"].endswith("-2"):
@@ -233,6 +232,7 @@ def simulate(user, p):
                 require(data.get("currency", currency) == currency, "币种与账户不符")
                 if (
                     "received" in data
+                    and data.get("to") is not None
                     and lookup(state["accounts"], data["to"])["currency"] == currency
                 ):
                     require(
@@ -385,6 +385,7 @@ def filtered_export(user, p):
                 "备注",
                 "转出账户",
                 "转入账户",
+                "转账本金",
             ]
         )
         for e in events:
@@ -401,6 +402,7 @@ def filtered_export(user, p):
                 a = lookup(state["accounts"], ident)
                 legs.append(f"{a['name']} #{ident} {delta / 100:.2f} {a['currency']}")
             source, target = endpoints(e)
+            principal = transfer_principal(e)
             writer.writerow(
                 [
                     e["date"],
@@ -415,6 +417,7 @@ def filtered_export(user, p):
                     cell(e["note"]),
                     cell(lookup(state["accounts"], source[0])["name"]) if source else "",
                     cell(lookup(state["accounts"], target[0])["name"]) if target else "",
+                    f"{principal / 100:.2f}" if principal is not None else "",
                 ]
             )
         result["csv"] = "\ufeff" + stream.getvalue()

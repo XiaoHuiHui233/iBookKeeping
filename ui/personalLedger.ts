@@ -1,6 +1,6 @@
 import type { Personalization } from "./personalization";
 import type { Row } from "./store";
-import { legacyTransferDraft } from "./legacyTransfer";
+import { unassignedEndpoints, unassignedTransferDraft } from "./transferProjection";
 
 export function displayAmount(
   cents: number,
@@ -46,7 +46,7 @@ export function copyDraft(
   prefs: Personalization,
   now = new Date(),
 ): Row | undefined {
-  const legacy = legacyTransferDraft(row);
+  const unassigned = row.kind === "transfer" && unassignedEndpoints(row);
   if (
     row.book !== book ||
     row.canEdit !== true ||
@@ -59,7 +59,7 @@ export function copyDraft(
       "historical",
       "reversal",
       "claim",
-    ].some((k) => row[k] != null && !(k === "historical" && legacy)) ||
+    ].some((k) => row[k] != null && !(k === "historical" && unassigned)) ||
     row.isReimbursementReceipt ||
     row.postingLabels?.length ||
     !Array.isArray(row.postings)
@@ -77,11 +77,11 @@ export function copyDraft(
     return;
   const transfer = row.kind === "transfer",
     expense = row.kind === "expense";
-  if (transfer ? legs.length !== (legacy ? 1 : 2) : legs.length > 1) return;
+  if (transfer ? !unassigned && legs.length !== 2 : legs.length > 1) return;
   const fee = row.fee ?? 0,
     discount = row.discount ?? 0;
   const gross =
-    legacy ? Math.abs(legs[0][1]) : row.gross ?? (expense ? row.expense : transfer ? -legs[0][1] : row.income);
+    unassigned ? unassigned.principal : row.gross ?? (expense ? row.expense : transfer ? -legs[0][1] : row.income);
   if (
     ![gross, fee, discount].every((n) => Number.isSafeInteger(n) && n >= 0) ||
     !gross ||
@@ -96,8 +96,8 @@ export function copyDraft(
       (legs.length && legs[0][1] !== -net)
     )
       return;
-  } else if (legacy) {
-    if (row.income || row.expense || fee || discount || row.confirmedRate) return;
+  } else if (unassigned) {
+    if (row.income || row.expense !== fee || discount || row.confirmedRate) return;
   } else if (transfer) {
     if (
       row.income ||
@@ -163,7 +163,7 @@ export function copyDraft(
     account: legs[0]?.[0] ?? null,
     to: legs[1]?.[0],
     amount: String(gross / 100),
-    received: transfer && !legacy ? String(legs[1][1] / 100) : "",
+    received: transfer && !unassigned ? String(legs[1][1] / 100) : "",
     confirmedRate: row.confirmedRate,
     rateTarget: row.rateTarget,
     currency: row.currency,
@@ -174,6 +174,6 @@ export function copyDraft(
     fee: fee ? String(fee / 100) : "",
     excludeStats: !!row.excludeStats,
     excludeBudget: !!row.excludeBudget,
-    ...legacy,
+    ...unassignedTransferDraft(row),
   };
 }

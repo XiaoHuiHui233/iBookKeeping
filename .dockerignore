@@ -7319,10 +7319,10 @@
 !ui/LoanAdjustmentRow.vue
 !ui/LoanPlanView.vue
 !ui/loanPlan.ts
-!dist/assets/BillMap-7-2zGm4T.css
 !ui/TransactionTags.vue
-!dist/assets/BillMap-BCS0XA39.js
-!dist/assets/index-DSijfirU.css
-!dist/assets/index-N4MtUd0d.js
 !ledger/transfer_endpoints.py
-!ui/legacyTransfer.ts
+!dist/assets/BillMap-B_2XlUEk.css
+!dist/assets/BillMap-C8XxqN9F.js
+!dist/assets/index-CB6f_l75.js
+!dist/assets/index-u2y2deSy.css
+!ui/transferProjection.ts

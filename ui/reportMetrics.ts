@@ -1,5 +1,5 @@
 import type { Row } from "./store";
-import { legacyEndpoints } from "./legacyTransfer";
+import { unassignedEndpoints } from "./transferProjection";
 
 export const claimLabels = ["待报销", "已报销", "报销入账", "报销收入"];
 export const flowLabels = ["还款", "收款", "转账", "充值", "借入", "借出"];
@@ -39,9 +39,9 @@ export function reportMetrics(events: Row[], claims: Row[]) {
       add("报销入账", event.postings.reduce((sum: number, [, change]: number[]) => sum + change, 0));
       add("报销收入", event.income);
     }
-    const historical = legacyEndpoints(event);
-    if (historical) {
-      if (event.kind === "transfer") add("转账", Math.abs(historical.posting[1]));
+    const unassigned = unassignedEndpoints(event);
+    if (unassigned) {
+      if (event.kind === "transfer") add("转账", unassigned.principal);
       continue;
     }
     if (

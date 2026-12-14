@@ -24,6 +24,72 @@ def endpoints(event):
     return None, None
 
 
+def transfer_principal(event):
+    if event["kind"] not in ("transfer", "repayment"):
+        return None
+    if "gross" in event:
+        return event["gross"]
+    source, target = endpoints(event)
+    if source:
+        return -source[1]
+    if target:
+        return target[1]
+    return None
+
+
+def account_ids(params, *, optional):
+    from .service import require
+
+    require({"account", "to"} <= params.keys(), "须明确指定转出和转入账户或选择未指定")
+    source, target = params["account"], params["to"]
+    require(all((optional and i is None) or (type(i) is int and i > 0) for i in (source, target)), "转账账户编号无效")
+    require(source is None or source != target, "两个账户须不同")
+    return source, target
+
+
+def missing_side(source, target):
+    if source is None:
+        return "both" if target is None else "out"
+    return "in" if target is None else None
+
+
+def unassigned_transfer(state, params, source, target, previous=None):
+    from .asset_preferences import archived_account_ids, opted_out
+    from .currency_catalog import preferences
+    from .service import check_precision, event, lookup, money, optional_amount, replaying, require, supported_currency
+
+    side = missing_side(source, target)
+    ident = source if source is not None else target
+    book = params["book"]
+    require(type(book) is int, "账本编号无效")
+    require(not any(params.get(k) not in (None, "") for k in ("received", "confirmedRate", "rateTarget")),
+            "未指定账户的转账不支持汇率或实收金额")
+    account = lookup(state["accounts"], ident) if ident is not None else None
+    currency = account["currency"] if account is not None else supported_currency(params["currency"])
+    require(params.get("currency", currency) == currency, "账户币种与记账币种不符")
+    if account is None and not replaying.get():
+        require(currency in preferences(state)["enabled"] or (previous and previous.get("missingTransferSide") == "both"
+                and previous["currency"] == currency), "请先启用该货币")
+    principal = money(params["amount"])
+    fee = optional_amount(params, "fee", currency)
+    require(not optional_amount(params, "discount", currency), "仅支出支持优惠")
+    postings = [[ident, -(principal + fee) if source is not None else principal]] if account is not None else []
+    retained = bool(previous and previous.get("missingTransferSide") == side and previous["postings"] == postings
+                    and previous.get("fee", 0) == fee and previous["currency"] == currency
+                    and previous.get("gross", abs(postings[0][1]) if postings else None) == principal)
+    if account is not None:
+        require(account.get("assetBook") in (None, book) and not account.get("placeholder"), "账户不属于当前账本或不可用")
+        if not retained and not replaying.get():
+            require(ident not in archived_account_ids(state, book) and not opted_out(account), "账户已归档或不可记账")
+    if retained and previous is not None:
+        details = {key: previous[key] for key in ("gross", "fee") if key in previous}
+    else:
+        check_precision(principal, currency)
+        details = {"gross": principal, **({"fee": fee} if fee else {})}
+    return event(state, {**params, "currency": currency}, "transfer", postings, expense=fee,
+                 preserve_postings=retained, missingTransferSide=side, **details)
+
+
 def direction(state, source, target):
     kinds = {
         a["id"]: a.get("kind") for a in state["accounts"]

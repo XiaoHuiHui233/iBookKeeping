@@ -25,7 +25,9 @@ function badges(row: Row) {
   const bookName = s.books.find((b) => b.id === row.book)?.name;
   return [
     f.category && "分类: " + categoryLabel(catalog(row.book, f.operation), f.category),
-    "账户: " + (f.account ? acct(f.account) : "无账户") + (f.to ? " → " + acct(f.to) : ""),
+    "账户: " + (f.operation === "transfer"
+      ? `${f.account == null ? "" : acct(f.account)} → ${f.to == null ? "" : acct(f.to)}`
+      : f.account ? acct(f.account) : "无账户"),
     f.note && "备注: " + f.note,
     bookName && "账本: " + bookName,
   ].filter(Boolean);

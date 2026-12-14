@@ -274,7 +274,7 @@ def validate_selection(s, action, p, strict_account):
     account = p.get("account")
     enabled = prefs.get("enabled", DEFAULT)
     if action in ("account", "saving") or (
-        action in ("expense", "income", "rule") and account is None
+        (action in ("expense", "income") or action == "rule" and p.get("operation") != "transfer") and account is None
     ):
         require(code in enabled, "请先启用该货币")
     if action == "correct" and account is None and code not in enabled:

@@ -39,9 +39,6 @@ const template = templateAction === "saveTemplate" || templateAction === "postTe
 const savingTemplate = templateAction === "saveTemplate";
 const {prefs}=usePersonalization(()=>owner);
 const prefilled = !!seed.copied || editing || (template && !!seed.id);
-const legacySide = prefilled && (seed.missingTransferSide === "out" || seed.missingTransferSide === "in")
-  ? seed.missingTransferSide : undefined;
-const legacyEdit = editing && !!legacySide;
 const modes: Mode[] = ["expense", "income", "transfer"];
 const defaultMode = templateAction === "entry" && prefs.value.rememberEntryType
   ? lastEntryMode(owner) : "expense";
@@ -50,20 +47,21 @@ const mode = ref<Mode>(prefilled
   : seed.repayTo ? "transfer" : seed.operation ?? defaultMode);
 const f = reactive({ ...seed, tags: [...seed.tags] } as Row);
 const assetEntry = seed.scopedAssetEntry === true;
+const optionalTransfer = !assetEntry && !seed.repayTo && !(editing && seed.operation === "repayment");
 const draftCurrency = (account?: number) => (assetEntry && postingAccount(f.book, account)?.currency) || entryCurrency(account, f.book);
 if (!prefilled) {
   f.currency=draftCurrency(f.account);
   if(s.accounts.find(a=>a.id===f.account)?.currency!==f.currency) f.account=null;
 }
 const entryTarget = assetEntry && seed.operation === "transfer" ? seed.to : seed.repayTo;
-const source = ref<number|undefined>(prefilled || assetEntry ? seed.account : undefined),
-  target = ref<number|undefined>(prefilled ? seed.to : entryTarget);
+const source = ref<number|null|undefined>(prefilled || assetEntry ? seed.account : undefined),
+  target = ref<number|null|undefined>(prefilled ? seed.to : entryTarget);
 const selectedAccount = computed(() => s.accounts.find(a => a.id === f.account));
 const outgoingAccount = computed(() => s.accounts.find(a => a.id === source.value));
 const incomingAccount = computed(() => s.accounts.find(a => a.id === target.value));
 const moneySymbol = computed(() => {
   const account = mode.value === "transfer" ? source.value : f.account;
-  const code = s.accounts.find(a => a.id === account)?.currency || f.currency;
+  const code = (mode.value === "transfer" ? sourceCode.value : s.accounts.find(a => a.id === account)?.currency) || f.currency;
   if (!code) return "";
   if (code === "CNY") return "¥";
   return new Intl.NumberFormat("zh-CN", {style: "currency", currency: code, currencyDisplay: "narrowSymbol"})
@@ -118,8 +116,8 @@ const transferTitle = computed(() => {
       expression.value === seed.amount && f.received === seed.received)
     return seed.original.operationLabel;
   return /^[-−]/.test(expression.value)
-    ? draftTransferTitle(target.value, source.value)
-    : draftTransferTitle(source.value, target.value);
+    ? draftTransferTitle(target.value ?? undefined, source.value ?? undefined)
+    : draftTransferTitle(source.value ?? undefined, target.value ?? undefined);
 });
 const sheet = useFormSurface(keyboard, undefined, () => !!tool.value || managing.value || pickingCategory.value);
 const fees = reactive({ expense: "", transfer: "", income: "" });
@@ -128,8 +126,10 @@ watch([source, target], () => {
   f.received = "";
   if (!editing) fees.transfer = "";
 });
-const sourceCode=computed(()=>s.accounts.find(a=>a.id===(mode.value==="transfer"?source.value:f.account))?.currency || f.currency);
-const targetCode=computed(()=>mode.value==="transfer" ? s.accounts.find(a=>a.id===target.value)?.currency :
+const sourceCode=computed(()=>mode.value === "transfer"
+  ? outgoingAccount.value?.currency || (source.value === null ? incomingAccount.value?.currency : undefined) || f.currency
+  : selectedAccount.value?.currency || f.currency);
+const targetCode=computed(()=>mode.value==="transfer" ? (cross.value ? incomingAccount.value?.currency : undefined) :
   (editing ? seed.original.rateTarget : (template || seed.copied) && seed.rateTarget) || fxPrefs.value.base);
 const hasPair=computed(()=>!!sourceCode.value && !!targetCode.value && sourceCode.value!==targetCode.value);
 const {rows:quotes,error:quoteError}=useQuotes(()=>owner,()=>hasPair.value?targetCode.value:"",()=>f.date);
@@ -164,7 +164,7 @@ const chips = computed(() => [
   ...(mode.value === "expense"
     ? [...(s.settings.claims ? ["报销"] : []), ...(prefs.value.expenseDiscount || Number(f.discount) ? ["优惠"] : [])]
     : []),
-  ...(mode.value === "transfer" && !legacyEdit ? ["手续费"] : []),
+  ...(mode.value === "transfer" ? ["手续费"] : []),
   ...(locationPreferences.value.enabled ? ["位置"] : []),
   "标签",
   ...(templateAction !== "saveTemplate" && (s.settings.billImagesEnabled !== false || editing || files.value.length || committed.value) ? ["图片"] : []),
@@ -211,7 +211,7 @@ async function closeTool(change?:Row) {
   opener?.focus();
 }
 function press(k: string) {
-  if (locked.value || legacyEdit) return;
+  if (locked.value) return;
   expression.value = editExpression(expression.value, k).value;
 }
 function submitExpression(event: KeyboardEvent) {
@@ -305,9 +305,13 @@ function payload() {
     if (selected.some(id => id != null && !postingAccount(f.book, id)))
       throw Error(template ? "模板账户不可用，请重新选择" : "账户不可用，请重新选择");
   }
-  if (transfer && !legacyEdit && !account) throw Error("请选择转出账户");
-  if (transfer && !legacyEdit && (!target.value || target.value === account))
-    throw Error("请选择不同的转出和转入账户");
+  if (transfer) {
+    if (source.value === undefined || target.value === undefined)
+      throw Error(optionalTransfer ? "请分别选择账户或未指定账户" : "请选择转出和转入账户");
+    if ((!optionalTransfer && (!source.value || !target.value)) ||
+        (source.value !== null && source.value === target.value))
+      throw Error("请选择不同的转出和转入账户");
+  }
   if (!f.date || !f.time) throw Error("请填写日期和交易时间");
   const data: Row = {
     book: f.book,
@@ -322,11 +326,11 @@ function payload() {
     tags: [...f.tags],
     ...(tagVersion.value ? {tagVersion:tagVersion.value} : {}),
   };
-  if(!account && !editing && !currencies.value.includes(data.currency)) throw Error("请在货币和汇率中启用记账货币");
+  if(!account && (!transfer || target.value === null) && !editing && !currencies.value.includes(data.currency)) throw Error("请在货币和汇率中启用记账货币");
   if(hasPair.value && rate.value) Object.assign(data,{confirmedRate:rate.value,rateTarget:targetCode.value});
   else if(editing && seed.original.confirmedRate) data.confirmedRate=null;
   if (transfer) {
-    data.to = legacyEdit ? target.value ?? null : target.value;
+    data.to = target.value;
     if (cross.value) {
       const signed = editing && Number(seed.received) < 0 && f.received.startsWith("-");
       data.received = editing && f.received === seed.received ? seed.received
@@ -438,6 +442,9 @@ async function save(again: boolean) {
       return;
     }
     tagVersion.value = tagCatalog(f.book).version;
+    const retainUnassignedSource = mode.value === "transfer" && source.value === null;
+    const retainUnassignedTarget = mode.value === "transfer" && target.value === null;
+    const previousCurrency = sourceCode.value;
     key = randomUUID();
     committed.value = 0;
     expression.value = "";
@@ -448,14 +455,14 @@ async function save(again: boolean) {
     f.received = "";
     files.value = [];
     Object.assign(f,{location:null,excludeBudget:false,excludeStats:false,tagChanges:undefined,account:seed.account});
-    f.currency=draftCurrency(seed.account);
+    f.currency=retainUnassignedSource && retainUnassignedTarget ? previousCurrency : draftCurrency(seed.account);
     if(s.accounts.find(a=>a.id===seed.account)?.currency!==f.currency) f.account=null;
     manual.value=false;
     rate.value=quotes.value[sourceCode.value]?.rate || "";
     accountManual.value=seed.account!=null;
     suggest();
-    source.value=assetEntry ? seed.account : undefined;
-    target.value=entryTarget;
+    source.value=retainUnassignedSource ? null : assetEntry ? seed.account : undefined;
+    target.value=retainUnassignedTarget ? null : entryTarget;
     claim.value = false;
     if (!seed.copied) captureDraftLocation();
     panel.value = "";
@@ -473,7 +480,7 @@ async function save(again: boolean) {
 </script>
 <template>
   <div class="entry-backdrop" :class="{'template-editor':savingTemplate}">
-    <EntryPicker v-if="tool" :tool="tool" :draft="{...f, account:tool==='转出账户'?source:tool==='转入账户'?target:f.account}" :files="files" :owner="owner" :existing="committed || (editing?seed.id:undefined)" :other="tool==='转出账户'?target:tool==='转入账户'?source:undefined" @close="closeTool()" @apply="closeTool"/>
+    <EntryPicker v-if="tool" :tool="tool" :draft="{...f, account:tool==='转出账户'?source:tool==='转入账户'?target:f.account}" :files="files" :owner="owner" :existing="committed || (editing?seed.id:undefined)" :other="tool==='转出账户'?target:tool==='转入账户'?source:undefined" :unassigned-transfer="optionalTransfer" @close="closeTool()" @apply="closeTool"/>
     <CategoryManager v-if="managing" :book="f.book" :owner="owner" :initial="mode" @close="managing=false"/>
     <section
       class="entry-sheet"
@@ -552,27 +559,25 @@ async function save(again: boolean) {
         <template v-else
           ><div class="entry-transfer">
             <label
-              ><button aria-label="转出账户" :disabled="legacyEdit" @click="openPanel('转出账户')"><AccountBadge v-if="outgoingAccount" :account="outgoingAccount" />{{outgoingAccount?.name || (legacySide === 'out' ? '' : '请选择转出账户')}}</button></label
+              ><button aria-label="转出账户" @click="openPanel('转出账户')"><AccountBadge v-if="outgoingAccount" :account="outgoingAccount" />{{outgoingAccount?.name || (source === null && optionalTransfer ? '未指定账户' : '请选择转出账户')}}</button></label
             ><button
               aria-label="交换账户"
-              :disabled="legacyEdit || (!!legacySide && (!source || !target))"
+              :disabled="source === undefined || target === undefined"
               @click="[source, target] = [target, source]"
             >
               <Icon name="transfer" :size="20" /></button
             ><label
-              ><button aria-label="转入账户" :disabled="legacyEdit" @click="openPanel('转入账户')"><AccountBadge v-if="incomingAccount" :account="incomingAccount" />{{incomingAccount?.name || (legacySide === 'in' ? '' : '请选择转入账户')}}</button></label
+              ><button aria-label="转入账户" @click="openPanel('转入账户')"><AccountBadge v-if="incomingAccount" :account="incomingAccount" />{{incomingAccount?.name || (target === null && optionalTransfer ? '未指定账户' : '请选择转入账户')}}</button></label
             >
           </div>
           <output v-if="source || target">{{ transferTitle }}</output>
-          <small v-if="legacyEdit">历史单边转账：原金额及账户保留</small>
-          <small v-else-if="legacySide && (!source || !target)">历史草稿保留空端；新转账仍需两个账户。</small>
           <label v-if="cross" class="entry-received"
             >对方实收（{{
               s.accounts.find((a) => a.id === target)?.currency
             }}）<input v-model="f.received" @input="changeReceived" inputmode="decimal" /><AmountCalculator v-model="f.received" :signed="editing && Number(seed.received)<0" @update:modelValue="changeReceived"/></label
         ></template>
       </main>
-      <div v-if="mode!=='transfer' && !f.account" class="entry-fx"><label>记账币种<CurrencyField label="记账币种" v-model="f.currency" :choices="[...new Set([...currencies,...(editing && seed.currency ? [seed.currency] : [])])]" /></label></div>
+      <div v-if="mode==='transfer' ? optionalTransfer && source === null && target === null : !f.account" class="entry-fx"><label>记账币种<CurrencyField label="记账币种" v-model="f.currency" :choices="[...new Set([...currencies,...(editing && seed.currency ? [seed.currency] : [])])]" /></label></div>
       <div v-if="hasPair" class="entry-fx"><label>本笔汇率（{{sourceCode}} → {{targetCode}}）<input v-model="rate" maxlength="23" @input="manual=true" inputmode="decimal" placeholder="未设置"/><AmountCalculator v-model="rate" rate="fx" @update:modelValue="manual=true"/></label><small>{{quoteError || (rate ? '保存即确认本笔汇率' : '未确认汇率')}} {{!manual ? quotes[sourceCode]?.date : ''}}</small></div>
       <p v-if="message" class="entry-error" role="alert">{{ message }}</p>
       <div :class="savingTemplate ? 'entry-toolstrip' : 'entry-toolbar'">
@@ -619,7 +624,7 @@ async function save(again: boolean) {
             inputmode="none"
             maxlength="96"
             :placeholder="savingTemplate ? '0.00' : '0.' + '0'.repeat(prefs.minimumDecimals)"
-            :disabled="locked || legacyEdit"
+            :disabled="locked"
             @input="
               expression = expression
                 .replaceAll('*', '×')
@@ -650,7 +655,7 @@ async function save(again: boolean) {
           </button>
         </div>
       </div>
-      <NumericKeypad embedded :disabled="locked || legacyEdit" :finish-disabled="busy"
+      <NumericKeypad embedded :disabled="locked" :finish-disabled="busy"
         :finish-label="savingTemplate ? '保存模板' : '完成'" @press="press" :finish="() => save(false)">
         <template v-if="savingTemplate">保存<br/>模板</template><template v-else>完成</template>
       </NumericKeypad>

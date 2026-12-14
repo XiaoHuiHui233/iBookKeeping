@@ -10,7 +10,7 @@ import { acct, billClock, ledgerFmt as fmt, locationPreferences, profileId, s, t
 import { appBase } from "./appBase";
 import { computed } from "vue";
 import { displayAmount } from "./personalLedger";
-import { legacyTransferRoute } from "./legacyTransfer";
+import { displayPostingAmount, unassignedTransferRoute } from "./transferProjection";
 import {usePersonalization} from "./personalization";
 import {useRowSwipe} from "./useRowSwipe";
 const {prefs}=usePersonalization(()=>profileId.value);
@@ -36,10 +36,10 @@ function click() {
 }
 const amountText = computed(() => {
   const event = props.event;
-  const amount = event.postings[0]?.[1] ?? event.income - event.expense;
+  const amount = displayPostingAmount(event);
   const unsignedExpense = !prefs.value.showSigns && event.kind === "expense";
   const value = unsignedExpense ? Math.abs(amount) : amount;
-  const sign = prefs.value.showSigns && amount > 0 ? "+" : "";
+  const sign = prefs.value.showSigns && amount > 0 && event.missingTransferSide !== "both" ? "+" : "";
   return sign + (props.currencyMark ? displayAmount(value, prefs.value, event.currency) : fmt(value, event.currency));
 });
 const actions = [
@@ -103,7 +103,7 @@ const actions = [
         @error="(e) => (e.target as HTMLImageElement).hidden = true" />
       <span class="amount">
         <span :data-flow="billFlow(event, devicePrefs.bills)">{{ amountText }}<template v-if="showDateAndCurrency || showCurrency"> {{ event.currency }}</template></span>
-        <small>{{ legacyTransferRoute(event, acct) ?? (event.postings.length ? acct(event.postings[0][0]) : "无账户") }}</small>
+        <small>{{ unassignedTransferRoute(event, acct) ?? (event.postings.length ? acct(event.postings[0][0]) : "无账户") }}</small>
       </span>
     </button>
     <div class="swipe-actions" :class="{'receipt-actions':event.isReimbursementReceipt || event.kind==='receipt'}" :style="{width:width+'px'}" :inert="!active || drag !== undefined">

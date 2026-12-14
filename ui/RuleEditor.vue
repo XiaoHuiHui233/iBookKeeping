@@ -63,9 +63,11 @@ if (f.operation === "repayment") f.operation = "transfer";
 const retained = computed(() => r && p.book === f.book && p.operation === f.operation ? p.category ?? "其他" : undefined);
 const cats = computed(() => available(f.book, f.operation));
 const transfer = computed(() => f.operation === "transfer");
+const optionalTransfer = p.operation !== "repayment";
 const account = computed(() => s.accounts.find((a) => a.id === f.account));
-const unit = computed(() => account.value?.currency || f.currency);
-const quoteTarget=computed(()=>transfer.value ? s.accounts.find(a=>a.id===f.to)?.currency : "");
+const destinationAccount = computed(() => transfer.value ? s.accounts.find(a => a.id === f.to) : undefined);
+const unit = computed(() => account.value?.currency || (f.account === null ? destinationAccount.value?.currency : undefined) || f.currency);
+const quoteTarget = computed(() => transfer.value && account.value && destinationAccount.value ? destinationAccount.value.currency : "");
 const {rows:ruleQuotes}=useQuotes(()=>owner,()=>quoteTarget.value!==unit.value?quoteTarget.value:"",()=>f.date);
 const manualReceived=ref(!!r);
 watch([unit,quoteTarget],()=>{if(!r) manualReceived.value=false});
@@ -90,6 +92,10 @@ watch(cats, rows => {
 });
 watch(() => f.operation, (operation) => {
   if (operation !== "expense") f.reimbursable = false;
+  if (operation === "transfer" && optionalTransfer) {
+    f.account = f.to = undefined;
+    f.received = "";
+  }
 });
 watch(
   () => f.date,
@@ -144,9 +150,15 @@ async function save() {
       return;
     }
   }
-  if (transfer.value && (!account.value || !f.to || f.account === f.to)) {
-    message.value = "请选择两个不同的转出和转入账户";
-    return;
+  if (transfer.value) {
+    if (f.account === undefined || f.to === undefined || (!optionalTransfer && (!account.value || !f.to))) {
+      message.value = optionalTransfer ? "请分别选择账户或未指定账户" : "请选择转出和转入账户";
+      return;
+    }
+    if (f.account !== null && f.account === f.to) {
+      message.value = "请选择两个不同的转出和转入账户";
+      return;
+    }
   }
   const data: Row = {
     ...f,
@@ -174,6 +186,7 @@ async function save() {
   if (transfer.value) {
     delete data.category;
     delete data.categoryPath;
+    if (!quoteTarget.value || quoteTarget.value === unit.value) data.received = "";
   }
   const current = JSON.stringify(data);
   if (signature !== current) {
@@ -250,16 +263,14 @@ function toggle(key: string, n: number) {
           </div>
           <div class="rule-group">
             <button type="button" class="rule-date-row" :aria-label="transfer ? '转出账户' : names[f.operation]+'账户'" @click="openPicker('account',$event)">
-              {{ transfer ? '转出账户' : names[f.operation]+'账户' }} <span>{{ account?.name || (transfer ? '请选择' : '不选择账户') }}</span>
+              {{ transfer ? '转出账户' : names[f.operation]+'账户' }} <span>{{ account?.name || (transfer ? (optionalTransfer && f.account === null ? '未指定账户' : '请选择') : '不选择账户') }}</span>
             </button>
-            <button v-if="transfer" type="button" class="rule-date-row" aria-label="转入账户" @click="openPicker('to',$event)">转入账户 <span>{{ s.accounts.find(a => a.id === f.to)?.name || '请选择' }}</span></button>
+            <button v-if="transfer" type="button" class="rule-date-row" aria-label="转入账户" @click="openPicker('to',$event)">转入账户 <span>{{ destinationAccount?.name || (optionalTransfer && f.to === null ? '未指定账户' : '请选择') }}</span></button>
             <div v-if="transfer && f.account && f.to" class="rule-direction">{{ draftTransferTitle(f.account,f.to) }}</div>
             <button type="button" class="rule-date-row" aria-label="账单金额" aria-haspopup="dialog" @click="openPicker('amount',$event)">账单金额 <span class="rule-field-summary bookkeeping-number">{{ f.amount || '未填写' }}</span></button>
             <label
               v-if="
-                transfer &&
-                f.to &&
-                s.accounts.find((a) => a.id === f.to)?.currency !== unit
+                transfer && quoteTarget && quoteTarget !== unit
               "
               >到账金额<input required inputmode="decimal" @input="manualReceived=true" v-model="f.received"
             /><AmountCalculator v-model="f.received" @update:modelValue="manualReceived=true"/></label>
@@ -365,13 +376,13 @@ function toggle(key: string, n: number) {
     </form>
     <RuleAmountSheet v-if="picker === 'amount'" class="schedule-amount"
       :class="{ 'rule-pointer-focus': pointerFocus }" @keydown.capture="pointerFocus = false" :value="String(f.amount)" @confirm="f.amount=$event" @close="closePicker"/>
-    <RuleCurrencySheet v-else-if="picker === 'currency'" :owner="owner" :date="f.date" :value="unit" :locked="!!account" @confirm="f.currency=$event" @close="closePicker"/>
+    <RuleCurrencySheet v-else-if="picker === 'currency'" :owner="owner" :date="f.date" :value="unit" :locked="!!(account || destinationAccount)" @confirm="f.currency=$event" @close="closePicker"/>
     <RuleNoteSheet v-else-if="picker === 'note'" :value="f.note || ''" @confirm="f.note=$event" @close="closePicker"/>
     <RuleCatalogSheet v-else-if="picker === 'book' || picker === 'category'" :mode="picker" :draft="f" :retained="retained" @select="(key,value) => f[key] = value" @close="closePicker"/>
     <EntryPicker v-else-if="picker === 'account' || picker === 'to'" recurring
       :tool="transfer ? (picker === 'to' ? '转入账户' : '转出账户') : '账户'"
       :draft="{...f, account:f[picker],currency:unit}" :other="transfer ? (picker === 'to' ? f.account : f.to) : undefined"
-      :files="[]" :owner="owner" @apply="change => { if (picker) f[picker] = change.account }" @close="closePicker"/>
+      :files="[]" :owner="owner" :unassigned-transfer="optionalTransfer" @apply="change => { if (picker) f[picker] = change.account }" @close="closePicker"/>
     <RuleTagSheet @changed="catalogChanged" :book="f.book" v-else-if="picker === 'tags'" :owner="owner" :tags="f.tags" :created="createdTags" @confirm="(tags, created) => { f.tags = tags; createdTags = created }" @close="closePicker" />
     <RuleCountDialog v-else-if="picker === 'count'" :count="f.count" @confirm="f.count = $event" @close="closePicker" />
     <RuleDateDialog v-else-if="picker" :mode="picker" :start="f.date" :clock="f.time" :end="f.endDate" :end-clock="f.endTime" :timezone="f.timezone" @close="closePicker" @confirm="applyDate" />
