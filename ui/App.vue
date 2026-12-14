@@ -43,6 +43,7 @@ import { phone, readPreference, tablet, writePreference } from "./appearance";
 import MobileAssetGroups from "./MobileAssetGroups.vue";
 import HiddenAssetsList from "./HiddenAssetsList.vue";
 import ArchivedAccounts from "./ArchivedAccounts.vue";
+import AssetGroupToggle from "./AssetGroupToggle.vue";
 import { accountOpening, accountPostingOrder } from "./historicalOpening";
 import AssetRowContent from "./AssetRowContent.vue";
 import AssetRowAmounts from "./AssetRowAmounts.vue";
@@ -1417,7 +1418,9 @@ const folderName = ref("");
 const folderDialog = ref<HTMLDialogElement>();
 const organizing = ref(false);
 const fundsSection = "资金账户";
+const creditSection = "信用账户";
 const wideFundsCollapsed = ref(false);
+const wideCreditCollapsed = ref(false);
 const mobileAssetCollapsed = ref(new Set<string>());
 const wideAssetCurrencyPrompt = ref<number>();
 function selectWideAsset(account: Row) {
@@ -1430,6 +1433,7 @@ watch([assetHomeRoute, book, profileId], () => {
   folderDialog.value?.close();
   folderName.value = "";
   wideFundsCollapsed.value = false;
+  wideCreditCollapsed.value = false;
   mobileAssetCollapsed.value = new Set();
   wideAssetCurrencyPrompt.value = undefined;
 });
@@ -1643,6 +1647,11 @@ async function commitVisibleAssetAction() {
   } finally { visibleActionBusy.value = false; }
 }
 function sectionSubtotal(section: string) {
+  if (section === creditSection) {
+    // Display grouping (including collapse and visibility) does not alter the
+    // ordinary subtotal's inclusion/ledger scope or add a combined row twice.
+    return creditGroupSubtotal(listedAccounts.value.filter(a => a.included && groupFor(a) === section));
+  }
   if (section === fundsSection) {
     // Use the subtotal's account scope, independent of display currency or
     // collapsed/hidden presentation rows. Each ledger account is valued once.
@@ -1674,21 +1683,36 @@ function assetMoney(amount: number, code: string) {
   const formatted = display(amount, code);
   return hidden.value ? formatted : `${code === "CNY" ? describe(code).symbol : code} ${formatted}`;
 }
+function creditAssetMoney(amount: number, code: string) {
+  return hidden.value ? "••••" : withCurrencySign(fmt(amount, code), describe(code).symbol);
+}
+function withCurrencySign(formatted: string, symbol: string) {
+  return formatted.startsWith("-") ? `-${symbol}${formatted.slice(1)}` : symbol + formatted;
+}
 function phoneAssetSummary(amount: number) {
   return hidden.value ? "* * *" : assetMoney(amount, currency.value);
 }
 const yuanSymbol = computed(() => describe("CNY").symbol);
-function cnyAssetBalance(members: Row[]) {
+function nativeAssetBalance(member: Row) {
+  return valuation.value?.balances?.[member.id] ?? hiddenAssetNativeBalances.value.get(member.id) ?? 0;
+}
+function cnyAssetBalance(members: Row[], debtsOnly = false) {
   if (hidden.value) return "••••";
   if (!valuation.value || !hasActiveBookState.value) return valuationFailed.value ? "不可用" : "读取中";
   let cents = 0n;
   for (const member of members) {
+    if (debtsOnly && nativeAssetBalance(member) >= 0) continue;
     const value = valuation.value.balancesCny?.[member.id];
     if (value === null) return "缺少汇率";
     if (typeof value !== "string" || !/^-?\d+$/.test(value)) return "不可用";
-    cents += BigInt(value);
+    const amount = BigInt(value);
+    cents += debtsOnly ? (amount < 0n ? -amount : 0n) : amount;
   }
   return cents;
+}
+function creditGroupSubtotal(members: Row[]) {
+  const cents = cnyAssetBalance(members.filter(a => accountGroup(a) === creditSection), true);
+  return `欠款: ${typeof cents === "bigint" ? yuanSymbol.value + formatCnyCents(cents) : cents}`;
 }
 function formatCnyCents(cents: bigint) {
   // Apply the display preference to the exact sum of individually valued cents.
@@ -1703,13 +1727,18 @@ function assetRowBalance(members: Row[]) {
   if (hidden.value) return "••••";
   const first = members[0];
   if (!first || !hasActiveBookState.value) return "读取中";
+  const creditRow = members.every(member => accountGroup(member) === creditSection);
   // A row only needs FX if its confirmed presentation group contains
   // different currencies. Native balances must remain usable without FX.
-  if (members.every(member => member.currency === first.currency))
+  if (members.every(member => member.currency === first.currency)) {
+    if (creditRow) return creditAssetMoney(members.reduce((sum, member) => sum + nativeAssetBalance(member), 0), first.currency);
     return assetMoney(members.reduce((sum, member) => sum + member.balance, 0), first.currency);
+  }
   const balance = cnyAssetBalance(members);
-  return typeof balance === "bigint" ? `${yuanSymbol.value} ${formatCnyCents(balance)}`
-    : balance === "不可用" ? "余额不可用" : balance;
+  if (typeof balance !== "bigint") return balance === "不可用" ? "余额不可用" : balance;
+  const formatted = formatCnyCents(balance);
+  if (!creditRow) return `${yuanSymbol.value} ${formatted}`;
+  return withCurrencySign(formatted, yuanSymbol.value);
 }
 function hiddenAssetMoney(amount: number, code: string) {
   return hidden.value ? "••••" : describe(code).symbol + fmt(amount, code);
@@ -1717,13 +1746,13 @@ function hiddenAssetMoney(amount: number, code: string) {
 function hiddenAssetBalance(members: Row[]) {
   if (hidden.value) return "••••";
   if (!hasActiveBookState.value) return "读取中";
+  if (members.every(member => accountGroup(member) === creditSection)) return assetRowBalance(members);
   const code = members[0].currency;
   if (members.some(a => a.currency !== code)) {
     const result = hiddenAssetSubtotal(members);
     return result === "不可用" ? "余额不可用" : result;
   }
-  return hiddenAssetMoney(members.reduce((total, a) => total +
-    (valuation.value?.balances?.[a.id] ?? hiddenAssetNativeBalances.value.get(a.id) ?? 0), 0), code);
+  return hiddenAssetMoney(members.reduce((total, a) => total + nativeAssetBalance(a), 0), code);
 }
 // This is the subtotal of all rows shown in the hidden funds card, even
 // when a row is not counted toward the ordinary assets/net-assets summary.
@@ -2802,12 +2831,12 @@ window.addEventListener("keydown", (e) => {
         </section>
         <p v-if="phoneAssetHome && assetOrderError?.view === 'visible' && assetOrderError.scope === hiddenScope" role="alert" class="asset-order-error">排序未保存：{{ assetOrderError.message }}</p>
         <MobileAssetGroups v-if="phoneAssetHome" :key="profileId+'/'+book" v-model:collapsed="mobileAssetCollapsed"
-          :names="orderedGroups.filter(name => phoneAssetRows.has(name))" :rows="phoneAssetRows" :subtotal="sectionSubtotal" :money="assetMoney" :balance="assetRowBalance"
+          :names="orderedGroups.filter(name => phoneAssetRows.has(name))" :rows="phoneAssetRows" :subtotal="sectionSubtotal" :money="creditAssetMoney" :balance="assetRowBalance"
           :credit="credit" :as-of="today()" :type-for="accountType" :row-orders="assetRowOrders.visible" :masked="hidden"
           :inactive="!!visibleAssetAction || hiddenAssetsOpen || assetOrderPending || !!editor" @open="openPhoneAssetDetail"
           @action="quickVisibleAssetAction" @reorder="(group, ids) => saveAssetRowOrder('visible', group, ids)" />
         <template v-else><section
-          class="asset-account-group" :key="k" v-for="k in orderedGroups"
+          class="asset-account-group" :class="{ 'asset-wide-credit-group': k === creditSection }" :key="k" v-for="k in orderedGroups"
         >
           <h2 v-if="k === fundsSection">
             <button type="button" class="asset-wide-funds-toggle" :aria-expanded="!wideFundsCollapsed"
@@ -2817,12 +2846,16 @@ window.addEventListener("keydown", (e) => {
               <Icon name="down" :size="14" />
             </button>
           </h2>
+          <h2 v-else-if="k === creditSection">
+            <AssetGroupToggle :name="k" :count="shownAssetRows.get(k)?.length ?? 0"
+              :total="hidden ? undefined : sectionSubtotal(k)" :expanded="!wideCreditCollapsed" @toggle="wideCreditCollapsed = !wideCreditCollapsed" />
+          </h2>
           <h2 v-else>
             {{ k }} <span v-if="tablet">({{ shownAssetRows.get(k)?.length }})</span>
             <small>纳入小计 {{ sectionSubtotal(k) }}</small>
           </h2>
           <AssetRowContent layout="wide"
-            v-show="k !== fundsSection || !wideFundsCollapsed"
+            v-show="(k !== fundsSection || !wideFundsCollapsed) && (k !== creditSection || !wideCreditCollapsed)"
             v-for="{ first: a, members } in shownAssetRows.get(k)" :key="a.id"
             :members="members" :type-for="accountType" :as-of="today()" :credit="credit"
             :pressed="accountId === a.id" :currency-prompt="wideAssetCurrencyPrompt === a.id"
@@ -2835,32 +2868,29 @@ window.addEventListener("keydown", (e) => {
                     :aria-describedby="describeMember(member)" @click="selectWideAsset(member)">{{ member.currency }} ›</button>
                   <button class="account-edit" :aria-label="'编辑'+member.name+' '+member.currency" @click="open('editAccount', { ...member })"><Icon name="edit" :size="16" /></button>
                   <small v-if="member.note">{{ member.note }}</small>
-                  <small v-if="credit[member.id] && accountCreditProfile(member) === 'revolving'">欠款 {{ display(credit[member.id].debt,member.currency) }} · {{ month }} 账单 {{ display(credit[member.id].statement,member.currency) }}</small>
                 </div>
               </template>
               <template v-else>
                 <small v-if="a.note">{{ a.note }}</small>
-                <small v-if="credit[a.id] && accountCreditProfile(a) === 'revolving'">欠款 {{ display(credit[a.id].debt,a.currency) }} · {{ month }} 账单
-                  {{ display(credit[a.id].statement,a.currency) }}</small>
               </template>
             </template>
-            <template #figures="{describeMember, scheduleFor, amountsFor, hasSecondary}">
+            <template #figures="{describeMember, scheduleFor, scheduleTitle, amountsFor, hasSecondary, creditRow}">
               <div v-if="members.length > 1" class="asset-wide-multi">
-                <AssetRowAmounts :balance="assetRowBalance(members)" :currency="a.currency" :money="assetMoney" />
+                <AssetRowAmounts :balance="assetRowBalance(members)" :currency="a.currency" :money="creditAssetMoney" />
                 <template v-for="member in members" :key="member.id">
-                  <button v-if="(!hidden && hasSecondary(member)) || scheduleFor(member)" type="button"
+                  <button v-if="(!hidden && (creditRow || hasSecondary(member))) || scheduleFor(member)" type="button"
                     :aria-label="`${member.name} ${member.currency}金额详情`" :aria-describedby="describeMember(member)"
                     @click="selectWideAsset(member)">
-                    <AssetRowAmounts v-if="!hidden && hasSecondary(member)" v-bind="amountsFor(member)"
-                      :currency="member.currency" :money="assetMoney" />
-                    <small v-if="scheduleFor(member)" class="asset-row-hint">{{ member.currency }} {{ scheduleFor(member) }}</small>
+                    <small class="asset-row-hint" :title="scheduleTitle(member)">{{ member.currency }} {{ scheduleFor(member) }}</small>
+                    <AssetRowAmounts v-if="!hidden && (creditRow || hasSecondary(member))" v-bind="amountsFor(member)"
+                      :balance="creditRow ? assetRowBalance([member]) : undefined" :currency="member.currency" :money="creditAssetMoney" />
                   </button>
                 </template>
               </div>
               <template v-else>
                 <button class="account-edit" :aria-label="'编辑' + a.name" @click="open('editAccount', { ...a })"><Icon name="edit" :size="16" /></button>
                 <span class="asset-wide-amount">
-                  <AssetRowAmounts v-bind="amountsFor(a)" :balance="assetRowBalance(members)" :currency="a.currency" :money="assetMoney" :masked="hidden" />
+                  <AssetRowAmounts v-bind="amountsFor(a)" :balance="assetRowBalance(members)" :currency="a.currency" :money="creditAssetMoney" :masked="hidden" />
                   <span aria-hidden="true">›</span>
                 </span>
               </template>
@@ -2950,7 +2980,7 @@ window.addEventListener("keydown", (e) => {
           <HiddenAssetsList v-if="hiddenAssetsOpen" v-show="hiddenAssetId === undefined"
             :key="profileId+'/'+book" :accounts="hiddenAssetAccounts" :groups="s.accountPresentationGroups ?? []"
             :order="prefs.enabled ? prefs.groups : assetGroups" :group-for="groupFor" :type-for="accountType" :subtotal="hiddenAssetSubtotal"
-            :balance="hiddenAssetBalance" :money="assetMoney" :credit="credit" :as-of="today()" :masked="hidden"
+            :credit-subtotal="creditGroupSubtotal" :balance="hiddenAssetBalance" :money="creditAssetMoney" :credit="credit" :as-of="today()" :masked="hidden"
             :row-orders="assetRowOrders.hidden"
             :inactive="!!hiddenQuick || hiddenAssetId !== undefined || assetOrderPending"
             :inert="!!hiddenQuick" @open="openHiddenAccount" @action="quickHiddenAction"

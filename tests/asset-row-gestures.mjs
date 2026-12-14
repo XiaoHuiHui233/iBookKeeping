@@ -174,7 +174,7 @@ for (const [Component, middle, operation] of [[Visible, '隐藏', 'hide'], [Hidd
   };
   const root = new ElementNode('root');
   const {names, rows: visibleRows, accounts: hidden, order, groups, groupFor, ...common} = props;
-  const list = Component === Visible ? {names, rows:visibleRows} : {accounts:hidden, order, groups, groupFor};
+  const list = Component === Visible ? {names, rows:visibleRows} : {accounts:hidden, order, groups, groupFor, creditSubtotal:props.subtotal};
   const app = renderer.createApp({render:() => h(Component, {...common, ...list, ...prefs})});
   app.mount(root);
   const rows = () => flatten(root).filter(el => el.props['data-asset-row'] !== undefined);
@@ -266,31 +266,34 @@ assert.deepEqual([...windowEvents.keys()], initialWindowListeners);
 assert.equal(docEvents.size, 0);
 // The same fixed date exercises the actual subtitle of both account lists.
 const subtitleCases = [
-  ['借入', undefined, {statementMode:'monthEnd'}, ['其他信用', '17天后出账'], true],
-  ['借入', undefined, {statementDay:5, repaymentMode:'afterStatement', repaymentOffsetDays:10}, ['其他信用', '1天后还款'], true],
-  ['信贷', '其他信用', {statementDay:15}, ['其他信用', '1天后出账']],
-  ['信贷', '贷款', {firstRepaymentDate:'2026-10-11', loanTotalPeriods:2, loanPaidPeriods:2, loanPrincipal:'200'}, ['[贷款]', '28天后还款'], undefined, '已结清 · 参考'],
-  ['信贷', '贷款', {repaymentDay:11}, ['[贷款]', '28天后还款'], undefined, '参考'], // zero balance and no principal are not settlement evidence
-  ['信贷', '贷款', {loanTotalPeriods:1, loanPaidPeriods:1, repaymentDay:14}, ['[贷款]', '今日还款'], undefined, '已结清 · 参考'],
+  ['借入', undefined, {statementMode:'monthEnd'}, ['[其他信用]', '17天后出账'], true],
+  ['借入', undefined, {statementDay:5, repaymentMode:'afterStatement', repaymentOffsetDays:10}, ['[其他信用]', '1天后还款'], true],
+  ['信贷', '其他信用', {statementDay:15}, ['[其他信用]', '1天后出账']],
+  ['信贷', '贷款', {firstRepaymentDate:'2026-10-11', loanTotalPeriods:2, loanPaidPeriods:2, loanPrincipal:'200'}, ['[贷款]', '28天后还款'], undefined, '已结清'],
+  ['信贷', '贷款', {repaymentDay:11}, ['[贷款]', '28天后还款']], // zero balance and no principal are not settlement evidence
+  ['信贷', '贷款', {loanTotalPeriods:1, loanPaidPeriods:1, repaymentDay:14}, ['[贷款]', '今日还款'], undefined, '已结清'],
   ['信贷', '贷款', {loanTotalPeriods:1, loanPaidPeriods:1}, ['[贷款]'], undefined, '已结清'],
-  ['信贷', '贷款', {firstRepaymentDate:'2025-10-11', loanTotalPeriods:2, loanPaidPeriods:1}, ['[贷款]', '28天后还款'], undefined, '参考'],
+  ['信贷', '贷款', {firstRepaymentDate:'2025-10-11', loanTotalPeriods:2, loanPaidPeriods:1}, ['[贷款]', '28天后还款']],
 ];
 const earlierCases = [
-  ['信贷', '信用卡', {statementDay: 14, repaymentDay: 4}, ['信用卡', '1天后还款']],
-  ['信贷', '信用卡', {statementDay: 4, repaymentDay: 14}, ['信用卡', '1天后出账']],
-  ['信贷', '信用卡', {statementDay: 3, repaymentDay: 3}, ['信用卡', '今日出账／还款']],
-  ['信贷', '信用卡', {repaymentDay: 3}, ['信用卡', '今日还款']],
-  ['信贷', '其他信用', {}, ['其他信用']],
+  ['信贷', '贷记卡', {statementDay: 14, repaymentDay: 4}, ['[信用卡]', '1天后还款'], undefined, undefined, 'bank-icbc', '贷记卡1234'],
+  ['信贷', '信用卡', {statementDay: 4, repaymentDay: 14, bank:'民生银行'}, ['[信用卡]', '1天后出账'], undefined, undefined, 'bank-cmbc'],
+  ['信贷', '信用卡', {statementDay: 3, repaymentDay: 3}, ['[信用卡]', '今日出账／还款'], undefined, undefined, 'bank-bankcomm'],
+  ['信贷', '信用卡', {repaymentDay: 3}, ['[信用卡]', '今日还款'], undefined, undefined, undefined, '工商银行 1111'],
+  ['信贷', '其他信用', {}, ['[其他信用]']],
   ['银行', '储蓄卡', {statementDay: 4, repaymentDay: 4}, ['储蓄卡']],
   ['借入', undefined, {statementMode: 'monthEnd', repaymentMode: 'afterStatement', repaymentOffsetDays: 4,
-    repaymentReminder: false}, ['其他信用', '1天后还款'], true],
-  ['信贷', '贷款', {firstRepaymentDate: '2026-11-04', loanTotalPeriods: 2, loanPaidPeriods: 1}, ['[贷款]', '1天后还款'], undefined, '参考'],
+    repaymentReminder: false}, ['[其他信用]', '1天后还款'], true],
+  ['信贷', '贷款', {firstRepaymentDate: '2026-11-07', loanTotalPeriods: 2, loanPaidPeriods: 1}, ['[贷款]', '4天后还款']],
+  ['借入', undefined, {repaymentDay:4}, ['[蚂蚁花呗]', '1天后还款'], undefined, undefined, 'reference-preset-6c9c5c50fee17218'],
+  ['借入', '其他信用', {repaymentDay:10}, ['[其他信用]', '7天后还款']],
 ];
-const shortMonth = [['房贷', undefined, {firstRepaymentDate:'2024-01-31', loanTotalPeriods:1, loanPaidPeriods:1}, ['[贷款]', '今日还款'], undefined, '已结清 · 参考']];
+const shortMonth = [['房贷', undefined, {firstRepaymentDate:'2024-01-31', loanTotalPeriods:1, loanPaidPeriods:1}, ['[贷款]', '今日还款'], undefined, '已结清']];
 for (const [cases, asOf] of [[subtitleCases, '2026-12-14'], [earlierCases, '2026-12-03'], [shortMonth, '2026-02-28']]) for (const Component of [Visible, Hidden]) {
-  const rows = cases.map(([kind, subtype, accountDisplay, , legacyCredit], i) => ({
-    ...account(20 + i, `排版样例${i}`), kind, subtype, accountDisplay, legacyCredit,
-    importedBadge:legacyCredit ? {type:'preset', label:'借入'} : undefined,
+  const rows = cases.map(([kind, subtype, accountDisplay, [type], legacyCredit, , logo, name], i) => ({
+    ...account(20 + i, name ?? `排版样例${i}`), kind, subtype, accountDisplay, legacyCredit,
+    importedBadge:legacyCredit || type === '[蚂蚁花呗]' ? {type:'preset', label:legacyCredit ? '借入' : '花呗'} : undefined,
+    presentationLogo:logo === 'bank-icbc' || logo === 'bank-bankcomm' ? logo : undefined,
     included: i !== 0, visible: Component === Visible, balance: 0,
   }));
   const names = ['自定义账户组'];
@@ -298,19 +301,28 @@ for (const [cases, asOf] of [[subtitleCases, '2026-12-14'], [earlierCases, '2026
     balance: () => 'CNY 1.00', subtotal: () => '¥1.00', money: () => '',
     credit: {}, asOf, typeFor: accountType,
     ...(Component === Visible ? {names, rows: new Map([[names[0], makeRows(rows.map(a => [a]))]])}
-      : {accounts: rows, groups: [], order: names, groupFor: () => names[0]}),
+      : {accounts: rows, groups: [], order: names, groupFor: () => names[0], creditSubtotal: () => ''}),
   };
   const root = new ElementNode('root');
   const app = renderer.createApp({render: () => h(Component, props)});
   app.mount(root);
-  for (const [i, [, , , expected, , reference]] of cases.entries()) {
+  for (const [i, [, , , expected, , reference, logo, name]] of cases.entries()) {
     const row = flatten(root).find(el => el.props['data-asset-row'] === rows[i].id);
     const subtitle = row?.querySelector('.asset-row-content')?.querySelector('.asset-row-meta');
     assert.ok(subtitle, `list subtitle for ${rows[i].name}`);
     assert.deepEqual(subtitle.children.filter(el => el.type === 'span').map(text), expected, `${Component === Visible ? 'visible' : 'hidden'} ${rows[i].name}`);
     const note = subtitle.querySelector('.asset-loan-reference');
     assert.equal(note ? text(note) : undefined, reference);
-    if (rows[i].legacyCredit) assert.equal(row.querySelector('.account-badge').props['data-symbol'], '其他信用');
+    if (reference && expected[1]) assert.match(subtitle.querySelector('.asset-row-hint').props.title, /日历参考.*不是实际待还/);
+    const badge = row.querySelector('.account-badge');
+    assert.equal(badge.props['data-logo'], logo);
+    if (logo) assert.ok(badge.querySelector('img').props.src.includes('/account-logos/'));
+    if (expected[0] === '[其他信用]') assert.equal(badge.props['data-symbol'], '其他信用');
+    if (expected[0] === '[贷款]') assert.equal(badge.props['data-symbol'], '贷款');
+    if (name) {
+      assert.equal(text(row.querySelector('.asset-list-name')), name === '贷记卡1234' ? '贷记卡\u00a01234' : name);
+      assert.equal(row.querySelector('.asset-list-name').props.title, name);
+    }
     if (i === 0) assert.equal(text(row.querySelector('.asset-row-excluded')), '不计入');
   }
   app.unmount();
@@ -324,21 +336,36 @@ for (const Component of [Visible, Hidden]) {
   const mortgage = {...account(49, '合成贷款', 'HKD'), kind:'房贷', balance:0,
     accountDisplay:{firstRepaymentDate:'2026-11-11', loanPrincipal:'1200', loanTotalPeriods:4, loanPaidPeriods:1}};
   const unknown = {...account(50, '合成本息未提供'), kind:'房贷', balance:0, accountDisplay:{repaymentDay:14}};
-  const accounts = [revolving, mortgage, unknown];
+  const zero = {...account(51, '合成零余额信用卡'), kind:'信贷', subtype:'信用卡', balance:0, accountDisplay:{repaymentDay:14}};
+  const cny = {...zero, id:52, name:'合成双币信用卡', accountDisplay:{repaymentDay:15}};
+  const usd = {...cny, id:53, currency:'USD', accountDisplay:{repaymentDay:21, bank:'民生银行'}};
+  const accounts = [revolving, mortgage, unknown, zero, cny, usd];
+  const money = (n, currency) => `${n < 0 ? '-' : ''}${{CNY:'¥', HKD:'HK$', USD:'$'}[currency]}${(Math.abs(n)/100).toFixed(2)}`;
   const props = {
-    balance: () => 'HKD -12.34', subtotal: () => '', money: (n, currency) => `${currency} ${(n/100).toFixed(2)}`,
-    credit: {48:{available:0}, 49:{available:500}}, asOf:'2026-12-14', typeFor:accountType,
-    ...(Component === Visible ? {names:['信用账户'], rows:new Map([['信用账户', makeRows(accounts.map(a => [a]))]])}
-      : {accounts, groups:[], order:['信用账户'], groupFor:accountGroup}),
+    subtotal: () => '欠款: ¥12.34', money,
+    credit: {48:{available:0}, 49:{available:500}, 51:{available:30000}, 52:{available:8800}, 53:{available:-1500}},
+    asOf:'2026-12-14', typeFor:accountType,
+    ...(Component === Visible ? {names:['信用账户'], rows:new Map([['信用账户', makeRows([[revolving], [mortgage], [unknown], [zero], [cny, usd]])]])}
+      : {accounts, groups:[[52,53]], order:['信用账户'], groupFor:accountGroup, creditSubtotal: () => '欠款: ¥12.34'}),
   };
   const prefs = reactive({masked:false});
   const root = new ElementNode('root');
   const app = renderer.createApp({render:() => h(Component, {...props, ...prefs, balance:prefs.masked ? () => '••••'
-    : ([a]) => a === revolving ? props.balance() : `${a.currency} 0.00`})});
+    : ([a]) => money(a.id === 48 ? -1234 : 0, a.currency)})});
   app.mount(root);
+  const group = root.querySelector('.asset-group-toggle');
+  assert.ok(group, 'both credit group headings use the same toggle');
+  assert.equal(text(group.querySelector('.asset-group-count')), '(5)');
+  assert.equal(text(group.querySelector('.asset-group-total')), '欠款: ¥12.34');
+  assert.ok(group.querySelector('svg'));
+  fire(group, 'onClick');
+  await nextTick();
+  assert.equal(group.props['aria-expanded'], false);
+  fire(group, 'onClick');
+  await nextTick();
   const row = root.querySelector('.asset-row-content');
   const balance = row.querySelector('.asset-row-balance');
-  const quota = balance.parent.children.find(el => text(el) === '可用额度 HKD 0.00');
+  const quota = balance.parent.children.find(el => text(el) === '可用额度: HK$0.00');
   assert.ok(quota, 'a zero credit amount shares the same right-hand stack as its native balance');
   assert.ok(quota.parent.children.indexOf(quota) > quota.parent.children.indexOf(balance));
   if (Component === Hidden) {
@@ -346,14 +373,25 @@ for (const Component of [Visible, Hidden]) {
     assert.equal(arrow?.props['aria-hidden'], 'true');
   }
   const mortgageRow = flatten(root).find(el => el.props['data-asset-row'] === 49);
-  assert.match(text(mortgageRow), /\[贷款\]28天后还款已结清 · 参考HKD 0\.00总贷款：HKD 1500\.00/);
+  assert.match(text(mortgageRow), /\[贷款\]28天后还款已结清HK\$0\.00总贷款: HK\$1500\.00/);
   assert.doesNotMatch(text(mortgageRow), /可用额度|1200\.00/);
   const unknownRow = flatten(root).find(el => el.props['data-asset-row'] === 50);
-  assert.match(text(unknownRow), /\[贷款\]今日还款参考.*总贷款：待核对/);
+  assert.match(text(unknownRow), /\[贷款\]今日还款.*总贷款: 待核对/);
   assert.doesNotMatch(text(unknownRow), /已结清/);
+  const zeroRow = flatten(root).find(el => el.props['data-asset-row'] === 51);
+  assert.match(text(zeroRow), /\[信用卡\]今日还款¥0\.00可用额度: ¥300\.00/);
+  const merged = flatten(root).find(el => el.props['data-asset-row'] === 52);
+  const cnyControl = flatten(merged).find(el => el.props['aria-label'] === '合成双币信用卡 CNY详情');
+  const usdControl = flatten(merged).find(el => el.props['aria-label'] === '合成双币信用卡 USD详情');
+  assert.equal(merged.querySelector('.account-badge').props['data-logo'], 'bank-cmbc');
+  assert.match(text(cnyControl), /1天后还款/);
+  assert.match(text(cnyControl), /可用额度: ¥88\.00/);
+  assert.match(text(usdControl), /7天后还款/);
+  assert.match(text(usdControl), /可用额度: -\$15\.00/);
   prefs.masked = true;
   await nextTick();
-  assert.doesNotMatch(text(root), /HKD (?:0\.00|1500\.00|-12\.34)|总贷款：/);
+  assert.doesNotMatch(text(root), /欠款:|总贷款:|可用额度:|[¥$]/);
+  assert.match(text(usdControl), /7天后还款/);
   app.unmount();
 }
 s.historicalLoanPlans = [];

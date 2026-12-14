@@ -176,6 +176,15 @@ export function creditProfile(account: AccountType, mortgage = false) {
   return (typeAliases.get(type) ?? type) === "贷款" ? "loan" : "revolving";
 }
 
+// Home-row labels use the canonical spelling without changing stored types.
+export function creditRowType(account: AccountType, mortgage = false) {
+  const { group, type } = accountClassification(account, mortgage);
+  if (group !== "信用账户") return;
+  if (mortgage) return "贷款";
+  const canonical = typeAliases.get(type) ?? type;
+  return presets.get(canonical)?.title === group ? canonical : "其他信用";
+}
+
 export function isPersonalLoanType(account: AccountType, mortgage = false) {
   return (account.kind === "借入" || account.kind === "借出") &&
     accountClassification(account, mortgage).group !== "信用账户";

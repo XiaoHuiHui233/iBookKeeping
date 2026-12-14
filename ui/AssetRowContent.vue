@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, useId } from "vue";
 import AccountBadge from "./AccountBadge.vue";
-import { accountGroup, assetRowExclusion, assetRowSchedule } from "./assetPreferences";
+import { accountCreditRowType, assetRowExclusion, assetRowSchedule } from "./assetPreferences";
 import type { Row } from "./store";
 
 const props = defineProps<{
@@ -42,10 +42,17 @@ const presentations = computed(() => {
   return new Map(!archived.value && asOf ? props.members.map(member => [member.id, assetRowSchedule(member, asOf)]) : []);
 });
 const firstPresentation = computed(() => presentations.value.get(first.value.id));
-const typeLabel = computed(() => firstPresentation.value?.loan ? "[贷款]" : props.typeFor(first.value));
+const creditType = computed(() => archived.value ? undefined : accountCreditRowType(first.value));
+const typeLabel = computed(() => creditType.value ? `[${creditType.value}]` : props.typeFor(first.value));
+const rowName = computed(() => creditType.value === "信用卡"
+  ? first.value.name.replace(/^贷记卡\s*(\d{4})$/u, "贷记卡\u00a0$1") : first.value.name);
 const scheduleFor = (member: Row) => {
   const presentation = presentations.value.get(member.id);
-  return [presentation?.hint, presentation?.reference].filter(Boolean).join(" · ");
+  return presentation?.hint || (presentation?.settled ? "已结清" : "");
+};
+const scheduleTitle = (member: Row) => {
+  const presentation = presentations.value.get(member.id);
+  if (presentation?.loan && presentation.hint) return `${presentation.settled ? "已结清；" : ""}每月约定还款日，仅作日历参考，不是实际待还`;
 };
 const amountsFor = (member: Row) => {
   const presentation = presentations.value.get(member.id);
@@ -59,43 +66,44 @@ const hasSecondary = (member: Row) => {
 // A multi-currency row has no single member's schedule. When a surface shows
 // currency-specific hints, they stay with that currency's control.
 const rowHint = computed(() => grouped.value ? "" : firstPresentation.value?.hint);
-const rowReference = computed(() => grouped.value ? "" : firstPresentation.value?.reference);
+const rowSettled = computed(() => !grouped.value && firstPresentation.value?.settled);
 const describeMember = (member: Row) => member.included === false ? description.value : undefined;
 </script>
 
 <template>
   <component :is="archived ? 'button' : 'div'" class="asset-row-content"
-    :class="[`asset-row-${layout}`, archived ? undefined : layout === 'hidden' ? 'hidden-asset-row' : 'row']"
+    :class="[`asset-row-${layout}`, { 'asset-row-credit-account': creditType }, archived ? undefined : layout === 'hidden' ? 'hidden-asset-row' : 'row']"
     :type="archived ? 'button' : undefined"
     @click="openRowBackground">
     <component :is="wide ? 'div' : archived ? 'span' : 'button'" ref="heading"
       class="asset-row-heading" :class="wide || archived ? undefined : layout === 'hidden' ? 'hidden-asset-open' : 'account-name'"
       :type="wide || archived ? undefined : 'button'" :data-asset-detail="wide || archived ? undefined : ''"
       :aria-label="wide || archived ? undefined : detailLabel" :aria-describedby="wide || archived ? undefined : description"
+      :aria-description="wide || archived || grouped ? undefined : scheduleTitle(first)"
       :aria-expanded="wide || archived ? undefined : opened" :aria-keyshortcuts="wide || archived ? undefined : 'ArrowLeft ArrowRight Escape'"
       :title="wide || archived ? undefined : layout === 'hidden' ? '左滑或按左方向键显示操作' : first.name"
       @click="!wide && !archived && openFrom($event)">
-      <AccountBadge :account="first" :members="grouped ? members : undefined" />
+      <AccountBadge :account="first" :members="grouped ? members : undefined" :credit-row-type="creditType" />
       <component :is="wide ? 'div' : 'span'" class="asset-row-identity">
         <span class="asset-list-title">
           <button v-if="wide" ref="wideName" type="button" class="account-name asset-list-name" :title="first.name"
-            :aria-label="detailLabel" :aria-pressed="grouped ? undefined : pressed" :aria-describedby="description" @click="openFrom">{{ first.name }}</button>
+            :aria-label="detailLabel" :aria-pressed="grouped ? undefined : pressed" :aria-describedby="description"
+            :aria-description="grouped ? undefined : scheduleTitle(first)" @click="openFrom">{{ rowName }}</button>
           <strong v-else class="asset-list-name" :class="layout === 'phone' ? 'asset-row-name' : layout === 'hidden' ? 'hidden-asset-name' : undefined"
-            :title="first.name">{{ first.name }}</strong>
+            :title="first.name">{{ rowName }}</strong>
           <span v-if="label" :id="exclusionId" class="asset-row-excluded" title="不计入总资产">{{ label }}</span>
         </span>
-        <span v-if="!wide || accountGroup(first) === '信用账户' || (currencyPrompt && grouped)" class="asset-row-meta">
-          <span v-if="!wide || accountGroup(first) === '信用账户'" class="asset-row-type">{{ typeLabel }}</span>
+        <span v-if="!wide || creditType || (currencyPrompt && grouped)" class="asset-row-meta">
+          <span v-if="!wide || creditType" class="asset-row-type">{{ typeLabel }}</span>
           <small v-if="currencyPrompt && grouped" role="status">请选择账户币种</small>
-          <span v-if="rowHint" class="asset-row-hint">{{ rowHint }}</span>
-          <small v-if="rowReference" class="asset-loan-reference"
-            title="每月约定还款日，仅作日历参考，不是实际待还">{{ rowReference }}</small>
+          <span v-if="rowHint" class="asset-row-hint" :title="scheduleTitle(first)">{{ rowHint }}</span>
+          <small v-if="rowSettled" class="asset-loan-reference">已结清</small>
         </span>
         <slot v-if="!archived" name="under-name" :describe-member="describeMember" />
       </component>
     </component>
-    <slot name="figures" :describe-member="describeMember" :schedule-for="scheduleFor"
-      :amounts-for="amountsFor" :has-secondary="hasSecondary" />
+    <slot name="figures" :describe-member="describeMember" :schedule-for="scheduleFor" :schedule-title="scheduleTitle"
+      :amounts-for="amountsFor" :has-secondary="hasSecondary" :credit-row="!!creditType" />
   </component>
 </template>
 
@@ -143,13 +151,13 @@ const describeMember = (member: Row) => member.included === false ? description.
 }
 .asset-row-phone .asset-row-name { font-size: 15px; line-height: 20px; font-weight: 600; }
 .asset-row-phone .asset-row-meta { font-weight: 450; }
-.asset-row-phone .account-badge { width: 36px; height: 36px; flex-basis: 36px; }
+.asset-row-phone .account-badge { width: var(--asset-badge-size, 36px); height: var(--asset-badge-size, 36px); flex-basis: var(--asset-badge-size, 36px); }
 
 .asset-row-hidden { --asset-identity-gap: 3px; --asset-meta-size: 11.5px; --asset-meta-leading: 16px; }
 .asset-row-hidden:has(.asset-row-excluded) { grid-template-columns: minmax(min-content, 1fr) minmax(0, max-content) auto; }
 .asset-row-hidden .asset-row-heading {
   display: grid;
-  grid-template-columns: 36px minmax(0, 1fr);
+  grid-template-columns: var(--asset-badge-size, 36px) minmax(0, 1fr);
   align-items: center;
   gap: 11px;
   color: inherit;
@@ -157,8 +165,8 @@ const describeMember = (member: Row) => member.included === false ? description.
   border: 0;
   background: none;
 }
-.asset-row-hidden .asset-row-heading:has(.asset-row-excluded) { grid-template-columns: 36px minmax(min-content, 1fr); }
-.asset-row-hidden .account-badge { width: 36px; height: 36px; }
+.asset-row-hidden .asset-row-heading:has(.asset-row-excluded) { grid-template-columns: var(--asset-badge-size, 36px) minmax(min-content, 1fr); }
+.asset-row-hidden .account-badge { width: var(--asset-badge-size, 36px); height: var(--asset-badge-size, 36px); }
 .asset-row-hidden .hidden-asset-name { font-size: 15px; line-height: 20px; font-weight: 600; }
 
 .asset-row-archive {
@@ -188,6 +196,13 @@ const describeMember = (member: Row) => member.included === false ? description.
 .asset-row-wide .asset-row-meta { margin-block-start: 2px; }
 .asset-row-wide :slotted(.asset-wide-amount) { display: flex; align-items: center; gap: 5px; min-width: 0; }
 .asset-row-wide :slotted(.asset-wide-multi) { display: grid; gap: 3px; min-width: 0; text-align: end; }
+
+.asset-row-credit-account { --asset-badge-size: 38px; }
+.asset-row-credit-account .account-badge { border-width: 1px; }
+.asset-row-credit-account .asset-row-meta, .asset-row-credit-account :deep(.asset-row-hint) {
+  color: light-dark(var(--muted), #929292);
+}
+.asset-row-wide.asset-row-credit-account .asset-list-name { font-weight: 600; }
 
 @media (max-width: 360px) {
   .asset-row-phone .asset-row-heading { gap: 8px; }

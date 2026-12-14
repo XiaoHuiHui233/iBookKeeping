@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, useId } from "vue";
-import Icon from "./Icon.vue";
 import type { Row } from "./store";
+import AssetGroupToggle from "./AssetGroupToggle.vue";
 import AssetGestureRow from "./AssetGestureRow.vue";
 import AssetRowAmounts from "./AssetRowAmounts.vue";
 import AssetRowContent from "./AssetRowContent.vue";
@@ -44,12 +44,8 @@ function toggle(name: string) {
 <template>
   <section class="asset-account-group asset-phone-group" v-for="(name, i) in names" :key="name">
     <h2>
-      <button type="button" class="asset-group-toggle" :aria-controls="groupId(i)"
-        :aria-expanded="!collapsed.has(name)" @click="toggle(name)">
-        <span class="asset-group-label">{{ name }} <span class="asset-group-count">({{ rows.get(name)?.length ?? 0 }})</span></span>
-        <span v-if="!masked" class="asset-group-total" :title="subtotal(name)">{{ subtotal(name) }}</span>
-        <Icon name="down" :size="14" />
-      </button>
+      <AssetGroupToggle :name="name" :count="rows.get(name)?.length ?? 0" :controls="groupId(i)"
+        :total="masked ? undefined : subtotal(name)" :expanded="!collapsed.has(name)" @toggle="toggle(name)" />
     </h2>
     <div v-show="!collapsed.has(name)" class="asset-row-list" :id="groupId(i)">
       <AssetGestureRow v-for="{ first: a, members } in displayed.get(name)" :key="a.id" as="div" class="mobile-asset-swipe"
@@ -58,7 +54,7 @@ function toggle(name: string) {
       <AssetRowContent layout="phone" :members="members" :type-for="typeFor" :as-of="asOf" :opened="opened" :credit="credit"
         :currency-prompt="currencyPrompt === a.id"
         @open="activate(() => members.length > 1 ? currencyPrompt = a.id : emit('open', a, $event))">
-      <template #figures="{ describeMember, scheduleFor, amountsFor, hasSecondary }">
+      <template #figures="{ describeMember, scheduleFor, scheduleTitle, amountsFor, hasSecondary, creditRow }">
         <div v-if="!masked || members.length > 1" class="asset-row-ledger">
           <AssetRowAmounts v-if="!masked" :balance="balance(members)" :currency="a.currency" :money="money"
             v-bind="members.length === 1 ? amountsFor(a) : {}" />
@@ -68,10 +64,10 @@ function toggle(name: string) {
               @click="activate(() => { currencyPrompt = undefined; emit('open', member, $event.currentTarget); })">
               <span class="asset-row-credit">
                 <span>{{ member.currency }} ›</span>
-                <span v-if="scheduleFor(member)" class="asset-row-hint">{{ scheduleFor(member) }}</span>
+                <span v-if="scheduleFor(member)" class="asset-row-hint" :title="scheduleTitle(member)">{{ scheduleFor(member) }}</span>
               </span>
-              <AssetRowAmounts v-if="!masked && hasSecondary(member)" v-bind="amountsFor(member)"
-                :currency="member.currency" :money="money" />
+              <AssetRowAmounts v-if="!masked && (creditRow || hasSecondary(member))" v-bind="amountsFor(member)"
+                :balance="creditRow ? balance([member]) : undefined" :currency="member.currency" :money="money" />
             </button>
           </template>
         </div>
@@ -90,37 +86,7 @@ function toggle(name: string) {
   min-width: 0;
 }
 .asset-account-group.asset-phone-group h2 { margin: 0 0 8px; padding: 0; }
-.asset-group-toggle {
-  position: relative;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 6px;
-  width: 100%;
-  min-height: 28px;
-  padding: 0 6px;
-  text-align: start;
-  background: none;
-  font-size: 15px;
-  line-height: 20px;
-  font-weight: 650;
-}
-.asset-group-toggle::after { content: ""; position: absolute; inset: -7px 0; }
-.asset-group-label { min-width: 0; overflow-wrap: anywhere; }
-.asset-group-count { white-space: nowrap; font-size: 12px; font-weight: 400; color: light-dark(var(--muted), #929292); }
-.asset-group-total {
-  margin-inline-start: auto;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  text-align: end;
-  color: light-dark(var(--muted), #919191);
-  font-size: 12px;
-  font-weight: 400;
-}
-.asset-group-toggle svg { color: light-dark(var(--muted), #a6a6aa); }
-.asset-group-toggle[aria-expanded="false"] svg { transform: rotate(-90deg); }
+
 .asset-row-list {
   border-radius: 24px;
   background: var(--card);

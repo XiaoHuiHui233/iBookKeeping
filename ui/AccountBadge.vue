@@ -30,7 +30,9 @@ import { glyphs } from "./iconTokens";
 import Icon from "./Icon.vue";
 import type { Row } from "./store";
 
-const props = defineProps<{ bank?: string; account?: Row; members?: Row[] }>();
+const props = defineProps<{ bank?: string; account?: Row; members?: Row[]; creditRowType?: string }>();
+const creditBankName = (a?: Row): string | undefined => a?.accountDisplay?.bank ||
+  (a?.importedBadge?.type === "bank" ? a.importedBadge.label : undefined);
 const selectedSubtype = computed(() => {
   const a = props.account;
   if (a && kinds.has(a.subtype) && kinds.get(a.subtype) === a.kind)
@@ -40,6 +42,7 @@ const bankName = computed(() => {
   const a = props.account;
   if (props.bank !== undefined) return props.bank;
   if (a?.importedBadge && a.accountDisplay?.bank) return a.accountDisplay.bank;
+  if (props.creditRowType === "信用卡") return creditBankName(a);
   if (
     (a?.kind === "银行" && a.subtype === "储蓄卡") ||
     (a?.kind === "信贷" && a.subtype === "信用卡")
@@ -57,6 +60,7 @@ const chosen = computed(() => {
 const creditSubtype = computed(() => {
   const a = props.account;
   if (!a || props.bank !== undefined) return;
+  if (props.creditRowType) return props.creditRowType;
   const profile = accountCreditProfile(a);
   if (profile === "loan" || profile === "mortgage") return "贷款";
   if (profile === "revolving") return accountType(a);
@@ -76,7 +80,13 @@ const presentationLogo = computed(() => {
   if (bankName.value && (bankLogo.value || bankCrops.has(bankName.value))) return;
   // A confirmed currency group is already one presentation identity. Keep a
   // verified member's binding if it is the only one, never guess between brands.
-  const ids = new Set(props.members?.map(a => a.presentationLogo).filter(id => logoById.has(id)));
+  const ids = new Set(props.members?.flatMap(member => {
+    const id = member.presentationLogo;
+    if (logoById.has(id)) return [id];
+    const bank = props.creditRowType === "信用卡" ? creditBankName(member) : undefined;
+    const brand = bank && (logos.get(bank) || bankCrops.get(bank));
+    return brand ? [brand.id] : [];
+  }));
   if (ids.size === 1) return logoById.get([...ids][0]);
 });
 const crop = computed(() =>
