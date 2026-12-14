@@ -6,7 +6,7 @@ import { computed, nextTick, ref } from "vue";
 import { useRulePicker } from "./useRulePicker";
 import { currencies, fmt, write, type Row } from "./store";
 import Icon from "./Icon.vue";
-import { catalog, sections } from "./tagCatalog";
+import { catalog, sections, tagStyle } from "./tagCatalog";
 const props = defineProps<{
   owner: number;
   creditOnly: boolean;
@@ -316,7 +316,7 @@ useSurfacePlacement(keyboard, "keyboard");
               v-show="g.expanded"
               class="tag"
               :aria-pressed="draft.includes(t.name)"
-              :style="{ color: t.color || undefined }"
+              :style="tagStyle(book, t)"
               @click="toggle(t.name, g.id)"
             >
               {{ t.name }}
@@ -440,7 +440,7 @@ input[type="search"] {
 .group-title[aria-expanded="true"] svg { transform: rotate(90deg); }
 .tag {
   background: light-dark(var(--cell), #272727);
-  color: light-dark(var(--text), #d1d1d1);
+  color: var(--tag-ink);
   margin: 4px 8px 4px 0;
   padding: 3px 8px;
   min-height: 28px;

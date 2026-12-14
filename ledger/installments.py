@@ -4,7 +4,7 @@ from .plans import advance
 from .service import add, currency_quantum, event, lookup, money, require
 from .asset_preferences import validate_selection
 from .categories import catalogs, validate_new_path
-from .tags import catalog
+from .tags import catalog, color_version, validate_selection as validate_tags
 
 ACTIONS = {
     "createInstallment",
@@ -37,7 +37,7 @@ def allocate(total, count, digits, method, first, quantum):
     return parts[::-1] if first else parts
 
 
-def build(s, p, ident=None, tag_version=None, *, partial=False):
+def build(s, p, ident=None, tag_version=None, *, partial=False, create_tags=False):
     for key in ("book", "account", "count", "digits", "startOrdinal"):
         require(type(p.get(key)) is int, "编号、精度或期数无效")
     lookup(s["books"], p["book"])
@@ -123,6 +123,10 @@ def build(s, p, ident=None, tag_version=None, *, partial=False):
         "标签已更新，请重新打开分期",
     )
     selected = p.get("tags", [])
+    if create_tags and color_version.get() and selected:
+        # The original raw version was checked above, before allocating colors.
+        validate_tags(s, "installment", {"tags": selected}, p["book"])
+        tags = catalog(s, p["book"])
     available = {
         item["name"]
         for item in tags["tags"]
@@ -210,7 +214,7 @@ def change(s, action, data):
             s["installments"].remove(plan)
             return plan
     p = {k: v for k, v in data.items() if k in FIELDS}
-    rows = build(s, p, plan["id"] if plan else None, data.get("tagVersion"))
+    rows = build(s, p, plan["id"] if plan else None, data.get("tagVersion"), create_tags=action == "createInstallment")
     active = [r for r in rows if not r["skipped"]]
     fields = dict(params=p, rows=rows, next=active[0]["date"], archived=False, format=2)
     if plan:

@@ -6,7 +6,9 @@ ORDINARY = ("expense", "income", "transfer", "repayment")
 
 
 def transaction_payload(row):
-    data = row["payload"]
+    require(isinstance(row["payload"], dict), "流水格式无效")
+    # tagVersion belongs to the source editor, not to the receiving book.
+    data = {k: v for k, v in row["payload"].items() if k != "tagVersion"}
     if "manualClaim" in row:
         require(row["manualClaim"] is True and row["action"] == "expense"
                 and data.get("reimbursable") is True, "报销标识无效")
@@ -103,5 +105,5 @@ def import_entries(user, p):
             require(action in ORDINARY, "仅可导入普通流水")
         if action == "transfer" and (data.get("account") is None or data.get("to") is None):
             require(p["format"].endswith("-2"), "未指定转账端点须使用原生流水 JSON v2")
-        apply(user, action, data, row["key"])
+        apply(user, action, data, row["key"], portable_tags=True)
     return dict(count=len(entries))

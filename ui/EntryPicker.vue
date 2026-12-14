@@ -7,7 +7,7 @@ import { computed, nextTick, onMounted, onBeforeUnmount, ref } from "vue";
 import { api, s, fmt, reload, type Row, currencies } from "./store";
 import { useRulePicker } from "./useRulePicker";
 import { randomUUID } from "./uuid";
-import { catalog, sections, tagColor } from "./tagCatalog";
+import { catalog, sections, tagStyle } from "./tagCatalog";
 import Icon from "./Icon.vue";
 import PlaceMap from "./PlaceMap.vue";
 const p = defineProps<{
@@ -313,7 +313,7 @@ function confirm() {
           <details v-for="g in groups" :key="g.id ?? 0" open>
             <summary>{{ g.name }} ({{ g.items.length }}) <Icon name="right" :size="14" /></summary>
             <button
-              v-for="t in g.items" :key="t.name" :style="{'--tag-color': tagColor(t), '--custom-tag-color': t.color || undefined}"
+              v-for="t in g.items" :key="t.name" :style="tagStyle(draft.book, t)"
               class="tag"
               :aria-pressed="
                 managingFavorites ? isFavorite(t.name) : tags.includes(t.name)
@@ -490,7 +490,7 @@ html:has(.tool-dialog[open]) {
 }
 .tool-content .tag {
   border-radius: 24px;
-  color: var(--tag-color);
+  color: var(--tag-ink);
   margin: 3px;
 }
 .entry-tag-manage {
@@ -676,13 +676,12 @@ html:has(.tool-dialog[open]) {
     padding: 3px 6px;
     margin: 0 9px 10px 0;
     font-size: 14px;
-    color: var(--custom-tag-color, light-dark(var(--text), #aaa));
+    color: var(--tag-ink);
     background: light-dark(var(--cell), #272727);
     border-radius: 6px;
     overflow-wrap: anywhere;
   }
   [data-tool="标签"] .tag[aria-pressed="true"] {
-    color: var(--text);
     box-shadow: inset 0 0 0 2px var(--tag-color);
   }
   [data-tool="标记"] .tool-body { height: 27.47dvh; min-height: min(205px,90dvh); }

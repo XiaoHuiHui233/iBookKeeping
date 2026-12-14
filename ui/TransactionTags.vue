@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed } from "vue";
 import { s, type Row } from "./store";
+import { tagStyle } from "./tagCatalog";
 
 const props = defineProps<{ event: Row; relatedEvent?: Row }>();
 // The journal owns membership; even disabled catalogs and archived tags can
@@ -12,7 +13,7 @@ const tags = computed(() => {
   const catalog = s.tagCatalogs?.[props.event.book]?.tags;
   return [...new Set(names)].filter(Boolean).map(name => ({
     name,
-    color: catalog?.find(tag => tag.name === name)?.color ?? undefined,
+    style: tagStyle(event.book, catalog?.find(tag => tag.name === name) ?? { name, color: null }),
   }));
 });
 </script>
@@ -20,7 +21,7 @@ const tags = computed(() => {
 <template>
   <span v-if="tags.length" class="transaction-tags">
     <span v-for="tag in tags" :key="tag.name" class="transaction-tag"
-      :style="{ '--transaction-tag-color': tag.color }">{{ tag.name.startsWith('#') ? tag.name : '#' + tag.name }}</span>
+      :style="tag.style">{{ tag.name.startsWith('#') ? tag.name : '#' + tag.name }}</span>
   </span>
 </template>
 
@@ -42,7 +43,7 @@ const tags = computed(() => {
   line-height: 1.4;
   white-space: normal;
   overflow-wrap: anywhere;
-  color: var(--transaction-tag-color, light-dark(#806000, #ffcc42));
-  background: light-dark(rgb(0 0 0 / 6%), rgb(255 255 255 / 9%));
+  color: var(--tag-ink);
+  background: color-mix(in srgb, var(--tag-color) 12%, transparent);
 }
 </style>

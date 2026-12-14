@@ -3,6 +3,7 @@ import { computed, nextTick, ref } from "vue";
 import {
   catalog as bookCatalog,
   sections,
+  tagStyle,
   type TagChange,
 } from "./tagCatalog";
 import { useRulePicker } from "./useRulePicker";
@@ -131,7 +132,7 @@ function confirm() {
               v-for="t in g.tags"
               :key="t.name"
               :aria-pressed="selected.includes(t.name)"
-              :style="{ color: t.color || undefined }"
+              :style="tagStyle(book, t)"
               @click="toggle(t.name)"
             >
               {{ t.name }}
@@ -275,6 +276,7 @@ small {
   max-width: 100%;
   overflow-wrap: anywhere;
 }
+.chips button { color: var(--tag-ink); }
 .chips button[aria-pressed="true"] {
   box-shadow: inset 0 0 0 1px currentColor;
 }

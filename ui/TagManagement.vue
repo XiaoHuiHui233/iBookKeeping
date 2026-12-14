@@ -6,6 +6,7 @@ import {
   colors,
   sections,
   tagColor,
+  tagStyle,
   type Group,
   type Tag,
   type TagChange,
@@ -114,8 +115,8 @@ async function open(m: string, g: number | null = null, t?: Tag) {
   error.value = "";
   if (t) {
     target.value = t.name;
-    custom.value = !!t.color;
-    color.value = t.color || colors[0];
+    custom.value = !!t.color && t.colorSource !== "system";
+    color.value = tagColor(props.book, t);
   }
   if (m === "addTag") {
     custom.value = false;
@@ -251,7 +252,7 @@ function fold(id: number) {
       <div class="tm-pills">
         <button
           v-for="t in c.tags.filter((t) => t.archived)"
-          :style="{ '--t': tagColor(t) }"
+          :style="tagStyle(book, t)"
           @click="open('archived', t.group, t)"
         >
           {{ t.name }}</button><small v-if="!c.tags.some((t) => t.archived)"
@@ -290,7 +291,7 @@ function fold(id: number) {
             <button
               v-for="t in g.tags"
               :key="t.name"
-              :style="{ '--t': tagColor(t) }"
+              :style="tagStyle(book, t)"
               @click="open('tag', g.id, t)"
             >
               {{ t.name }}</button><button

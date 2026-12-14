@@ -162,6 +162,8 @@ def backup(user):
         item = dict(action=cmd.action, key=cmd.key, payload=cmd.payload)
         if "calendarVersion" in cmd.result:
             item["calendarVersion"] = cmd.result["calendarVersion"]
+        if "tagColorVersion" in cmd.result:
+            item["tagColorVersion"] = cmd.result["tagColorVersion"]
         if cmd.action == "rebuildInstallment" and "journalEvidence" in cmd.result:
             item["payload"] = {k: v for k, v in cmd.payload.items() if k != "confirmation"}
             item["payload"]["journalEvidence"] = cmd.result["journalEvidence"]
@@ -250,6 +252,7 @@ def restore(user, payload):
             executed_at=entry.get("executedAt"),
             replay=True,
             calendar_version=entry.get("calendarVersion"),
+            tag_color_version=entry.get("tagColorVersion"),
             history_proof=entry.get("historyProof"),
             manual_claim=entry.get("manualClaim") is True,
         )

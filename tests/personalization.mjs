@@ -249,6 +249,9 @@ const bundle = await build({
  export {default as Page} from './ui/PersonalizationPage.vue';
  export {default as Entry} from './ui/EntrySheet.vue';
  export {default as LedgerRow} from './ui/LedgerRow.vue';
+ export {default as EntryTagPicker} from './ui/EntryPicker.vue';
+ export {default as RecurringTagPicker} from './ui/RuleTagSheet.vue';
+ export {default as InstallmentTagPicker} from './ui/InstallmentPicker.vue';
 `,
   },
   bundle: true,
@@ -532,7 +535,7 @@ taggedBill.unmount();
   const {code, errors} = compileStyle({source: style.content, filename: file, id: "data-v-tag-test", scoped: true});
   assert.equal(errors.length, 0);
   assert.match(code, /\.transaction-tags\[data-v-tag-test\]\s*\{[^}]*display: flex;[^}]*flex-wrap: wrap;/);
-  assert.match(code, /\.transaction-tag\[data-v-tag-test\]\s*\{[^}]*max-width: 100%;[^}]*overflow-wrap: anywhere;[^}]*#ffcc42/);
+  assert.match(code, /\.transaction-tag\[data-v-tag-test\]\s*\{[^}]*max-width: 100%;[^}]*overflow-wrap: anywhere;[^}]*color: var\(--tag-ink\);[^}]*background: color-mix\(in srgb, var\(--tag-color\) 12%, transparent\)/);
   const longTag = "LongTag".repeat(17);
   const tag = (name, color, archived = false) => ({ name, color, archived, group: null });
   s.tagCatalogs = {
@@ -550,7 +553,11 @@ taggedBill.unmount();
     const nodes = display.all();
     const chips = nodes.filter(el => el.props.class === "transaction-tag");
     assert.deepEqual(chips.map(el => el.text), ["#旧标签", `#${longTag}`, "#保留字面"]);
-    assert.deepEqual(chips.map(el => el.props.style["--transaction-tag-color"]), [color, undefined, undefined]);
+    assert.equal(chips[0].props.style["--tag-color"], color);
+    const [legacy, missing] = chips.slice(1).map(el => el.props.style["--tag-color"]);
+    assert.match(legacy, /^#[a-f0-9]{6}$/);
+    assert.match(missing, /^#[a-f0-9]{6}$/);
+    for (const chip of chips) assert.match(chip.props.style["--tag-ink"], /^light-dark\(#[0-9a-f]{6}, #[0-9a-f]{6}\)$/i);
     assert.deepEqual(postingBadges(nodes), ["自动", "分期1/2", "不计收支"]);
     const thumbnail = nodes.find(el => el.props.class === "bill-thumbnail");
     assert.match(thumbnail?.props.src, /\/receipts\/123\/33\?/);
@@ -564,6 +571,46 @@ taggedBill.unmount();
     assert.equal(empty.all().filter(el => el.props.class === "transaction-tags").length, 0, "no empty tag block");
     assert.equal(amountAt(empty.all()), money, "amount is identical with and without tags");
     empty.unmount();
+  }
+  s.tagCatalogs[8] = {
+    enabled: true, version: "fixture", groups: [],
+    tags: [tag("浅色", "#FFFFFF"), tag("深色", "#000000"), tag("空色🌱", null)],
+  };
+  const names = ["浅色", "深色", "空色🌱", "目录缺项"];
+  const fixture = { ...event, book: 8, tags: names };
+  const bill = mount(LedgerRow, { event: fixture, active: false });
+  const styles = Object.fromEntries(bill.all().filter(el => el.props.class === "transaction-tag")
+    .map(el => [el.text.slice(1), el.props.style]));
+  assert.equal(styles["空色🌱"]["--tag-color"], "#ff982d", "matches the backend's legacy rename fallback");
+  assert.notEqual(styles["空色🌱"]["--tag-color"], styles["目录缺项"]["--tag-color"]);
+  const rgb = hex => hex.slice(1).match(/../g).map(part => parseInt(part, 16) / 255);
+  const lum = channels => channels.reduce((sum, n, i) => sum + [0.2126, 0.7152, 0.0722][i] *
+    (n <= 0.04045 ? n / 12.92 : ((n + 0.055) / 1.055) ** 2.4), 0);
+  for (const style of Object.values(styles)) {
+    const ink = style["--tag-ink"].match(/#[0-9a-f]{6}/ig);
+    for (const [i, surface] of ["#f0f0f0", "#303034"].entries()) {
+      const bg = lum(rgb(surface).map((n, channel) => n * 0.88 + rgb(style["--tag-color"])[channel] * 0.12));
+      const fg = lum(rgb(ink[i]));
+      assert.ok((Math.max(bg, fg) + 0.05) / (Math.min(bg, fg) + 0.05) >= 4.5);
+    }
+  }
+  bill.unmount();
+  for (const [component, props] of [
+    [mod.exports.EntryTagPicker, {tool: "标签", owner: 7, draft: fixture, files: []}],
+    [mod.exports.RecurringTagPicker, {owner: 7, book: 8, tags: names, created: []}],
+    [mod.exports.InstallmentTagPicker, {owner: 7, book: 8, date: fixture.date, currency: "CNY",
+      accounts: [], creditOnly: false, field: "tags", value: names, title: "标签", max: 12}],
+    [mod.exports.Tags, {owner: 7, book: 8}],
+  ]) {
+    const picker = mount(component, props);
+    for (const name of component === mod.exports.Tags ? names.slice(0, 3) : names) {
+      const node = picker.all().find(el => el.type === "button" && el.text.trim() === name);
+      assert.equal(node?.props.style?.["--tag-color"], styles[name]["--tag-color"], name);
+      assert.equal(node?.props.style?.["--tag-ink"], styles[name]["--tag-ink"], name);
+    }
+    if ([mod.exports.RecurringTagPicker, mod.exports.InstallmentTagPicker].includes(component)) history.back();
+    else picker.all().find(el => el.open)?.close();
+    picker.unmount();
   }
   s.settings.showBillImages = attachmentsBefore;
   s.tagCatalogs = previousCatalogs;
@@ -3023,7 +3070,28 @@ console.log("Phone account period, per-posting currency, date, masking and colla
   assert.deepEqual(tagChips(descendants(rows)), ["#行程"]);
   assert.match(contents(rows), /12\.34/);
   rows.close();
+  const priorTagCatalogs = s.tagCatalogs, priorBooks = s.books;
+  s.books = [{id: 8, name: "合成甲"}, {id: 9, name: "合成乙"}];
+  s.tagCatalogs = {
+    8: {enabled: true, groups: [], tags: [{name: "行程", color: "#ffcc42", group: null}]},
+    9: {enabled: true, groups: [], tags: [{name: "行程", color: "#6558d3", group: null}]},
+  };
+  await nextTick();
+  report.all().find(el => el.props.class === "filter").props.onClick();
+  await nextTick();
+  const filterTags = () => report.all().filter(el => el.props.class === "report-tag");
+  assert.equal(filterTags().length, 1);
+  assert.equal(filterTags()[0].props.style["--tag-color"], "#ffcc42");
+  const booksFilter = report.all().find(el => el.props["data-filter"] === "books");
+  descendants(booksFilter).find(el => el.type === "button" && el.text === "重置筛选").props.onClick();
+  await nextTick();
+  assert.equal(filterTags().length, 1, "same-name tags still use one filter value");
+  assert.deepEqual(descendants(filterTags()[0]).filter(el => el.props.class === "report-tag-swatch")
+    .map(el => [el.props.title, el.props.style["--tag-color"]]), [["合成甲", "#ffcc42"], ["合成乙", "#6558d3"]]);
+  report.all().find(el => el.props["aria-label"] === "关闭" && el.type === "button" && el.parent.props.class === "sheethead").props.onClick();
   report.unmount();
+  s.tagCatalogs = priorTagCatalogs;
+  s.books = priorBooks;
   const map = mount(mod.exports.BillMap, { rows: [preset] });
   await nextTick();
   map.all().find(el => el.props.class === "bm-count").props.onClick();

@@ -7292,6 +7292,7 @@
 !ui/systemAppearance.ts
 !ui/tag-management.css
 !ui/tagCatalog.ts
+!ui/tagColorCatalog.json
 !ui/template-settings.css
 !ui/timePreferences.ts
 !ui/useRulePicker.ts
@@ -7326,6 +7327,6 @@
 !ledger/transfer_endpoints.py
 !dist/assets/BillMap-B_2XlUEk.css
 !ui/transferProjection.ts
-!dist/assets/BillMap-PHJbkgNH.js
-!dist/assets/index-BHHpEf4n.js
-!dist/assets/index-uLjc_y3y.css
+!dist/assets/BillMap-heF79dKf.js
+!dist/assets/index-DU6IjM3v.js
+!dist/assets/index-KyDcXs5J.css

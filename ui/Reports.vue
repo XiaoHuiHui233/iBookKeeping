@@ -2,7 +2,7 @@
 import { monthAnchor } from "./ledgerRange";
 import { billClock, timePrefs } from "./store";
 import { billVisible } from "./assetPreferences";
-import { catalog as tagCatalog, sections as tagSections } from "./tagCatalog";
+import { catalog as tagCatalog, sections as tagSections, tagStyle, type Tag } from "./tagCatalog";
 import { eventsInReport, metricTotal, reportMetrics, claimLabels, flowLabels } from "./reportMetrics";
 import {catalog, categoryLabel, categoryOperation, type Category} from "./categoryCatalog";
 import AccountBadge from "./AccountBadge.vue";
@@ -344,18 +344,34 @@ function toggleSection(key: string) {
 }
 const tagGroups = computed(() => {
   const books = draft.value?.books || [];
-  const seen = new Set<string>();
-  const groups = new Map<string, string[]>();
-  for (const b of s.books) {
-    if (books.length && !books.includes(b.id)) continue;
-    for (const group of tagSections(tagCatalog(b.id),draft.value?.tags)) {
+  const selected = draft.value?.tags || [];
+  const scope = s.books.filter(b => !books.length || books.includes(b.id));
+  type Chip = {name: string; colors: {id: number; book: string; style: ReturnType<typeof tagStyle>}[]};
+  const seen = new Map<string, Chip>();
+  const groups = new Map<string, Chip[]>();
+  function add(b: Row, group: string, tag: Pick<Tag, "name" | "color">) {
+    let chip = seen.get(tag.name);
+    if (!chip) {
+      chip = {name: tag.name, colors: []};
+      seen.set(tag.name, chip);
+      if (!groups.has(group)) groups.set(group, []);
+      groups.get(group)!.push(chip);
+    }
+    chip.colors.push({id: b.id, book: b.name, style: tagStyle(b.id, tag)});
+  }
+  for (const b of scope) {
+    const c = tagCatalog(b.id);
+    const names = new Set(c.tags.map(tag => tag.name));
+    for (const group of tagSections(c, selected.filter(name => names.has(name)))) {
       for (const tag of group.tags) {
-        if (seen.has(tag.name)) continue;
-        seen.add(tag.name);
-        if (!groups.has(group.name)) groups.set(group.name, []);
-        groups.get(group.name)!.push(tag.name);
+        add(b, group.name, tag);
       }
     }
+  }
+  // A filter value stays a name, even when the same name belongs to multiple
+  // books. Show each owning color instead of treating the first book as global.
+  if (scope.length) for (const name of selected) {
+    if (!seen.has(name)) add(scope[0], "未分组", {name, color: null});
   }
   return groups;
 });
@@ -748,8 +764,13 @@ const area = computed(() =>
                     {{ name }}<Icon :name="collapsed.has('tag:'+name)?'right':'down'" :size="16"/>
                   </button>
                   <div v-if="!collapsed.has('tag:'+name)" class="chips">
-                    <label v-for="tag in tags" :key="tag">
-                      <input type="checkbox" v-model="draft.tags" :value="tag"/><span>{{ tag }}</span>
+                    <label v-for="tag in tags" :key="tag.name">
+                      <input type="checkbox" v-model="draft.tags" :value="tag.name"/>
+                      <span class="report-tag" :style="tag.colors[0].style">
+                        {{ tag.name }}<template v-if="tag.colors.some(c => c.style['--tag-color'] !== tag.colors[0].style['--tag-color'])">
+                          <i v-for="c in tag.colors" :key="c.id" class="report-tag-swatch" :title="c.book" :style="c.style" aria-hidden="true"/>
+                        </template>
+                      </span>
                     </label>
                   </div>
                 </div>
@@ -1162,9 +1183,10 @@ const area = computed(() =>
 .sheetbody label:has(:focus-visible) { outline: 2px solid var(--blue); outline-offset: -2px; }
 .chips span {
   padding: 6px 10px; border-radius: 10px; background: var(--cell); font-size: 14px;
-  overflow-wrap: anywhere; line-height: 20px; color: light-dark(var(--text), #b2b2b6);
+  overflow-wrap: anywhere; line-height: 20px; color: var(--tag-ink);
 }
-.chips :checked + span { background: color-mix(in srgb,var(--blue) 19%,var(--card)); color: var(--blue); }
+.chips :checked + span { outline: 2px solid currentColor; outline-offset: -2px; }
+.report-tag-swatch { display: inline-block; margin-inline-start: 4px; width: 7px; height: 7px; border-radius: 50%; background: var(--tag-ink); }
 .choices label { min-height: 60px; padding: 6px 16px; gap: 10px; }
 .choices label + label::before { content:""; position:absolute; inset:0 0 auto 16px; border-top:1px solid var(--line); }
 .choices .account-badge, .book-icon { width: 35px; height: 35px; flex: none; }

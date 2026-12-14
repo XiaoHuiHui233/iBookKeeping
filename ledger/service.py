@@ -392,13 +392,13 @@ def mutate(s, action, p, *, protected=(), native_opening=None, stamp=None, manua
     from .transaction_templates import ACTIONS, change as template_change
     if action in ACTIONS:
         return template_change(s, action, p)
-    if action in ("correct", "rule", "editRule", "advance", "expense", "income", "transfer", "repayment"):
+    from .tags import SELECTION_ACTIONS, color_version, has_selection, validate_selection as validate_tags
+    if action in SELECTION_ACTIONS or (action == "installment" and color_version.get() and has_selection(p)):
         book = p.get("book")
         if action == "editRule" and book is None:
             book = lookup(s["rules"], p["id"])["params"]["book"]
-        if "tagVersion" in p or str(book) in s.get("tagBooks", {}):
-            from .tags import validate_selection
-            validate_selection(s, action, p, book)
+        if "tagVersion" in p or str(book) in s.get("tagBooks", {}) or color_version.get() and has_selection(p):
+            validate_tags(s, action, p, book)
     if action == "tag":
         from .tags import change
         return change(s, p)
@@ -583,9 +583,14 @@ def amendment_handlers():
 
 
 @transaction.atomic
-def apply(user, action, p, key, *, executed_at=None, replay=False, calendar_version=None, manual_claim=False, history_proof=None, strict_currency=False, internal_archived_savings=False):
+def apply(user, action, p, key, *, executed_at=None, replay=False, calendar_version=None, manual_claim=False, history_proof=None, strict_currency=False, internal_archived_savings=False, tag_color_version=None, portable_tags=False):
     from .installments import ACTIONS as installment_actions
     from .historical_installments import RESUME
+    from .tags import COLOR_VERSION, color_version, uses_color_version
+    require(tag_color_version is None or (replay and type(tag_color_version) is int
+            and tag_color_version == COLOR_VERSION and uses_color_version(action, p)), "标签配色日志版本无效")
+    if portable_tags:
+        p = {k: v for k, v in p.items() if k != "tagVersion"}
     require("missingTransferSide" not in p, "缺失转账端点仅限历史修正")
     if action == "adjust" and "adjustVersion" in p:
         from .balance_adjustments import validate_payload
@@ -700,6 +705,8 @@ def apply(user, action, p, key, *, executed_at=None, replay=False, calendar_vers
         data = {**p, "catalogVersion": 2}
     if prior:
         stored = without_category(prior.payload) if transfer else prior.payload
+        if portable_tags:
+            stored = {k: v for k, v in stored.items() if k != "tagVersion"}
         if action == prior.action == "expense" and not prior.result.get("manualClaim") and "reimbursable" not in p:
             stored = {k: v for k, v in stored.items() if k != "reimbursable"}
         require((prior.action, stored) == (action, data), "请求编号已用于不同操作")
@@ -730,6 +737,7 @@ def apply(user, action, p, key, *, executed_at=None, replay=False, calendar_vers
     legacy = replay and calendar_version is None
     calendar_token = legacy_month_days.set(legacy)
     token = replaying.set(replay)
+    tag_token = color_version.set((tag_color_version or 0) if replay else COLOR_VERSION)
     try:
         if action == "importArchivedSavings":
             from .plans import import_archived_savings
@@ -746,9 +754,12 @@ def apply(user, action, p, key, *, executed_at=None, replay=False, calendar_vers
             obj = mutate(s, action, deepcopy(data), protected=protected, native_opening=native_opening, stamp=stamp,
                          manual_claim=manual_claim, strict_currency=strict_currency)
     finally:
+        color_version.reset(tag_token)
         replaying.reset(token)
         legacy_month_days.reset(calendar_token)
     result = {"id": obj.get("id", 0)}
+    if tag_color_version is not None or not replay and uses_color_version(action, data):
+        result["tagColorVersion"] = COLOR_VERSION
     if action == "importArchivedSavings":
         result["ids"] = ids
     if calendar_action and not legacy:

@@ -132,20 +132,27 @@ class Fixture(unittest.TestCase):
         self.assertEqual(self.operate()["status"], "missing")
 
     def test_signed_backup_replay_rejects_tampering_and_public_write(self):
+        from ledger.tags import catalog
+        apply(self.user, "tag", {"owner": self.user.pk, "op": "addTag", "name": "Before signature", "book": 1,
+                                 "version": catalog(self.ledger.state, 1)["version"]}, "tag-before")
         receipt = self.operate("--apply")
         replacement = {**self.payload, "totalPeriods": 4}
         with self.assertRaises(CommandError):
             self.operate("--apply", replacement)
         self.operate("--apply", replacement, previous=receipt["digest"])
+        self.ledger.refresh_from_db()
+        apply(self.user, "tag", {"owner": self.user.pk, "op": "addTag", "name": "After signature", "book": 1,
+                                 "version": catalog(self.ledger.state, 1)["version"]}, "tag-after")
         data = backup(self.user)
-        amendment = data["entries"][-1]
+        self.assertEqual(data["entries"][-1].get("tagColorVersion"), 1)
+        amendment = data["entries"][-2]
         for action, key in [(amendment["action"], "ordinary"), ("book", amendment["key"])]:
             self.assertEqual(self.call("write", dict(action=action, key=key, data=amendment["payload"]))[0], 400)
         self.ledger.refresh_from_db()
         expected = deepcopy(self.ledger.state)
         self.ledger.delete()
         invalid = deepcopy(data)
-        invalid["entries"][-1]["payload"]["plan"]["totalPeriods"] = 5
+        invalid["entries"][-2]["payload"]["plan"]["totalPeriods"] = 5
         with self.assertRaises(ValueError):
             restore(self.user, invalid)
         self.assertEqual(restore(self.user, data)["count"], len(data["entries"]))

@@ -16,6 +16,7 @@ from .categories import catalogs, event_path
 from .exchange import ORDINARY, export_entries, references, transaction_payload
 from .models import Command, Ledger
 from .service import apply, lookup, money, mutate, require, snapshot
+from .tags import has_selection
 from .transfers import account_ids, endpoints, transfer_principal
 
 HEADER = ["日期", "类型", "金额", "币种", "备注"]
@@ -252,8 +253,8 @@ def simulate(user, p):
                 event = lookup(state["events"], prior[2]["id"])
                 replayed += 1
             else:
-                # A rejected correction can have reversed its postings before failing.
-                trial = deepcopy(state) if action == "correct" or data.get("reimbursable") else state
+                # A rejected row can have reversed postings or allocated tag colors.
+                trial = deepcopy(state) if action == "correct" or data.get("reimbursable") or has_selection(data) else state
                 event = mutate(trial, action, deepcopy(data), manual_claim=action == "expense" and data.get("reimbursable") is True)
                 state = trial
             seen[key] = (action, data, {"id": event["id"], "manualClaim": data.get("reimbursable") is True})
@@ -321,7 +322,7 @@ def confirm(user, p):
         "预览已失效，请重新解析",
     )
     for action, data, key in batch:
-        apply(user, action, data, key)
+        apply(user, action, data, key, portable_tags=True)
     return {"count": result["count"]}
 
 

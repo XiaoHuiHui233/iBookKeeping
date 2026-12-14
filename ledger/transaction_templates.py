@@ -6,6 +6,7 @@ from .asset_preferences import validate_selection
 from .categories import catalogs
 from .currency_catalog import preferences
 from .service import add, lookup, mutate, require
+from .tags import catalog, color_version, validate_selection as validate_tags
 from .transfers import account_ids
 
 ACTIONS = {"saveTemplate", "deleteTemplate", "postTemplate"}
@@ -15,6 +16,7 @@ FIELDS = set("operation amount account currency category note tags location excl
 
 def entry(state, book, fields, timing):
     require(isinstance(fields, dict) and fields.keys() <= FIELDS, "未知模板字段")
+    fields = fields.copy()
     op = fields["operation"]
     require(op in ("expense", "income", "transfer"), "模板类型无效")
     for name in ("amount", "currency", "fee", "discount", "received", "confirmedRate", "rateTarget"):
@@ -31,8 +33,9 @@ def entry(state, book, fields, timing):
     require(("confirmedRate" in fields) == ("rateTarget" in fields), "请提供完整的确认汇率")
     require(op == "expense" or "discount" not in fields, "仅支出支持优惠")
     require(op != "income" or "fee" not in fields, "收入不支持手续费")
-    if fields.get("tags"):
-        from .tags import catalog
+    if color_version.get() and fields.get("tags"):
+        validate_tags(state, "template", fields, book)
+    elif fields.get("tags"):
         tags = catalog(state, book)
         active = {tag["name"] for tag in tags["tags"] if not tag.get("archived")}
         require(tags["enabled"] and all(name in active for name in fields["tags"]), "标签已失效，请重新选择")
@@ -85,6 +88,8 @@ def change(state, action, data):
         return event
     fields = data["fields"]
     entry(deepcopy(state), book, fields, validation_time)
+    if color_version.get() and fields.get("tags"):
+        validate_tags(state, "template", fields.copy(), book)
     fields.pop("tagVersion", None)  # An editor lock, not a recurring journal field.
     name = data["name"]
     require(isinstance(name, str) and 0 < len(name.strip()) <= 120, "请填写模板名称")

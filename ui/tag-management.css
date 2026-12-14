@@ -153,8 +153,8 @@
   font-size: 15px;
   line-height: 21px;
   padding: 4px 6px;
-  background: color-mix(in srgb, var(--t) 11%, transparent);
-  color: var(--t);
+  background: color-mix(in srgb, var(--tag-color) 12%, transparent);
+  color: var(--tag-ink);
   border-radius: 5px;
   overflow-wrap: anywhere;
   max-width: 100%;
