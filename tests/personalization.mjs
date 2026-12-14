@@ -113,6 +113,15 @@ const account = {
   currency: "CNY",
   balance: 100,
 };
+const fixtureRevolving = {kind:"借入", subtype:"其他信用", currency:"USD",
+  accountDisplay:{statementMode:"monthEnd", statementIncludesDay:false}};
+const septemberCredit = {
+  debt:720, available:29280, statementAsOf:"2023-09-12", billingCycle:{statementDate:"2023-09-30"},
+  statements:{
+    "2023-08-31":{statementDate:"2023-08-31", start:"2023-07-31", end:"2023-08-30", total:2900, remaining:0, hasCharges:true},
+    "2023-09-30":{statementDate:"2023-09-30", start:"2023-08-31", end:"2023-09-29", total:720, remaining:720, hasCharges:true},
+  },
+};
 const state = {
   settings: { locationEnabled: true },
   books: [{ id: 8 }],
@@ -142,7 +151,7 @@ globalThis.fetch = async (url, opts) => {
       result = { balances: {}, net: 0, missing: [], balancesCny:{3:"-120050",5:"0",6:"-6000"} };
       break;
     case "/api/v1/credit":
-      result = {27: {available: 9876543}, 28: {available: 8765432}};
+      result = {27: {available: 9876543}, 28: {available: 8765432}, 29:septemberCredit, 39:septemberCredit};
       break;
     case "/api/v1/fx-quotes":
       result = {};
@@ -1558,15 +1567,56 @@ assert.ok(!descendants(hiddenDialog).some(isPosting(126)), "a grouped account ma
 buttons(detailHeader())[0].props.onClick();
 await settle();
 
-s.accounts.push({...account, id: 29, name: "合成隐藏信用", kind: "信贷", currency: "USD", visible: false});
+s.accounts.push({...account, ...fixtureRevolving, id: 29, name: "合成隐藏信用", visible: false});
+const creditEvents = [
+  {...source, id:271, kind:"expense", date:"2023-07-31", currency:"USD", postings:[[29,-1025]], expense:1025},
+  {...source, id:272, kind:"expense", date:"2023-08-30", currency:"USD", postings:[[29,-1875]], expense:1875},
+  {...source, id:273, kind:"transfer", date:"2023-08-31", currency:"USD", postings:[[5,-2900],[29,2900]], expense:0},
+  {...source, id:274, kind:"expense", date:"2023-09-12", currency:"USD", postings:[[29,-720]], expense:720},
+];
+s.events.push(...creditEvents);
 await settle();
 const hiddenCreditRow = find(e => e.props["aria-label"] === "合成隐藏信用详情");
 hiddenCreditRow.props.onClick({currentTarget: hiddenCreditRow});
 await settle();
+const hiddenCreditDebt = descendants(hiddenDialog).find(e => e.props["aria-label"] === "信用账户欠款");
+assert.match(contents(hiddenCreditDebt), /当前欠款 \(USD\)\$7\.20000.*可用额度 \$292\.80000.*18天后出账/);
+assert.doesNotMatch(contents(hiddenCreditDebt), /-\$7|\[其他信用\]/);
+const revolvingMore = descendants(hiddenCreditDebt).find(e => e.props["aria-label"] === "更多");
+const revolvingMenu = await openActionsMenu(revolvingMore, "取消隐藏");
+revolvingMenu.props.onKeydown({key:"Escape", preventDefault() {}, stopPropagation() {}});
+await settle();
+assert.ok(document.activeElement === revolvingMore, "revolving More uses the actual hidden account menu");
+const hiddenStatement = () => descendants(hiddenDialog).find(e => e.props["aria-label"] === "当期账单");
+const chooseStatement = async label => {
+  descendants(hiddenStatement()).find(e => e.props["aria-label"] === label).props.onClick();
+  await settle();
+};
+assert.match(contents(hiddenStatement()), /2023年9月账单.*未出账/);
+await chooseStatement("上一期账单");
+assert.match(contents(hiddenStatement()), /2023年8月账单.*已还清/);
+assert.equal(descendants(hiddenStatement()).find(textButton("本期还款")).props.disabled, true);
+await chooseStatement("下一期账单");
+const byStatement = key => descendants(hiddenDialog).find(e => e.props["data-statement-date"] === key);
+const augustCreditFlow = byStatement("2023-08-31");
+const septemberCreditFlow = byStatement("2023-09-30");
+assert.match(contents(augustCreditFlow), /2023-07-31.*2023-08-30.*账单金额.*流出.*流入/);
+assert.ok(descendants(augustCreditFlow).some(isPosting(271)) && descendants(augustCreditFlow).some(isPosting(272)));
+assert.ok(!descendants(augustCreditFlow).some(isPosting(273)) && descendants(septemberCreditFlow).some(isPosting(273)));
+assert.equal(augustCreditFlow.type, "details");
+assert.equal(descendants(augustCreditFlow).filter(e => e !== augustCreditFlow && e.type === "details").length, 2);
+augustCreditFlow.props.onToggle({currentTarget:{open:true}});
+await settle();
+assert.equal(augustCreditFlow.props.open, true);
+augustCreditFlow.props.onToggle({currentTarget:{open:false}});
+await settle();
+assert.equal(augustCreditFlow.props.open, false);
+const beforeOpenRepayment = writes.length;
 const repayHidden = descendants(hiddenDialog).find(textButton("本期还款"));
 assert.ok(repayHidden && !repayHidden.props.disabled);
 repayHidden.props.onClick({currentTarget: repayHidden});
 await settle();
+assert.equal(writes.length, beforeOpenRepayment, "opening the current bill repayment does not post money");
 const repayEntry = find(e => e.props["data-mode"] === "transfer");
 assert.match(contents(descendants(repayEntry).find(e => e.props["aria-label"] === "转入账户")), /合成隐藏信用/);
 await click(e => e.props["aria-label"] === "转出账户" && descendants(repayEntry).includes(e));
@@ -1584,11 +1634,55 @@ assert.equal(hiddenDialog.open, true);
 buttons(detailHeader())[0].props.onClick();
 await settle();
 s.accounts.splice(s.accounts.findIndex(a => a.id === 29), 1);
+for (const receipt of creditEvents) s.events.splice(s.events.findIndex(e => e.id === receipt.id), 1);
 history.back();
 await settle();
 assert.equal(hiddenDialog.open, false);
 
 assert.equal(writes.length, writesBeforeDetail + 1); // Earlier explicit synthetic delete confirmation.
+// The same revolving account and real repayment trigger work on both standard surfaces.
+s.accounts.push({...account, ...fixtureRevolving, id:39, name:"合成普通信用"});
+await settle();
+for (const isPhone of [true, false]) {
+  mod.exports.phone.value = isPhone;
+  await settle();
+  const row = find(e => e.props["aria-label"] === "合成普通信用详情");
+  row.props.onClick({currentTarget:row});
+  await settle();
+  const top = find(e => e.props["aria-label"] === "信用账户欠款");
+  assert.match(contents(top), /合成普通信用.*当前欠款 \(USD\)/);
+  const pay = descendants(top).find(textButton("还款"));
+  assert.ok(pay && !pay.props.disabled);
+  const balancePencil = descendants(top).find(e => e.props["aria-label"] === "调整余额");
+  balancePencil.props.onClick({currentTarget:balancePencil});
+  await settle();
+  assert.ok(adjustment().open, "revolving pencil opens the shared balance editor");
+  await click(e => e.type === "button" && e.props["aria-label"] === "关闭" && belongsTo(adjustment())(e));
+  assert.ok(document.activeElement === balancePencil);
+  s.settings.assetBooks[8].repayment = false;
+  await settle();
+  assert.ok(!descendants(top).some(textButton("还款")));
+  pay.props.onClick({currentTarget:pay});
+  await settle();
+  assert.ok(!application.all().some(e => e.props["data-mode"] === "transfer"), "stale action respects preference");
+  s.settings.assetBooks[8].repayment = true;
+  await settle();
+  const currentPay = descendants(top).find(textButton("还款"));
+  currentPay.props.onClick({currentTarget:currentPay});
+  await settle();
+  const form = find(e => e.props["data-mode"] === "transfer");
+  assert.match(contents(descendants(form).find(e => e.props["aria-label"] === "转入账户")), /合成普通信用/);
+  await click(e => e.props.class === "entry-close");
+  if (isPhone) {
+    buttons(detailHeader())[0].props.onClick();
+    await settle();
+  }
+}
+s.accounts.splice(s.accounts.findIndex(a => a.id === 39), 1);
+mod.exports.phone.value = true;
+await settle();
+assert.equal(writes.length, writesBeforeDetail + 1);
+console.log("Revolving credit: original-currency debt, cross-month postings, statement navigation, hidden/mobile/wide repayment and preference gates passed.");
 const beforeLoans = writes.length;
 s.settings.assetBooks[8].hiddenBills = true;
 await settle();

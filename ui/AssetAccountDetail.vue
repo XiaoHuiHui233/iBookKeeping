@@ -4,7 +4,11 @@ import AssetHeadline from "./AssetHeadline.vue";
 import AccountBadge from "./AccountBadge.vue";
 import AccountPostingRow from "./AccountPostingRow.vue";
 import CreditScheduleDetails from "./CreditScheduleDetails.vue";
+import RevolvingCreditCards from "./RevolvingCreditCards.vue";
+import RevolvingCreditActivity from "./RevolvingCreditActivity.vue";
 import Icon from "./Icon.vue";
+import { accountCreditProfile } from "./assetPreferences";
+import type { RevolvingCredit } from "./revolvingCredit";
 import { describe } from "./currencyCatalog";
 import { bounds } from "./ledgerRange";
 import { billClock, month, s, timePrefs, type Row } from "./store";
@@ -15,7 +19,7 @@ const props = defineProps<{
   account: Row;
   flows: Record<string, Posting[]>;
   display: (amount: number, currency: string) => string;
-  credit?: Row;
+  credit?: Row & RevolvingCredit;
   compact?: boolean;
   editable?: boolean;
   repay?: boolean;
@@ -34,13 +38,15 @@ const emit = defineEmits<{
   back: []; entry: [trigger: EventTarget | null]; transaction: [id: number, trigger: HTMLButtonElement];
 }>();
 const summary = ref<HTMLElement>();
+const revolving = computed(() => accountCreditProfile(props.account) === "revolving");
 defineExpose({ focusTitle: () => summary.value?.focus({ preventScroll: true }) });
 function viewTransaction(id: number, trigger: HTMLButtonElement) {
   emit("transaction", id, trigger);
 }
 const topUp = computed(() => isTopUpAccount(props.account));
 function openEditor(action: "adjust" | "entry" | "repayment" | "topUp", event: MouseEvent) {
-  if (props.blocked || ((action === "entry" || action === "topUp") && !props.canEnter)) return;
+  if (props.blocked || ((action === "entry" || action === "topUp") && !props.canEnter) ||
+      (action === "repayment" && !props.repay)) return;
   const button = event.currentTarget as HTMLButtonElement;
   button.focus({ preventScroll: true });
   if (action === "adjust") emit("adjust", button);
@@ -102,14 +108,18 @@ function postingView({event, delta, balance}: Posting) {
 </script>
 
 <template>
-  <div v-if="nativeLayout" class="mobile-account-detail" :class="{'wide-top-up-detail': !mobile}">
-    <header class="account-detail-header">
+  <div v-if="nativeLayout || revolving" :class="{'mobile-account-detail': nativeLayout, 'wide-top-up-detail': topUp && !mobile}">
+    <header v-if="nativeLayout" class="account-detail-header">
       <button v-if="mobile" type="button" aria-label="返回" @click="emit('back')"><Icon name="back" :size="23" /></button>
       <h1 :id="titleId" ref="summary" tabindex="-1">账户详情</h1>
       <button type="button" aria-label="记一笔" :disabled="!canEnter || blocked"
         :title="canEnter ? '记一笔' : '此账户当前不可用于记账'" @click="openEditor('entry', $event)"><Icon name="plus" :size="23" /></button>
     </header>
-    <section class="account-balance-card">
+    <RevolvingCreditCards v-if="revolving" :key="account.id" :account="account" :credit="credit" :money="money"
+      :repay="repay" :blocked="blocked" @adjust="openEditor('adjust', $event)" @repayment="openEditor('repayment', $event)">
+      <template v-if="mobile" #more><slot name="more" /></template>
+    </RevolvingCreditCards>
+    <section v-else class="account-balance-card">
       <div class="account-balance-identity">
         <AccountBadge :account="account" />
         <h2>{{ account.name }}<span v-if="account.included === false" class="asset-row-excluded" title="不计入总资产">不计入</span></h2>
@@ -132,8 +142,11 @@ function postingView({event, delta, balance}: Posting) {
     </section>
     <slot name="actions" />
     <p v-if="transactionError" class="account-flow-error" role="alert">{{ transactionError }}</p>
-    <p v-if="!months.length" class="account-flow-empty" role="status">暂无交易</p>
-    <details v-for="({month: period, rows, days}, index) in months" :key="period" class="account-period"
+    <RevolvingCreditActivity v-if="revolving" :key="account.id" :flows="flows" :statements="credit?.statements" :money="money"
+      :day-heading="dayHeading" :fallback-range="monthRange" :posting="postingView" @transaction="viewTransaction" />
+    <template v-else>
+      <p v-if="!months.length" class="account-flow-empty" role="status">暂无交易</p>
+      <details v-for="({month: period, rows, days}, index) in months" :key="period" class="account-period"
       :open="isOpen(period, index)" @toggle="saveToggle(period, index, $event)">
       <summary class="account-period-heading">
         <span class="account-period-date">
@@ -157,6 +170,7 @@ function postingView({event, delta, balance}: Posting) {
         <AccountPostingRow v-for="row in postings" :key="row.event.id" v-bind="postingView(row)" @transaction="viewTransaction" />
       </div>
     </details>
+    </template>
   </div>
   <template v-else>
   <section class="hero"><AccountBadge :account="account" />

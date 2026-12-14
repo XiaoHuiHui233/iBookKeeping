@@ -7,7 +7,7 @@ import { archiveCards, archiveKinds, archivePeriods, chineseDate, type ArchiveCa
 import { describe } from "./currencyCatalog";
 import {
   accountGroup, accountType, groupAssetRows,
-  bookAccounts, canPostToAccount, preferences, groups as assetGroups, billVisible, isPersonalLoan,
+  accountCreditProfile, bookAccounts, canPostToAccount, preferences, groups as assetGroups, billVisible, isPersonalLoan,
 } from "./assetPreferences";
 import { defineAsyncComponent } from "vue";
 const BillMap = defineAsyncComponent(() => import("./BillMap.vue"));
@@ -812,6 +812,11 @@ const selectedCanEnter = computed(() => canPostToAccount(book.value, selectedAcc
 const selectedTopUp = computed(() => isTopUpAccount(selectedAccount.value));
 const wideTopUpActions = (account: Row | undefined) => route.value === "assets" && !assetPanel.value && isTopUpAccount(account);
 const selectedAssetActions = computed(() => phoneAssetDetail.value || wideTopUpActions(selectedAccount.value));
+function canRepayAsset(account: Row) {
+  // Preserve the legacy direct entrance for existing non-revolving 信贷 rows.
+  return prefs.value.enabled && prefs.value.repayment && canPostToAccount(book.value, account) &&
+    (accountCreditProfile(account) === "revolving" || account.kind === "信贷");
+}
 type AssetAccountOperation = "hide" | "unhide" | "archive" | "delete";
 type HiddenQuickOperation = "edit" | "unhide" | "delete";
 const hiddenQuick = ref<{operation: HiddenQuickOperation; ids: number[]; selected?: number; scroll: number; trigger?: HTMLElement}>();
@@ -1028,7 +1033,8 @@ function openHiddenEditor(kind: "editAccount" | AssetEntryKind, trigger?: EventT
   const dialog = hiddenAssetsDialog.value;
   if (!account || !dialog?.open || hiddenEditor.value || editor.value || detail.value || balanceAdjustment.value || assetActionBusy.value ||
       (kind === "editAccount" ? assetAction.value !== "menu" : !!assetAction.value) ||
-      (kind !== "editAccount" && !hiddenCanEnter.value) || (kind === "topUp" && !isTopUpAccount(account))) return;
+      (kind !== "editAccount" && !hiddenCanEnter.value) || (kind === "topUp" && !isTopUpAccount(account)) ||
+      (kind === "repayment" && !canRepayAsset(account))) return;
   resetAssetAction();
   const data = kind === "editAccount" ? {...account, book:book.value} : assetEntrySeed(account, kind);
   suspendHiddenAssets(dialog, editorGeneration.value + 1, kind === "editAccount"
@@ -1181,7 +1187,8 @@ watch([selectedAssetActions, accountId, hiddenScope], () => {
 function openSelectedAssetEntry(kind: AssetEntryKind) {
   const account = selectedAccount.value;
   if (route.value !== "assets" || !account || !selectedCanEnter.value || assetAction.value || assetActionBusy.value ||
-      hiddenAssetsOpen.value || editor.value || detail.value || balanceAdjustment.value || (kind === "topUp" && !selectedTopUp.value)) return;
+      hiddenAssetsOpen.value || editor.value || detail.value || balanceAdjustment.value ||
+      (kind === "topUp" && !selectedTopUp.value) || (kind === "repayment" && !canRepayAsset(account))) return;
   open("entry", assetEntrySeed(account, kind));
 }
 function showAssetPanel(panel: "groups" | "archive") {
@@ -2656,7 +2663,7 @@ window.addEventListener("keydown", (e) => {
             :masked="hidden" :can-enter="selectedCanEnter" :blocked="assetActionBusy || !!assetAction"
             :transaction-error="accountTransactionError" @transaction="(id, trigger) => openAccountTransaction(id, trigger, selectedAccount?.id)"
             @back="backFromPhoneAssetDetail" @entry="openSelectedAssetEntry('entry')" @top-up="openSelectedAssetEntry('topUp')"
-            :repay="selectedCanEnter && selectedAccount.kind==='信贷' && prefs.enabled && prefs.repayment"
+            :repay="canRepayAsset(selectedAccount)"
             @repayment="openSelectedAssetEntry('repayment')" @adjust="openBalanceAdjustment('visible', selectedAccount, $event)">
             <template #more>
               <button ref="phoneAssetMore" type="button" class="account-detail-more" aria-label="更多" aria-haspopup="dialog" :aria-expanded="assetAction === 'menu'"
@@ -2729,7 +2736,7 @@ window.addEventListener("keydown", (e) => {
             <template v-if="hiddenAccount">
               <AssetAccountDetail :key="hiddenAssetId" ref="hiddenAssetDetail"
                 :account="hiddenAccount" :flows="hiddenFlows" :display="display" :credit="credit[hiddenAccount.id]"
-                :repay="hiddenCanEnter && hiddenAccount.kind === '信贷' && prefs.enabled && prefs.repayment"
+                :repay="canRepayAsset(hiddenAccount)"
                 mobile daily title-id="hidden-assets-title" :show-signs="personal.showSigns" :masked="hidden"
                 :can-enter="hiddenCanEnter" :blocked="assetActionBusy || !!assetAction || !!hiddenEditor"
                 :transaction-error="accountTransactionError" @transaction="(id, trigger) => openAccountTransaction(id, trigger, hiddenAccount?.id, true)"
