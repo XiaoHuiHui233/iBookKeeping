@@ -25,8 +25,10 @@ globalThis.history = {
     this.replaceState(state, "", hash);
   },
   replaceState(state, _, hash = location.hash) { this.state = state; location.hash = hash; },
-  back() {
-    const from = historyStack.pop();
+  back() { this.go(-1); },
+  go(delta) {
+    assert.ok(delta < 0 && historyStack.length >= -delta);
+    const [from] = historyStack.splice(delta);
     assert.ok(from, "back has an underlying history entry");
     this.replaceState(from.state, "", from.hash);
     windowEvents.dispatchEvent(new PopStateEvent(this.state));
@@ -144,6 +146,7 @@ globalThis.fetch = async (url, opts) => {
       result = { user: "fixture", profileId: 7 };
       break;
     case "/api/v1/books/8/month":
+    case "/api/v1/books/9/month":
       result = { rows: state.events, days: {}, after: null };
       break;
     case "/api/v1/report": {
@@ -184,6 +187,11 @@ globalThis.fetch = async (url, opts) => {
     case "/api/v1/receipts/851":
     case "/api/v1/receipts/852":
     case "/api/v1/receipts/853":
+    case "/api/v1/receipts/7016":
+      assert.equal(opts.method, "GET");
+      result = {items: [{name:"合成凭证", sha256:"fixture"}]};
+      break;
+    case "/api/v1/receipts/7018":
     case "/api/v1/receipts/854":
       assert.equal(opts.method, "GET");
       result = {items: []};
@@ -1599,11 +1607,18 @@ s.accounts.push(archivedPhone, archivedCard,
   {...archivedPhone, id:17, assetBook:9, name:"他账本归档"},
   {...account, id:21, assetBook:8, name:"样例普通隐藏", visible:false});
 s.events.push({...source, id:7015, kind:"opening", postings:[[15,2535],[18,-4280],[19,0]]},
-  {...source, id:7017, book:9, kind:"opening", postings:[[15,999900]]});
+  {...source, id:7017, book:9, kind:"opening", postings:[[15,999900]]},
+  {...source, id:7018, date:"2020-02-02", currency:"USD", kind:"transfer", missingTransferSide:"out",
+    gross:700, postings:[[18,700]], note:"归档前入账"},
+  {...source, id:7016, date:"2020-02-04", currency:"USD", kind:"transfer", missingTransferSide:"in",
+    gross:700, postings:[[18,-700]], note:"归档前转出", canEdit:true, canDelete:true, canRefund:true});
 s.settings.assetBooks = {...beforeMenuAssetBooks, 8: {...beforeMenuAssetBooks?.[8], archivedAccounts:[15,17,18,19],
   folders:{...beforeMenuAssetBooks?.[8]?.folders, 自定义归档组:[19]}, groups:["充值账户", "自定义归档组"]}};
 await settle();
 assert.ok(!application.all().some(e => e.props["aria-label"] === `${archivedPhone.name}详情`), "excluded archived accounts stay off the ordinary list");
+const archiveHomeSection = () => application.all().find(e => e.props.class === "asset-group-toggle");
+await click(e => e === archiveHomeSection());
+assert.equal(archiveHomeSection().props["aria-expanded"], false);
 window.scrollY = 165;
 await openAssetMenu();
 await assetMenuRows().find(e => assetRowLabel(e) === "分组管理").props.onClick();
@@ -1635,7 +1650,7 @@ const archiveGroups = () => archiveNodes().filter(e => e.type === "button" && e.
 assert.deepEqual(archiveGroups().map(assetRowLabel), ["充值账户", "自定义归档组"]);
 const memberList = button => archiveNodes().find(e => e.type === "ul" && e.props.id === button.props["aria-controls"]);
 assert.deepEqual(archiveGroups().map(button => memberList(button)?.children.filter(e => e.type === "li").length), [2, 1]);
-const archiveRow = name => archiveNodes().find(e => e.type === "button" && e.props["aria-haspopup"] === "dialog" && contents(e).includes(name));
+const archiveRow = name => archiveNodes().find(e => e.type === "button" && String(e.props.class).includes("asset-row-archive") && contents(e).includes(name));
 const archiveBalance = row => descendants(row).find(e => e.props.class === "asset-row-balance");
 const phoneArchiveRow = () => archiveRow(archivedPhone.name);
 assertAssetTitle(assetContentOf(phoneArchiveRow()), archivedPhone.name);
@@ -1666,45 +1681,141 @@ await archiveEye().props.onClick({detail:0});
 await openArchive();
 assert.deepEqual(archiveNodes().filter(e => e.props.class === "asset-row-balance").map(contents), ["••••", "••••", "••••"]);
 assert.ok(!archiveNodes().some(e => /25\.35|42\.80/.test([contents(e), e.props.title, e.props["aria-label"]].join("|"))), "masked values also stay off accessible labels");
+const archivedDetailSurface = () => archiveNodes().find(e => e.props.class === "archived-detail-surface");
+const archiveDetailNodes = () => descendants(archivedDetailSurface());
+const archiveDetailTitle = () => archiveDetailNodes().find(e => e.type === "h1");
+const archiveDetailBack = e => e.type === "button" && e.props["aria-label"] === "返回" && archiveDetailNodes().includes(e);
+const archivePosting = id => archiveDetailNodes().find(e => e.type === "button" && e.props["data-event-id"] === id);
+const openArchivePosting = async id => {
+  const row = archivePosting(id);
+  assert.ok(row);
+  row.props.onClick({currentTarget:row});
+  await settle();
+};
+const archiveBill = () => application.all().find(e => e.type === "dialog" && e.props["aria-label"] === "流水详情" && e.open);
+await clickAssetTarget(archiveBalance(archiveRow(archivedCard.name)));
+assert.equal(archiveDetailTitle()?.text, "账户详情", "clicking the archived balance opens account detail, not a restore prompt");
+assert.match(contents(archivedDetailSurface()), /••••/);
+assert.doesNotMatch(contents(archivedDetailSurface()), /42\.80|35\.80|7\.00/);
+await openArchivePosting(7016);
+assert.ok(archiveBill());
+assert.match(contents(archiveBill()), /••••/);
+assert.doesNotMatch(contents(archiveBill()), /42\.80|35\.80|7\.00/);
+history.back();
+await settle();
+await click(archiveDetailBack);
 await click(archiveBack);
 assert.equal(archiveEye().props["aria-label"], "显示金额");
 await archiveEye().props.onClick({detail:0});
 await openArchive();
 
+await click(e => e === archiveGroups()[1]);
 window.scrollY = 110;
 const archiveDialog = () => archiveNodes().find(e => e.type === "dialog" && e.open);
+const archiveMoreButton = () => archiveDetailNodes().find(e => textButton("更多")(e));
 const archiveActionButton = text => e => textButton(text)(e) && !!archiveDialog() && descendants(archiveDialog()).includes(e);
 await clickAssetTarget(archiveBalance(phoneArchiveRow()));
-assert.ok(archiveDialog(), "clicking a balance opens only that row's action dialog");
+assert.equal(contents(archiveDetailTitle()), "账户详情");
+assert.ok(document.activeElement === archiveDetailTitle());
+assert.ok(!archiveDialog());
+assert.match(contents(archivedDetailSurface()), /样例归档话费.*账户余额 \(CNY\).*25\.35000/);
+assert.ok(archiveDetailNodes().some(e => e.props["data-symbol"] === "话费"));
+const blockedArchiveControls = archiveDetailNodes().filter(e => e.type === "button" &&
+  (['记一笔', '调整余额'].includes(e.props['aria-label']) || textButton("充值")(e)));
+assert.equal(blockedArchiveControls.length, 3);
+for (const control of blockedArchiveControls) {
+  assert.equal(control.props.disabled, true);
+  await control.props.onClick({currentTarget:control}); // must be blocked even at the handler boundary
+}
+await settle();
+assert.ok(!application.all().some(e => e.props.id === "editor-title"));
+assert.equal(writes.length, beforeMenuWrites);
+await click(e => e === archiveMoreButton());
 assert.ok(topLayer.at(-1) === archiveDialog());
 assert.match(contents(archiveDialog()), /账户操作.*样例归档话费/);
 assert.ok(document.activeElement === find(archiveActionButton("取消")));
-assert.ok(!application.all().some(e => e.props.id === "editor-title" || e.props["aria-label"] === "调整余额"));
 assert.deepEqual(descendants(archiveDialog()).filter(e => e.type === "button").map(contents), ["取消", "恢复账户"]);
 await click(archiveActionButton("恢复账户"));
 assert.match(contents(archiveDialog()), /确认恢复账户/);
-assert.ok(document.activeElement === find(archiveActionButton("取消")));
 await click(archiveActionButton("取消"));
-assert.ok(!archiveDialog() && document.activeElement === phoneArchiveRow());
+assert.ok(!archiveDialog() && document.activeElement === archiveMoreButton());
+await click(archiveDetailBack);
+assert.ok(!archivedDetailSurface() && document.activeElement === phoneArchiveRow());
 assert.equal(window.scrollY, 110);
-await phoneArchiveRow().props.onClick({target:phoneArchiveRow(), currentTarget:phoneArchiveRow(), detail:0});
+assert.equal(archiveGroups()[1].props["aria-expanded"], false);
+for (const key of ["Enter", "Space"]) {
+  // Native buttons deliver one detail=0 click for either keyboard activation.
+  const row = phoneArchiveRow();
+  assert.equal(row.props.type, "button");
+  await row.props.onClick({target:row, currentTarget:row, detail:0});
+  await settle();
+  assert.equal(contents(archiveDetailTitle()), "账户详情", key);
+  assert.ok(!archiveDialog());
+  history.back();
+  await settle();
+  assert.ok(document.activeElement === phoneArchiveRow());
+}
+for (const target of [row => descendants(row).find(e => e.props["data-symbol"] === "话费"),
+  row => descendants(row).find(e => String(e.props.class).includes("asset-list-name")), row => row]) {
+  await clickAssetTarget(target(phoneArchiveRow()));
+  assert.equal(contents(archiveDetailTitle()), "账户详情");
+  history.back();
+  await settle();
+}
+
+// This account was hidden before being archived. Its own full history is reachable.
+await clickAssetTarget(archiveRow(archivedCard.name));
+assert.match(contents(archivedDetailSurface()), /样例归档饭卡.*账户余额 \(USD\).*-\$42\.80000/);
+const archivedMonths = () => archiveDetailNodes().filter(e => e.type === "details" && e.props.class === "account-period");
+assert.deepEqual(archivedMonths().map(e => e.props.open), [true,false]);
+assert.match(contents(archivedMonths()[0]), /2020年 02月.*2月1日 - 2月29日.*2 笔.*流出.*7\.00000.*流入.*7\.00000/);
+assert.match(contents(archivePosting(7016)), /02-04.*样例归档饭卡 → \[外部账户\].*归档前转出.*test.*余额 -\$42\.80000/);
+assert.match(contents(archivePosting(7018)), /\[外部账户\] → 样例归档饭卡.*归档前入账.*余额 -\$35\.80000/);
+archivedMonths()[1].props.onToggle({currentTarget:{open:true}});
+window.scrollY = 91;
+await openArchivePosting(7016);
+assert.ok(topLayer.at(-1) === archiveBill());
+assert.match(contents(archiveBill()), /流水详情 #7016.*归档前转出.*合成凭证/);
+assert.equal(descendants(archiveBill()).find(e => e.props["data-transfer-account"] === "in").text, "");
+assert.deepEqual(descendants(archiveBill()).filter(e => e.type === "button").map(contents), ["关闭"]);
+assert.ok(!descendants(archiveBill()).some(e => e.type === "input"));
+await click(e => archiveBill() && descendants(archiveBill()).includes(e) && textButton("关闭")(e));
+assert.ok(!archiveBill() && document.activeElement === archivePosting(7016));
+assert.deepEqual(archivedMonths().map(e => e.props.open), [true,true]);
+assert.equal(window.scrollY, 91);
+// State refresh may replace or remove the exact posting while it is open.
+await openArchivePosting(7018);
+const archivedInIndex = s.events.findIndex(e => e.id === 7018);
+const [archivedInBefore] = s.events.splice(archivedInIndex, 1);
 await settle();
-assert.ok(archiveDialog(), "native row button keyboard activation opens the same dialog");
+assert.ok(!archiveBill() && !archivePosting(7018));
+assert.equal(contents(archiveDetailTitle()), "账户详情");
+assert.match(contents(archivedDetailSurface()), /流水不存在或当前不可查看/);
+s.events.splice(archivedInIndex, 0, archivedInBefore);
+await settle();
+assert.equal(writes.length, beforeMenuWrites);
+await click(e => e === archiveMoreButton());
 const actionEscape = {key:"Escape", stopPropagation(){this.stopped = true;}, preventDefault(){this.prevented = true;}};
 archiveDialog().props.onKeydown(actionEscape);
 await settle();
 assert.ok(actionEscape.stopped && actionEscape.prevented);
-assert.ok(!archiveDialog() && document.activeElement === phoneArchiveRow());
-await clickAssetTarget(phoneArchiveRow());
+assert.ok(!archiveDialog() && document.activeElement === archiveMoreButton());
+await click(e => e === archiveMoreButton());
 await click(archiveActionButton("恢复账户"));
 history.back();
 await settle();
-assert.ok(archivePage() && !archiveDialog() && document.activeElement === phoneArchiveRow(), "Back dismisses the action, not the page");
+assert.ok(archivedDetailSurface() && !archiveDialog() && document.activeElement === archiveMoreButton());
 assert.equal(writes.length, beforeMenuWrites);
-
-await clickAssetTarget(archiveRow(archivedCard.name));
+await click(e => e === archiveMoreButton());
 await click(archiveActionButton("恢复账户"));
 const savedArchive = s.settings.assetBooks[8];
+// Acknowledge a request but leave the archive state intact: keep the same
+// idempotency key for a retry and do not report success until state readback.
+await click(archiveActionButton("确认恢复"));
+assert.match(contents(archiveDialog()), /尚未读回恢复结果/);
+assert.ok(archivedDetailSurface());
+assert.equal(writes.length, beforeMenuWrites + 1);
+const archiveRetryKey = writes.pop().key;
 let finishArchiveRestore;
 archiveRestoreResponse = ({ data }) => new Promise(resolve => {
   finishArchiveRestore = () => {
@@ -1722,6 +1833,7 @@ try {
   const {action, data, key} = writes.at(-1);
   assert.equal(action, "assetPreferences");
   assert.ok(key);
+  assert.equal(key, archiveRetryKey);
   assert.deepEqual(data, {book:8, owner:7, changes:{organize:{operation:"restore", account:18}}});
   finishArchiveRestore();
   await accepted;
@@ -1737,6 +1849,8 @@ try {
 await click(archiveBack);
 assert.equal(window.scrollY, 165);
 assert.ok(document.activeElement === assetMenuTrigger());
+assert.equal(archiveHomeSection().props["aria-expanded"], false);
+await click(e => e === archiveHomeSection());
 
 const hiddenMenuEye = archiveEye();
 hiddenMenuEye.props.onKeydown({key:"Enter", shiftKey:true, preventDefault(){}});
@@ -1745,6 +1859,11 @@ const hiddenFromMenu = find(e => e.type === "dialog" && e.props["aria-labelledby
 assert.equal(hiddenFromMenu.open, true);
 assert.match(contents(hiddenFromMenu), /样例普通隐藏/);
 assert.match(contents(hiddenFromMenu), /样例归档饭卡/, "a restored hidden account returns to its prior list");
+await clickAssetTarget(descendants(hiddenFromMenu).find(e => e.props["aria-label"] === `${archivedCard.name}详情`));
+assert.ok(descendants(hiddenFromMenu).some(e => e.props["aria-label"] === "记一笔" && e.props.disabled === false));
+assert.ok(descendants(hiddenFromMenu).some(e => textButton("充值")(e) && e.props.disabled === false));
+history.back();
+await settle();
 assert.doesNotMatch(contents(hiddenFromMenu), /样例归档话费|样例归档钱包|他账本归档/);
 history.back();
 await settle();
@@ -1765,6 +1884,19 @@ await settle();
 await click(e => textButton("归档")(e) && e.parent?.props.class === "popover");
 assert.ok(archivePage() && !application.all().some(e => e.props.class === "ipad-rail"));
 assert.equal(contents(archiveBalance(phoneArchiveRow())), "¥25.35000");
+await clickAssetTarget(phoneArchiveRow());
+assert.equal(contents(archiveDetailTitle()), "账户详情", "wide route opens the same archive detail");
+await click(archiveDetailBack);
+assert.ok(document.activeElement === phoneArchiveRow());
+// If refreshed preferences no longer contain this archive, return to its list.
+await clickAssetTarget(phoneArchiveRow());
+const archiveBeforeRemoval = savedArchive.archivedAccounts;
+savedArchive.archivedAccounts = archiveBeforeRemoval.filter(id => id !== archivedPhone.id);
+await settle();
+assert.ok(!archivedDetailSurface() && !phoneArchiveRow());
+assert.ok(document.activeElement === archiveTitle());
+savedArchive.archivedAccounts = archiveBeforeRemoval;
+await settle();
 await click(archiveBack);
 assert.ok(document.activeElement === tabletMore());
 assert.ok(application.all().some(e => e.props.class === "ipad-rail"));
@@ -1777,10 +1909,53 @@ await openArchive();
 assert.match(contents(archivePage()), /暂无归档账户/);
 assert.equal(archiveGroups().length, 0);
 await click(archiveBack);
+const archiveTypeIndex = s.accounts.length;
+const archiveTypeEvents = s.events.length;
+s.accounts.push({...account, id:7100, name:"合成归档信用卡", kind:"信贷", subtype:"信用卡"},
+  {...account, id:7101, name:"合成归档贷款", kind:"借入", subtype:"贷款"});
+s.events.push({...source, id:7100, kind:"opening", postings:[[7100,-2500]]},
+  {...source, id:7101, kind:"opening", postings:[[7101,-3700]]});
+savedArchive.archivedAccounts = [15,17,19,7100,7101];
+await openArchive();
+await clickAssetTarget(archiveRow("合成归档信用卡"));
+assert.match(contents(archivedDetailSurface()), /合成归档信用卡.*账户余额 \(CNY\).*-¥25\.00000.*当期账单/);
+assert.ok(archivePosting(7100));
+assert.ok(archiveMoreButton());
+await click(archiveDetailBack);
+await clickAssetTarget(archiveRow("合成归档贷款"));
+assert.match(contents(archivedDetailSurface()), /合成归档贷款.*账户余额 \(CNY\).*-¥37\.00000.*剩余未还/);
+assert.ok(archivePosting(7101));
+const archivedPlan = archiveDetailNodes().find(e => e.props["aria-label"] === "查看贷款计划");
+assert.ok(archivedPlan);
+archivedPlan.props.onClick({currentTarget:archivedPlan});
+await settle();
+assert.equal(contents(archiveDetailTitle()), "贷款计划");
+assert.ok(!archiveDetailNodes().some(e => e.props["aria-label"] === "编辑贷款设置"));
+await click(archiveDetailBack);
+assert.ok(document.activeElement?.props["aria-label"] === "查看贷款计划");
+await click(archiveDetailBack);
+await click(archiveBack);
+s.accounts.splice(archiveTypeIndex);
+s.events.splice(archiveTypeEvents);
+savedArchive.archivedAccounts = [15, 17, 19];
+await openArchive();
+await clickAssetTarget(phoneArchiveRow());
+const archiveBeforeSwitch = history.state;
+book.value = 9;
+await settle();
+assert.ok(!archivePage() && !archiveBill());
+book.value = 8;
+await settle();
+// Old history in the original book must not resurrect a previous detail.
+windowEvents.dispatchEvent(new PopStateEvent(archiveBeforeSwitch));
+await settle();
+assert.ok(!archivePage() && !archiveBill());
+history.go(-2);
+await settle();
 assert.equal(writes.length, beforeMenuWrites);
 console.log("Asset archive: isolated phone/tablet page, native balances/mask, group collapse, focus/history, one restore and hidden-list separation passed.");
 s.accounts.splice(menuFixtureIndex, 5);
-s.events.splice(menuEventIndex, 2);
+s.events.splice(menuEventIndex, 4);
 s.settings.assetBooks = beforeMenuAssetBooks;
 window.innerWidth = 400;
 window.innerHeight = 800;

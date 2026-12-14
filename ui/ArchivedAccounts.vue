@@ -15,10 +15,11 @@ const props = defineProps<{
   groupFor: (account: Row) => string;
   balance: (account: Row) => string;
   money: (amount: number, currency: string) => string;
+  selected?: number;
   action?: number;
   restore: (account: number, key: string) => Promise<unknown>;
 }>();
-const emit = defineEmits<{back: []; open: [id: number]; dismiss: []}>();
+const emit = defineEmits<{back: []; open: [id: number, trigger: EventTarget | null]; dismiss: []}>();
 const id = useId();
 const title = ref<HTMLElement>();
 const dialog = ref<HTMLDialogElement>();
@@ -47,13 +48,11 @@ const action = shallowRef<Action>();
 const confirming = ref(false);
 const busy = ref(false);
 const failure = ref("");
-let origin: { id: number; element: HTMLElement | null; scroll: number } | undefined;
 function open(account: Row, trigger: EventTarget | null) {
-  if (busy.value || props.action !== undefined) return;
-  origin = {id:account.id, element:trigger instanceof HTMLElement ? trigger : null, scroll:window.scrollY};
-  origin.element?.focus({preventScroll:true});
-  emit("open", account.id);
+  if (!busy.value && props.selected === undefined) emit("open", account.id, trigger);
 }
+function focusTitle() { title.value?.focus({preventScroll:true}); }
+defineExpose({ focusTitle });
 function dismiss() {
   if (!busy.value) emit("dismiss");
 }
@@ -70,16 +69,8 @@ watch([() => props.action, dialog], async ([accountId, panel]) => {
   confirming.value = false;
   failure.value = "";
   if (!account) {
-    const wasOpen = panel.open;
-    if (wasOpen) panel.close();
+    if (panel.open) panel.close();
     action.value = undefined;
-    const previous = origin;
-    origin = undefined;
-    if (previous) {
-      window.scrollTo(0, previous.scroll);
-      const stillArchived = props.accounts.some(row => row.id === previous.id);
-      (stillArchived && previous.element?.isConnected ? previous.element : title.value)?.focus({preventScroll:true});
-    } else if (wasOpen) title.value?.focus({preventScroll:true});
     return;
   }
   const current = {id:account.id, name:account.name};
@@ -103,49 +94,53 @@ async function confirmRestore() {
   try {
     // Retain the same idempotency key if the write succeeds but its readback fails.
     await props.restore(current.id, current.key ??= randomUUID());
-    if (action.value === current) emit("dismiss");
   } catch (error) {
     if (action.value === current) failure.value = String(error);
   } finally {
     busy.value = false;
   }
 }
-onMounted(() => title.value?.focus({preventScroll:true}));
+onMounted(() => { if (props.selected === undefined) focusTitle(); });
 onBeforeUnmount(() => { if (dialog.value?.open) dialog.value.close(); });
 </script>
 
 <template>
-  <main class="archived-accounts-page" :aria-labelledby="`${id}-title`">
-    <header class="archived-accounts-bar">
-      <div class="archived-accounts-inset">
-        <button class="archived-accounts-back" type="button" :aria-label="t('返回')" @click="emit('back')">
-          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor"
-            stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
-            <path d="M19 12H5m6-6-6 6 6 6" />
-          </svg>
-        </button>
-        <h1 :id="`${id}-title`" ref="title" tabindex="-1">{{ t('已归档账户') }}</h1>
-      </div>
-    </header>
-    <div class="archived-accounts-inset archived-accounts-body">
-      <p v-if="!sections.length" class="archived-accounts-empty">暂无归档账户</p>
-      <section v-for="({name, members}, index) in sections" :key="name" class="archived-accounts-group">
-        <h2>
-          <button type="button" class="archived-group-toggle" :aria-expanded="!collapsed.has(name)"
-            :aria-controls="`${id}-group-${index}`" @click="toggle(name)">
-            <span>{{ name }}</span><Icon name="down" :size="14" />
+  <main class="archived-accounts-page" :aria-labelledby="selected === undefined ? `${id}-title` : `${id}-detail`">
+    <div v-show="selected === undefined">
+      <header class="archived-accounts-bar">
+        <div class="archived-accounts-inset">
+          <button class="archived-accounts-back" type="button" :aria-label="t('返回')" @click="emit('back')">
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+              stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
+              <path d="M19 12H5m6-6-6 6 6 6" />
+            </svg>
           </button>
-        </h2>
-        <ul :id="`${id}-group-${index}`" class="archived-account-list" :hidden="collapsed.has(name)" role="list">
-          <li v-for="account in members" :key="account.id">
-            <AssetRowContent layout="archive" :members="[account]" :type-for="accountType" @open="open(account, $event)">
-              <template #figures>
-                <AssetRowAmounts :balance="balance(account)" :currency="account.currency" :money="money" />
-              </template>
-            </AssetRowContent>
-          </li>
-        </ul>
-      </section>
+          <h1 :id="`${id}-title`" ref="title" tabindex="-1">{{ t('已归档账户') }}</h1>
+        </div>
+      </header>
+      <div class="archived-accounts-inset archived-accounts-body">
+        <p v-if="!sections.length" class="archived-accounts-empty">暂无归档账户</p>
+        <section v-for="({name, members}, index) in sections" :key="name" class="archived-accounts-group">
+          <h2>
+            <button type="button" class="archived-group-toggle" :aria-expanded="!collapsed.has(name)"
+              :aria-controls="`${id}-group-${index}`" @click="toggle(name)">
+              <span>{{ name }}</span><Icon name="down" :size="14" />
+            </button>
+          </h2>
+          <ul :id="`${id}-group-${index}`" class="archived-account-list" :hidden="collapsed.has(name)" role="list">
+            <li v-for="account in members" :key="account.id">
+              <AssetRowContent layout="archive" :members="[account]" :type-for="accountType" @open="open(account, $event)">
+                <template #figures>
+                  <AssetRowAmounts :balance="balance(account)" :currency="account.currency" :money="money" />
+                </template>
+              </AssetRowContent>
+            </li>
+          </ul>
+        </section>
+      </div>
+    </div>
+    <div v-if="selected !== undefined" class="archived-detail-surface">
+      <slot name="detail" :title-id="`${id}-detail`" />
     </div>
     <dialog ref="dialog" class="archived-account-action" :aria-labelledby="`${id}-action-title`"
       :aria-describedby="action ? `${id}-action-account` : undefined" :aria-busy="busy"
@@ -179,6 +174,8 @@ onBeforeUnmount(() => { if (dialog.value?.open) dialog.value.close(); });
   /* Match both sides of the title in landscape safe areas. */
   padding-inline: max(16px, env(safe-area-inset-left), env(safe-area-inset-right));
 }
+.archived-detail-surface { width: min(100%, 720px); margin-inline: auto; }
+.archived-detail-surface :deep(.account-detail-more) { margin-inline-start: auto; min-height: 44px; }
 .archived-accounts-bar {
   position: sticky;
   top: 0;

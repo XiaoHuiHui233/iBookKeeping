@@ -279,18 +279,20 @@ async function saveArchive() {
   } catch (e) { error.value = String(e); }
   finally { archiveBusy.value = false; }
 }
-function accountReceiptVisible(account: Row, event: Row) {
+function accountReceiptVisible(account: Row, event: Row, archived = false) {
+  // An explicitly opened archive exposes its complete current-book history.
+  if (archived) return true;
   // Opening a hidden account explicitly shows its own postings, not other ledger lists.
   return (account.visible === false || billVisible(event)) && receiptTypeVisible(event);
 }
-function accountFlows(account: Row) {
+function accountFlows(account: Row, archived = false) {
   let balance = account.balance;
   const groups: Record<string, {event: Row, delta: number, balance: number}[]> = {};
   const events = s.events.filter(e => e.book===book.value && e.postings.some(([id]: number[]) => id === account.id))
     .sort((a,b) => b.date.localeCompare(a.date) || (b.time || "00:00").localeCompare(a.time || "00:00") || b.id-a.id);
   for (const event of events) {
     const delta = event.postings.reduce((sum: number, [id, amount]: number[]) => sum + (id === account.id ? amount : 0), 0);
-    if (accountReceiptVisible(account, event))
+    if (accountReceiptVisible(account, event, archived))
       (groups[bounds(event.date,"按月查看",timePrefs.value)[0].slice(0,7)] ||= []).push({event,delta,balance});
     balance -= delta;
   }
@@ -451,6 +453,7 @@ function draftFor(row:Row){
   return copyDraft(row,book.value,bookAccounts(book.value,true),personal.value);
 }
 function copyDetail(){
+  if (archiveTransactionReadOnly.value) return;
   dismissTransactionDetail(row => {
     const draft = draftFor(row);
     if (draft) open("entry", draft);
@@ -458,6 +461,7 @@ function copyDetail(){
 }
 function rowAction(action: "refund" | "correct" | "deleteEntry", row: Row) {
   if (accountTransaction.value && detail.value === row) {
+    if (archiveTransactionReadOnly.value) return;
     dismissTransactionDetail(current => rowAction(action, current));
     return;
   }
@@ -1217,6 +1221,7 @@ function openSelectedAssetEntry(kind: AssetEntryKind) {
   open("entry", assetEntrySeed(account, kind));
 }
 type PhoneAssetOverlay = "menu" | "groups" | "archive";
+type ArchiveLayer = { view: "archive"; scope: string; epoch: string; account?: number; restore?: boolean };
 const phoneAssetOverlay = ref<PhoneAssetOverlay | "">("");
 // The archive is a standalone destination from both the phone and wide menus.
 const archiveAllowed = computed(() => route.value === "assets" && !!hiddenScope.value);
@@ -1226,7 +1231,13 @@ const phoneAssetMenuTrigger = ref<HTMLButtonElement>();
 const wideAssetMenuTrigger = ref<HTMLButtonElement>();
 const phoneAssetMenuFirst = ref<HTMLButtonElement>();
 const assetPanelTitle = ref<HTMLElement>();
+const archiveListView = ref<InstanceType<typeof ArchivedAccounts>>();
+const archiveDetail = ref<InstanceType<typeof AssetAccountDetail>>();
+const archiveMore = ref<HTMLButtonElement>();
+const archiveDetailId = ref<number>();
 const archiveActionId = ref<number>();
+let archiveListOrigin: {id: number; trigger?: HTMLElement; scroll: number} | undefined;
+let archiveScopeEpoch = randomUUID();
 let phoneAssetOverlayReturning = false;
 let phoneAssetPanelScroll: number | undefined;
 
@@ -1234,7 +1245,7 @@ function showAssetPanel(panel: "groups" | "archive") {
   if (panel === "archive") {
     if (!archiveAllowed.value) return;
     menu.value = false;
-    history.pushState({ ...history.state, assetHomeOverlay: { scope: hiddenScope.value, view: "archive" } }, "");
+    history.pushState({ ...history.state, assetHomeOverlay: { scope: hiddenScope.value, view: "archive", epoch: archiveScopeEpoch } }, "");
     void renderPhoneAssetOverlay("archive");
   } else {
     assetPanel.value = panel;
@@ -1249,7 +1260,10 @@ async function renderPhoneAssetOverlay(view: PhoneAssetOverlay | "", restoreFocu
   else phoneAssetPanelScroll = undefined;
   phoneAssetOverlay.value = view;
   assetPanel.value = view === "menu" ? "" : view;
-  if (view !== "archive") archiveActionId.value = undefined;
+  if (view !== "archive") {
+    archiveActionId.value = archiveDetailId.value = undefined;
+    archiveListOrigin = undefined;
+  }
   if (!restoreFocus) return;
   await nextTick();
   if (phoneAssetOverlay.value !== view || !archiveAllowed.value) return;
@@ -1273,7 +1287,7 @@ function openPhoneAssetMenu() {
 function choosePhoneAssetPanel(view: "groups" | "archive") {
   if (!phoneAssetMenuAllowed.value || phoneAssetOverlay.value !== "menu" || phoneAssetOverlayReturning) return;
   // Back from the destination returns to the page, not the transient menu.
-  history.replaceState({ ...history.state, assetHomeOverlay: { scope: hiddenScope.value, view } }, "");
+  history.replaceState({ ...history.state, assetHomeOverlay: { scope: hiddenScope.value, view, epoch: archiveScopeEpoch } }, "");
   void renderPhoneAssetOverlay(view);
 }
 function dismissPhoneAssetOverlay() {
@@ -1283,30 +1297,92 @@ function dismissPhoneAssetOverlay() {
     history.back();
   } else void renderPhoneAssetOverlay("");
 }
-function openArchiveAction(account: number) {
+function currentArchiveLayer(): ArchiveLayer | undefined {
   const state = history.state?.assetHomeOverlay;
-  if (!archiveAllowed.value || state?.scope !== hiddenScope.value || state.view !== "archive" ||
-      phoneAssetOverlayReturning || archiveActionId.value !== undefined || !isArchivedAccount(account)) return;
-  const next = { ...history.state, assetHomeOverlay: { ...state, account } };
-  if (state.account == null) history.pushState(next, "");
-  else history.replaceState(next, "");
-  archiveActionId.value = account;
+  if (archiveAllowed.value && phoneAssetOverlay.value === "archive" && state?.scope === hiddenScope.value &&
+      state.view === "archive" && state.epoch === archiveScopeEpoch) return state;
+}
+async function renderArchiveDetail(id: number | undefined, action = false) {
+  const previous = archiveDetailId.value;
+  const closingAction = archiveActionId.value !== undefined && !action;
+  archiveDetailId.value = id;
+  archiveActionId.value = action ? id : undefined;
+  if (id === previous && !closingAction) return;
+  await nextTick();
+  if (phoneAssetOverlay.value !== "archive" || archiveDetailId.value !== id || archiveActionId.value !== undefined) return;
+  if (id !== undefined) {
+    if (id !== previous) window.scrollTo(0, 0);
+    if (closingAction) archiveMore.value?.focus({preventScroll:true});
+    else archiveDetail.value?.focusTitle();
+  } else {
+    const origin = archiveListOrigin;
+    archiveListOrigin = undefined;
+    if (origin) window.scrollTo(0, origin.scroll);
+    if (origin && isArchivedAccount(origin.id) && origin.trigger?.isConnected) origin.trigger.focus({preventScroll:true});
+    else archiveListView.value?.focusTitle();
+  }
+}
+function openArchivedDetail(account: number, trigger: EventTarget | null) {
+  const state = currentArchiveLayer();
+  if (!state || state.account !== undefined || phoneAssetOverlayReturning || !isArchivedAccount(account)) return;
+  archiveListOrigin = {id:account, scroll:window.scrollY, trigger:trigger instanceof HTMLElement ? trigger : undefined};
+  history.pushState({...history.state, assetHomeOverlay:{...state, account}}, "");
+  void renderArchiveDetail(account);
+}
+function openArchiveAction() {
+  const state = currentArchiveLayer();
+  const account = archiveAccount.value?.id;
+  if (!state || account === undefined || state.account !== account || state.restore || phoneAssetOverlayReturning || detail.value) return;
+  history.pushState({...history.state, assetHomeOverlay:{...state, restore:true}}, "");
+  void renderArchiveDetail(account, true);
 }
 function dismissArchiveAction() {
   if (archiveActionId.value === undefined || phoneAssetOverlayReturning) return;
-  const state = history.state?.assetHomeOverlay;
-  if (state?.scope === hiddenScope.value && state.view === "archive" && state.account === archiveActionId.value) {
+  const state = currentArchiveLayer();
+  if (state?.restore && state.account === archiveActionId.value) {
     phoneAssetOverlayReturning = true;
     history.back();
-  } else archiveActionId.value = undefined;
+  } else void renderArchiveDetail(archiveDetailId.value);
+}
+function dismissArchivedDetail() {
+  if (archiveDetailId.value === undefined || phoneAssetOverlayReturning) return;
+  const state = currentArchiveLayer();
+  if (state && state.account === archiveDetailId.value) {
+    // Restore or invalidation can happen with a nested modal or loan plan open.
+    const layers = archiveLayerDepth(state, history.state);
+    phoneAssetOverlayReturning = true;
+    if (layers === 1) history.back();
+    else history.go(-layers);
+  } else void renderArchiveDetail(undefined);
+}
+function archiveLayerDepth(layer: ArchiveLayer, state: {assetLoanPlan?: string; accountTransaction?: string}) {
+  return 1 + Number(!!layer.restore) + Number(!!state.assetLoanPlan) + Number(!!state.accountTransaction);
 }
 function syncPhoneAssetOverlayHistory(event: PopStateEvent) {
   const here = archiveAllowed.value && location.hash === "#assets";
   const state = event.state?.assetHomeOverlay;
   phoneAssetOverlayReturning = false;
   if (here && state?.scope === hiddenScope.value &&
-      (state.view === "archive" || phoneAssetMenuAllowed.value && ["menu", "groups"].includes(state.view))) {
-    archiveActionId.value = state.view === "archive" && isArchivedAccount(state.account) ? state.account : undefined;
+      (state.view === "archive" ? state.epoch === archiveScopeEpoch : phoneAssetMenuAllowed.value && ["menu", "groups"].includes(state.view))) {
+    if (state.view === "archive") {
+      const id: number | undefined = state.account;
+      if (id !== undefined && !isArchivedAccount(id)) {
+        // Forward after a restore cannot reopen the former detail or strand the list
+        // on a history entry that still points to an account that is no longer archived.
+        phoneAssetOverlayReturning = true;
+        history.go(-archiveLayerDepth(state, event.state));
+        return true;
+      }
+      if (event.state.accountTransaction && event.state.accountTransaction !== accountTransaction.value?.key) {
+        // Account transaction dialogs are scoped to their live read-only origin.
+        phoneAssetOverlayReturning = true;
+        history.back();
+        return true;
+      }
+      if (id !== undefined && archiveDetailId.value === undefined)
+        archiveListOrigin = {id, scroll:window.scrollY};
+      void renderArchiveDetail(id, id !== undefined && !!state.restore);
+    }
     void renderPhoneAssetOverlay(state.view);
     return true;
   }
@@ -1315,6 +1391,7 @@ function syncPhoneAssetOverlayHistory(event: PopStateEvent) {
   return here;
 }
 watch([phoneAssetMenuAllowed, archiveAllowed, hiddenScope], ([mobile, archive, scope], [,,previousScope]) => {
+  if (scope !== previousScope) archiveScopeEpoch = randomUUID();
   if (!phoneAssetOverlay.value) return;
   if (scope === previousScope && (phoneAssetOverlay.value === "archive" ? archive : mobile)) return;
   phoneAssetOverlayReturning = false;
@@ -1329,6 +1406,7 @@ const folderDialog = ref<HTMLDialogElement>();
 const organizing = ref(false);
 const fundsSection = "资金账户";
 const wideFundsCollapsed = ref(false);
+const mobileAssetCollapsed = ref(new Set<string>());
 const wideAssetCurrencyPrompt = ref<number>();
 function selectWideAsset(account: Row) {
   wideAssetCurrencyPrompt.value = undefined;
@@ -1340,6 +1418,7 @@ watch([assetHomeRoute, book, profileId], () => {
   folderDialog.value?.close();
   folderName.value = "";
   wideFundsCollapsed.value = false;
+  mobileAssetCollapsed.value = new Set();
   wideAssetCurrencyPrompt.value = undefined;
 });
 const archivedIds = computed(() => new Set<number>(prefs.value.archivedAccounts ?? []));
@@ -1644,6 +1723,11 @@ const assetValuationText = computed(() => accounts.value.some(a => a.currency !=
   : "");
 const archivedAccounts = computed(() => accounts.value.filter(a => archivedIds.value.has(a.id)));
 const archivedGroups = computed(() => orderedGroupNames(archivedAccounts.value));
+const currentArchiveScope = computed(() => archiveAllowed.value && phoneAssetOverlay.value === "archive");
+const archiveAccount = computed(() => currentArchiveScope.value ? archivedAccounts.value.find(a => a.id === archiveDetailId.value) : undefined);
+watch(archiveAccount, account => {
+  if (!account && currentArchiveScope.value) dismissArchivedDetail();
+});
 function isArchivedAccount(id: unknown) {
   return archivedAccounts.value.some(account => account.id === id);
 }
@@ -1980,10 +2064,11 @@ document.addEventListener("click", event => {
 window.addEventListener("resize", () => { if (menu.value) dismissMenu(); });
 const detailDialog = ref<HTMLDialogElement>();
 type AccountTransactionOrigin = {
-  key: string; id: number; account: number; scope: string; path: string;
-  inHidden: boolean; trigger: HTMLElement; returning?: boolean; after?: (row: Row) => void;
+  key: string; id: number; account: number; scope: string; path: string; scroll?: number;
+  view: "asset" | "hidden" | "archive"; trigger: HTMLElement; returning?: boolean; after?: (row: Row) => void;
 };
 const accountTransaction = shallowRef<AccountTransactionOrigin>();
+const archiveTransactionReadOnly = computed(() => accountTransaction.value?.view === "archive");
 const accountTransactionError = ref("");
 const transactionUnavailable = "流水不存在或当前不可查看";
 function currentBookTransaction(id: number) {
@@ -1996,35 +2081,39 @@ function openReimbursementTransaction(id: number) {
   detail.value = event;
 }
 function markDetailClaim() {
+  if (archiveTransactionReadOnly.value) return;
   dismissTransactionDetail(row => {
     if (row.kind === "expense" && s.settings.claims && !s.claims.some(c => c.event === row.id))
       void act("claim", {event:row.id, owner:profileId.value});
   });
 }
 function sameAccountTransactionOrigin(origin: AccountTransactionOrigin) {
-  return origin.scope === hiddenScope.value && origin.path === route.value && (origin.inHidden
-    ? hiddenAccount.value?.id === origin.account && !!hiddenAssetsDialog.value?.open
-    : !hiddenAssetsOpen.value && (loanPage.value?.panel === "detail"
-      ? loanPage.value.accountId === origin.account : selectedAccount.value?.id === origin.account));
+  if (origin.scope !== hiddenScope.value || origin.path !== route.value) return false;
+  if (origin.view === "archive") return archiveAccount.value?.id === origin.account;
+  if (origin.view === "hidden") return hiddenAccount.value?.id === origin.account && !!hiddenAssetsDialog.value?.open;
+  return !currentArchiveScope.value && !hiddenAssetsOpen.value && (loanPage.value?.panel === "detail"
+    ? loanPage.value.accountId === origin.account : selectedAccount.value?.id === origin.account);
 }
-function accountTransactionEvent(id: number, accountId: number) {
+function accountTransactionEvent(id: number, accountId: number, view: AccountTransactionOrigin["view"] = "asset") {
   const event = currentBookTransaction(id);
   const account = accounts.value.find(a => a.id === accountId);
   if (!account || !event) return;
-  if (event.postings.some(([id]: number[]) => id === accountId) && accountReceiptVisible(account, event)) return event;
+  const archived = view === "archive" && archiveAccount.value?.id === accountId;
+  if (event.postings.some(([id]: number[]) => id === accountId) && accountReceiptVisible(account, event, archived)) return event;
   // A separate expense is reachable from this loan only through an exact,
   // server-validated binding and a visible principal posting in this scope.
   const payment = assetLoanView(account)?.plan?.payments.find(p => p.interestEvent === id);
-  if (payment && receiptTypeVisible(event)) {
+  if (payment && (archived || receiptTypeVisible(event))) {
     const principal = currentBookTransaction(payment.principalEvent);
-    if (principal && principal.postings.some(([id]: number[]) => id === accountId) && accountReceiptVisible(account, principal)) return event;
+    if (principal && principal.postings.some(([id]: number[]) => id === accountId) && accountReceiptVisible(account, principal, archived)) return event;
   }
 }
-function openAccountTransaction(id: number, trigger: HTMLButtonElement, account?: number, inHidden = false) {
+function openAccountTransaction(id: number, trigger: HTMLButtonElement, account?: number, view: AccountTransactionOrigin["view"] = "asset") {
   if (account === undefined || detail.value || accountTransaction.value || balanceAdjustment.value || editor.value || assetAction.value || assetActionBusy.value || hiddenAssetsReturning || !hiddenScope.value) return;
-  const origin = {key:randomUUID(), id, account, trigger, inHidden, scope:hiddenScope.value, path:route.value};
+  const origin = {key:randomUUID(), id, account, trigger, view, scope:hiddenScope.value, path:route.value,
+    scroll:view === "archive" ? window.scrollY : undefined};
   if (!sameAccountTransactionOrigin(origin)) return;
-  const event = accountTransactionEvent(id, account);
+  const event = accountTransactionEvent(id, account, view);
   accountTransactionError.value = event ? "" : transactionUnavailable;
   if (!event) return;
   trigger.focus({preventScroll:true});
@@ -2032,10 +2121,10 @@ function openAccountTransaction(id: number, trigger: HTMLButtonElement, account?
   accountTransaction.value = origin;
   detail.value = event;
 }
-watch([route, hiddenScope, accountId, hiddenAssetId], () => { accountTransactionError.value = ""; });
+watch([route, hiddenScope, accountId, hiddenAssetId, archiveDetailId], () => { accountTransactionError.value = ""; });
 watch(() => {
   const origin = accountTransaction.value;
-  return origin && sameAccountTransactionOrigin(origin) && accountTransactionEvent(origin.id, origin.account);
+  return origin && sameAccountTransactionOrigin(origin) && accountTransactionEvent(origin.id, origin.account, origin.view);
 }, event => {
   if (!accountTransaction.value) return;
   // A refresh may remove the posting or update its permitted actions.
@@ -2063,12 +2152,13 @@ function finishTransactionDetail(restore = true) {
   if (!origin || !restore) return;
   void nextTick(() => {
     if (!sameAccountTransactionOrigin(origin) || detail.value || editor.value) return;
+    if (origin.scroll !== undefined) window.scrollTo(0, origin.scroll);
     if (origin.trigger.isConnected) origin.trigger.focus({preventScroll:true});
-    else (origin.inHidden ? hiddenAssetDetail.value : assetDetail.value)?.focusTitle();
-    const current = origin.after && accountTransactionEvent(origin.id, origin.account);
+    else (origin.view === "archive" ? archiveDetail.value : origin.view === "hidden" ? hiddenAssetDetail.value : assetDetail.value)?.focusTitle();
+    const current = origin.after && accountTransactionEvent(origin.id, origin.account, origin.view);
     if (current) origin.after?.(current);
     const dialog = hiddenAssetsDialog.value;
-    if (origin.inHidden && editor.value && dialog?.open) suspendHiddenAssets(dialog, editorGeneration.value, origin.trigger);
+    if (origin.view === "hidden" && editor.value && dialog?.open) suspendHiddenAssets(dialog, editorGeneration.value, origin.trigger);
   });
 }
 function dismissTransactionDetail(after?: (row: Row) => void) {
@@ -2089,9 +2179,10 @@ function dismissTransactionDetail(after?: (row: Row) => void) {
 function syncAccountTransactionHistory(event: PopStateEvent) {
   const origin = accountTransaction.value;
   if (!origin || event.state?.accountTransaction === origin.key) return false;
-  const sameLayer = origin.path === routeFromHash() && sameAccountTransactionOrigin(origin) && (origin.inHidden
+  const sameLayer = origin.path === routeFromHash() && sameAccountTransactionOrigin(origin) && (origin.view === "hidden"
     ? event.state?.assetHiddenList === origin.scope && event.state?.hiddenAssetId === origin.account
-    : !event.state?.assetHiddenList);
+    : origin.view === "archive" ? event.state?.assetHomeOverlay?.account === origin.account
+    : !event.state?.assetHiddenList && !event.state?.assetHomeOverlay);
   finishTransactionDetail(sameLayer);
   return sameLayer;
 }
@@ -2122,7 +2213,9 @@ function back() {
   if (editor.value) closeEditor();
   else if (detail.value) dismissTransactionDetail();
   else if (archiveActionId.value !== undefined) dismissArchiveAction();
-  else if (phoneAssetOverlay.value) dismissPhoneAssetOverlay();
+  else if (archiveDetailId.value !== undefined) {
+    if (!archiveDetail.value?.closePlan()) dismissArchivedDetail();
+  } else if (phoneAssetOverlay.value) dismissPhoneAssetOverlay();
   else if (menu.value) menu.value = false;
   else if (!loanPage.value && phoneAssetDetail.value) backFromPhoneAssetDetail();
   else if (!rootTab.value) {
@@ -2266,9 +2359,23 @@ window.addEventListener("keydown", (e) => {
   <TagManagement v-else-if="route === 'taxonomy'" :key="profileId + '/' + book" :owner="profileId" :book="book" @back="back" />
   <PersonalProfile v-else-if="route === 'profile' || route === 'password'" :key="route + profileId" :focus-password="focusProfilePassword" :display-name="displayName" @rename="rename" :owner="profileId" :avatar-url="avatarUrl" @avatar="setAvatar" @back="back" @logout="user = ''; detail = undefined; editor = ''; nav('books')" />
   <ArchivedAccounts v-else-if="assetHomeRoute && assetPanel === 'archive'" :key="hiddenScope"
+    ref="archiveListView"
     :accounts="archivedAccounts" :groups="archivedGroups" :group-for="groupFor"
-    :balance="archivedAssetBalance" :money="assetMoney" :action="archiveActionId" :restore="restoreArchivedAccount"
-    @open="openArchiveAction" @dismiss="dismissArchiveAction" @back="back" />
+    :balance="archivedAssetBalance" :money="assetMoney" :selected="archiveAccount?.id" :action="archiveActionId" :restore="restoreArchivedAccount"
+    @open="openArchivedDetail" @dismiss="dismissArchiveAction" @back="back">
+    <template #detail="{titleId}">
+      <AssetAccountDetail v-if="archiveAccount" :key="archiveAccount.id" ref="archiveDetail" :account="archiveAccount"
+        :flows="accountFlows(archiveAccount, true)" :credit="credit[archiveAccount.id]" :display="display"
+        :show-signs="personal.showSigns" :masked="hidden" :title-id="titleId" archived mobile
+        :transaction-error="accountTransactionError" :lookup-transaction="(id, account) => accountTransactionEvent(id, account, 'archive')"
+        @back="back" @transaction="(id, trigger) => openAccountTransaction(id, trigger, archiveAccount?.id, 'archive')">
+        <template #more>
+          <button ref="archiveMore" type="button" class="account-detail-more" aria-haspopup="dialog"
+            :aria-expanded="archiveActionId !== undefined" @click="openArchiveAction">更多</button>
+        </template>
+      </AssetAccountDetail>
+    </template>
+  </ArchivedAccounts>
   <template v-else
     ><nav v-if="tablet && !loanPage" class="ipad-rail" :aria-label="t('侧栏导航')" :inert="!!editor || !!detail">
       <button class="avatar" :aria-label="t('打开设置')" data-menu-trigger @click="nav('settings')"><img v-if="avatarUrl" :src="avatarUrl" alt=""/><Icon v-else name="user"/></button>
@@ -2668,7 +2775,7 @@ window.addEventListener("keydown", (e) => {
           <button @click="open('account',{kind:loanKind,loan:true})">新增{{ loanKind }}账户</button>
         </section>
         <p v-if="phoneAssetHome && assetOrderError?.view === 'visible' && assetOrderError.scope === hiddenScope" role="alert" class="asset-order-error">排序未保存：{{ assetOrderError.message }}</p>
-        <MobileAssetGroups v-if="phoneAssetHome" :key="profileId+'/'+book"
+        <MobileAssetGroups v-if="phoneAssetHome" :key="profileId+'/'+book" v-model:collapsed="mobileAssetCollapsed"
           :names="orderedGroups.filter(name => phoneAssetRows.has(name))" :rows="phoneAssetRows" :subtotal="sectionSubtotal" :money="assetMoney" :balance="assetRowBalance"
           :credit="credit" :as-of="today()" :type-for="accountType" :row-orders="assetRowOrders.visible" :masked="hidden"
           :inactive="!!visibleAssetAction || hiddenAssetsOpen || assetOrderPending || !!editor" @open="openPhoneAssetDetail"
@@ -2829,7 +2936,7 @@ window.addEventListener("keydown", (e) => {
                 :repay="canRepayAsset(hiddenAccount)"
                 mobile daily loan-settings title-id="hidden-assets-title" :show-signs="personal.showSigns" :masked="hidden"
                 :can-enter="hiddenCanEnter" :blocked="assetActionBusy || !!assetAction || !!hiddenEditor"
-                :transaction-error="accountTransactionError" :lookup-transaction="accountTransactionEvent" @transaction="(id, trigger) => openAccountTransaction(id, trigger, hiddenAccount?.id, true)"
+                :transaction-error="accountTransactionError" :lookup-transaction="accountTransactionEvent" @transaction="(id, trigger) => openAccountTransaction(id, trigger, hiddenAccount?.id, 'hidden')"
                 @back="dismissHiddenAssets" @entry="openHiddenEditor('entry', $event)" @repayment="openHiddenEditor('repayment', $event)" @top-up="openHiddenEditor('topUp', $event)"
                 @plan-edit="openLoanPlanSettings(hiddenAccount, $event, true)"
                 @adjust="openBalanceAdjustment('hidden', hiddenAccount, $event)">
@@ -2981,7 +3088,7 @@ window.addEventListener("keydown", (e) => {
           <button type="button" class="round" aria-label="关闭" autofocus @click="dismissTransactionDetail()"><Icon name="back" /></button>
           <h2>账单详情</h2>
         </header>
-        <div v-if="detail.canEdit || detail.canDelete" class="bill-actions">
+        <div v-if="!archiveTransactionReadOnly && (detail.canEdit || detail.canDelete)" class="bill-actions">
           <button v-if="detail.canEdit" aria-label="更正流水" @click="rowAction('correct', detail)"><Icon name="edit" />编辑</button>
           <button v-if="detail.canDelete" aria-label="删除流水" @click="rowAction('deleteEntry', detail)"><Icon name="trash" />删除</button>
         </div>
@@ -3037,19 +3144,19 @@ window.addEventListener("keydown", (e) => {
             : "未记录位置"
         }}
       </p>
-      <button v-if="draftFor(detail)" @click="copyDetail">复制账单</button>
-      <button v-if="!phoneBill && detail.canEdit" @click="rowAction('correct', detail)">更正流水</button>
-      <button v-if="!phoneBill && detail.canDelete" @click="rowAction('deleteEntry', detail)">删除流水</button>
+      <button v-if="!archiveTransactionReadOnly && draftFor(detail)" @click="copyDetail">复制账单</button>
+      <button v-if="!archiveTransactionReadOnly && !phoneBill && detail.canEdit" @click="rowAction('correct', detail)">更正流水</button>
+      <button v-if="!archiveTransactionReadOnly && !phoneBill && detail.canDelete" @click="rowAction('deleteEntry', detail)">删除流水</button>
       <p v-if="detail.editBlockReason">无法更正：{{ detail.editBlockReason }}</p>
       <p v-if="detail.deleteBlockReason">无法删除：{{ detail.deleteBlockReason }}</p>
-      <button v-if="detail.canRefund" @click="rowAction('refund', detail)">登记退款</button>
+      <button v-if="!archiveTransactionReadOnly && detail.canRefund" @click="rowAction('refund', detail)">登记退款</button>
       <p>
         计入支出 {{ detailAmount(detail.excludeStats ? 0 : detail.expense,detail.currency) }}　计入收入 {{ detailAmount(detail.excludeStats ? 0 : detail.income,detail.currency) }}
         <small v-if="detail.excludeBudget">不计入预算</small>
       </p>
-      <Attachments :key="detail.id" :event="detail.id" /><button
+      <Attachments :key="detail.id" :event="detail.id" :read-only="archiveTransactionReadOnly" /><button
         v-if="
-          detail.kind === 'expense' &&
+          !archiveTransactionReadOnly && detail.kind === 'expense' &&
           s.settings.claims &&
           !s.claims.some((c) => c.event === detail?.id)
         "
@@ -3057,7 +3164,7 @@ window.addEventListener("keydown", (e) => {
       >
         标为待报销</button
       ><button
-        v-if="detail.claim || s.claims.some((c) => c.event === detail?.id)"
+        v-if="!archiveTransactionReadOnly && (detail.claim || s.claims.some((c) => c.event === detail?.id))"
         @click="dismissTransactionDetail(() => nav('claims'))"
       >
         查看报销事项

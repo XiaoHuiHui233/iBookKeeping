@@ -9,7 +9,7 @@ import { today, type Row } from "./store";
 
 const props = defineProps<{
   account: Row; credit?: RevolvingCredit; money: (n: number) => string;
-  repay?: boolean; blocked?: boolean;
+  repay?: boolean; blocked?: boolean; archived?: boolean;
 }>();
 const emit = defineEmits<{adjust: [event: MouseEvent]; repayment: [event: MouseEvent]}>();
 const fields = computed(() => props.account.accountDisplay ?? {});
@@ -48,10 +48,10 @@ const canPayStatement = computed(() => !props.blocked && (!!statement.value?.rem
       <button v-if="repay" type="button" :disabled="blocked" @click="emit('repayment', $event)">还款</button>
       <slot name="more" />
     </div>
-    <p class="revolving-caption">当前欠款 ({{ account.currency }})</p>
+    <p class="revolving-caption">{{ archived ? '账户余额' : '当前欠款' }} ({{ account.currency }})</p>
     <div class="revolving-amount">
-      <strong><AssetHeadline :text="credit?.debt == null ? '—' : money(credit.debt)" /></strong>
-      <button type="button" aria-label="调整余额" :disabled="blocked" @click="emit('adjust', $event)"><Icon name="edit" :size="17" /></button>
+      <strong><AssetHeadline :text="archived ? money(account.balance) : credit?.debt == null ? '—' : money(credit.debt)" /></strong>
+      <button type="button" aria-label="调整余额" :disabled="blocked" :title="archived ? '请先恢复账户' : undefined" @click="emit('adjust', $event)"><Icon name="edit" :size="17" /></button>
     </div>
     <div class="revolving-meta">
       <span>可用额度 {{ credit?.available == null ? '—' : money(credit.available) }}</span>

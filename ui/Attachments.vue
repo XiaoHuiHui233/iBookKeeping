@@ -3,7 +3,7 @@ import { appBase } from "./appBase";
 import { onMounted, ref } from "vue";
 import { api, profileId, reload, s } from "./store";
 
-const props = defineProps<{ event: number }>();
+const props = defineProps<{ event: number; readOnly?: boolean }>();
 const path = "receipts/" + props.event;
 const items = ref<{ name: string; sha256: string }[]>([]);
 const busy = ref(true);
@@ -12,6 +12,7 @@ async function refresh() {
   items.value = (await api(path)).items;
 }
 async function upload(event: Event) {
+  if (props.readOnly) return;
   const input = event.target as HTMLInputElement;
   const file = input.files?.[0];
   if (!file) return;
@@ -34,6 +35,7 @@ async function upload(event: Event) {
   }
 }
 async function remove(hash: string) {
+  if (props.readOnly) return;
   busy.value = true;
   message.value = "";
   try {
@@ -60,7 +62,7 @@ onMounted(async () => {
 <template>
   <section>
     <h3>凭证附件</h3>
-    <label v-if="s.settings.billImagesEnabled !== false"
+    <label v-if="!readOnly && s.settings.billImagesEnabled !== false"
       >添加附件（每份最多 512 KiB）<input
         type="file"
         :disabled="busy"
@@ -73,6 +75,7 @@ onMounted(async () => {
       <button
         type="button"
         :disabled="busy"
+        v-if="!readOnly"
         :aria-label="'删除 ' + item.name"
         @click="remove(item.sha256)"
       >

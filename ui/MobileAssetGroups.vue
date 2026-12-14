@@ -28,14 +28,16 @@ const emit = defineEmits<{
 const gestures = useAssetRowGestures(() => !!props.inactive, (group, ids) => emit("reorder", group, ids));
 const displayed = computed(() => new Map([...props.rows].map(([group, rows]) =>
   [group, orderedAssetRows(rows, props.rowOrders?.[group], row => row.members.map(a => a.id))])));
-const collapsed = ref(new Set<string>());
+const collapsed = defineModel<Set<string>>("collapsed", {default: () => new Set<string>()});
 const currencyPrompt = ref<number>();
 const listId = useId();
 const groupId = (i: number) => `${listId}-${i}`;
 function toggle(name: string) {
   gestures.reset();
-  if (collapsed.value.has(name)) collapsed.value.delete(name);
-  else collapsed.value.add(name);
+  const next = new Set(collapsed.value);
+  if (next.has(name)) next.delete(name);
+  else next.add(name);
+  collapsed.value = next;
 }
 </script>
 

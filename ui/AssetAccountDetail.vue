@@ -32,6 +32,7 @@ const props = defineProps<{
   titleId?: string;
   canEnter?: boolean;
   blocked?: boolean;
+  archived?: boolean;
   masked?: boolean;
   transactionError?: string;
   loanSettings?: boolean;
@@ -98,7 +99,7 @@ function viewTransaction(id: number, trigger: HTMLButtonElement) {
 }
 const topUp = computed(() => isTopUpAccount(props.account));
 function openEditor(action: "adjust" | "entry" | "repayment" | "topUp", event: MouseEvent) {
-  if (props.blocked || ((action === "entry" || action === "topUp") && !props.canEnter) ||
+  if (props.archived || props.blocked || ((action === "entry" || action === "topUp") && !props.canEnter) ||
       (action === "repayment" && !props.repay)) return;
   const button = event.currentTarget as HTMLButtonElement;
   button.focus({ preventScroll: true });
@@ -107,7 +108,9 @@ function openEditor(action: "adjust" | "entry" | "repayment" | "topUp", event: M
   else if (action === "topUp") emit("topUp", button);
   else emit("repayment", button);
 }
-const nativeLayout = computed(() => props.mobile || topUp.value);
+const nativeLayout = computed(() => props.archived || props.mobile || topUp.value);
+const writeDisabled = computed(() => props.archived || props.blocked);
+const entryDisabled = computed(() => writeDisabled.value || !props.canEnter);
 function money(amount: number, positiveSign = false, withSymbol = true, currency = props.account.currency) {
   const text = props.display(amount, currency);
   if (props.masked) return text;
@@ -156,7 +159,7 @@ function postingView({event, delta, balance}: Posting) {
   return {
     event: projection ? {...event, operationLabel: projection.label} : event, mobile, disabled: props.blocked,
     time: mobile ? [event.date.slice(5), clock].filter(Boolean).join(" ") : clock || (timePrefs.value.billTime ? "—" : ""),
-    route: unassignedTransferRoute(event, id => currentAccounts.value.get(id)?.name) ??
+    route: unassignedTransferRoute(event, id => currentAccounts.value.get(id)?.name, props.archived ? "[外部账户]" : "") ??
       (from?.name && to?.name ? `${from.name} → ${to.name}` : undefined),
     amount: money(projection?.delta ?? delta, showSigns, mobile, projection?.currency),
     balance: money(balance, false, mobile) + (mobile ? "" : ` ${account.currency}`),
@@ -167,38 +170,39 @@ function postingView({event, delta, balance}: Posting) {
 <template>
   <template v-if="loan">
     <LoanPlanView v-if="planOpen" ref="loanPlan" :account-name="account.name" :currency="account.currency" :title-id="titleId"
-      :model="loan" :money="loanMoney" :editable="loanSettings" :disabled="blocked" :masked="masked"
-      @back="closePlan" @edit="emit('planEdit', $event)" />
+      :model="loan" :money="loanMoney" :editable="loanSettings && !archived" :disabled="blocked" :masked="masked"
+      @back="closePlan" @edit="!writeDisabled && emit('planEdit', $event)" />
     <LoanAccountDetail v-else ref="loanDetail" :account="account" :model="loan" :flows="flows" :posting-view="postingView"
-      :mobile="mobile" :title-id="titleId" :money="loanMoney" :show-signs="showSigns" :blocked="blocked" :can-enter="canEnter"
+      :mobile="mobile || archived" :title-id="titleId" :money="loanMoney" :show-signs="showSigns" :blocked="blocked" :can-enter="canEnter" :archived="archived"
       :repay="repay" :transaction-error="transactionError" :lookup-transaction="lookupTransaction" @transaction="viewTransaction" @plan="openPlan"
-      @back="emit('back')" @entry="emit('entry', $event)" @adjust="emit('adjust', $event)" @repayment="emit('repayment', $event)">
+      @back="emit('back')" @entry="!writeDisabled && emit('entry', $event)" @adjust="!writeDisabled && emit('adjust', $event)"
+      @repayment="!writeDisabled && emit('repayment', $event)">
       <template #more><slot name="more" /></template>
       <template #actions><slot name="actions" /></template>
     </LoanAccountDetail>
   </template>
   <div v-else-if="nativeLayout || revolving" :class="{'mobile-account-detail': nativeLayout, 'wide-top-up-detail': topUp && !mobile}">
     <header v-if="nativeLayout" class="account-detail-header">
-      <button v-if="mobile" type="button" aria-label="返回" @click="emit('back')"><Icon name="back" :size="23" /></button>
+      <button v-if="mobile || archived" type="button" aria-label="返回" @click="emit('back')"><Icon name="back" :size="23" /></button>
       <h1 :id="titleId" ref="summary" tabindex="-1">账户详情</h1>
-      <button type="button" aria-label="记一笔" :disabled="!canEnter || blocked"
-        :title="canEnter ? '记一笔' : '此账户当前不可用于记账'" @click="openEditor('entry', $event)"><Icon name="plus" :size="23" /></button>
+      <button type="button" aria-label="记一笔" :disabled="entryDisabled"
+        :title="archived ? '请先恢复账户' : canEnter ? '记一笔' : '此账户当前不可用于记账'" @click="openEditor('entry', $event)"><Icon name="plus" :size="23" /></button>
     </header>
     <RevolvingCreditCards v-if="revolving" :key="account.id" :account="account" :credit="credit" :money="money"
-      :repay="repay" :blocked="blocked" @adjust="openEditor('adjust', $event)" @repayment="openEditor('repayment', $event)">
-      <template v-if="mobile" #more><slot name="more" /></template>
+      :repay="repay && !archived" :blocked="writeDisabled" :archived="archived" @adjust="openEditor('adjust', $event)" @repayment="openEditor('repayment', $event)">
+      <template v-if="mobile || archived" #more><slot name="more" /></template>
     </RevolvingCreditCards>
     <section v-else class="account-balance-card">
       <div class="account-balance-identity">
         <AccountBadge :account="account" />
         <h2>{{ account.name }}<span v-if="account.included === false" class="asset-row-excluded" title="不计入总资产">不计入</span></h2>
-        <button v-if="topUp" class="account-detail-top-up" type="button" :disabled="!canEnter || blocked" @click="openEditor('topUp', $event)">充值</button>
+        <button v-if="topUp" class="account-detail-top-up" type="button" :disabled="entryDisabled" :title="archived ? '请先恢复账户' : undefined" @click="openEditor('topUp', $event)">充值</button>
         <slot name="more" />
       </div>
       <div class="account-balance-caption">账户余额 ({{ account.currency }})</div>
       <div class="account-balance-display">
         <strong><AssetHeadline :text="money(account.balance)" /></strong>
-        <button type="button" aria-label="调整余额" :disabled="blocked" @click="openEditor('adjust', $event)"><Icon name="edit" :size="17" /></button>
+        <button type="button" aria-label="调整余额" :disabled="writeDisabled" :title="archived ? '请先恢复账户' : undefined" @click="openEditor('adjust', $event)"><Icon name="edit" :size="17" /></button>
       </div>
       <div v-if="account.subtype || account.note || account.accountDisplay || credit || repay" class="account-balance-meta">
         <p v-if="account.subtype">{{ account.subtype }} {{ account.accountDisplay?.bank }}</p>
@@ -211,7 +215,7 @@ function postingView({event, delta, balance}: Posting) {
     </section>
     <slot name="actions" />
     <p v-if="transactionError" class="account-flow-error" role="alert">{{ transactionError }}</p>
-    <RevolvingCreditActivity v-if="revolving" :key="account.id" :flows="flows" :statements="credit?.statements" :money="money"
+    <RevolvingCreditActivity v-if="revolving && !archived" :key="account.id" :flows="flows" :statements="credit?.statements" :money="money"
       :day-heading="dayHeading" :fallback-range="monthRange" :posting="postingView" @transaction="viewTransaction" />
     <template v-else>
       <p v-if="!months.length" class="account-flow-empty" role="status">暂无交易</p>
@@ -220,7 +224,7 @@ function postingView({event, delta, balance}: Posting) {
       <summary class="account-period-heading">
         <span class="account-period-date">
           <strong>{{ period.slice(0, 4) }}年 {{ period.slice(5) }}月</strong>
-          <small>{{ monthRange(rows[0].event.date) }}</small>
+          <small>{{ monthRange(rows[0].event.date) }}{{ archived ? ` · ${rows.length} 笔` : "" }}</small>
         </span>
         <span class="account-period-totals">
           <span class="account-flow-out">流出 {{ money(outgoing(rows)) }}</span>

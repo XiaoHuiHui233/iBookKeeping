@@ -66,7 +66,7 @@ const describeMember = (member: Row) => member.included === false ? description.
 <template>
   <component :is="archived ? 'button' : 'div'" class="asset-row-content"
     :class="[`asset-row-${layout}`, archived ? undefined : layout === 'hidden' ? 'hidden-asset-row' : 'row']"
-    :type="archived ? 'button' : undefined" :aria-haspopup="archived ? 'dialog' : undefined"
+    :type="archived ? 'button' : undefined"
     @click="openRowBackground">
     <component :is="wide ? 'div' : archived ? 'span' : 'button'" ref="heading"
       class="asset-row-heading" :class="wide || archived ? undefined : layout === 'hidden' ? 'hidden-asset-open' : 'account-name'"

@@ -21,10 +21,12 @@ export function unassignedEndpoints(event: Row): Endpoints | undefined {
     out: missing === "out" ? null : posting, in: missing === "in" ? null : posting };
 }
 
-export function unassignedTransferRoute(event: Row, name: (id: number) => string | undefined) {
+export function unassignedTransferRoute(event: Row, name: (id: number) => string | undefined, missing = "") {
   const legs = unassignedEndpoints(event);
   if (!legs) return;
-  return `${legs.out ? (name(legs.out[0]) ?? "") + " " : ""}→${legs.in ? " " + (name(legs.in[0]) ?? "") : ""}`;
+  const out = legs.out ? name(legs.out[0]) : missing;
+  const into = legs.in ? name(legs.in[0]) : missing;
+  return [out, "→", into].filter(Boolean).join(" ");
 }
 
 export function unassignedTransferDraft(event: Row) {
