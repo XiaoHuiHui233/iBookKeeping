@@ -7168,6 +7168,7 @@
 !ui/AssetAccountActions.vue
 !ui/AssetAccountDetail.vue
 !ui/AssetGestureRow.vue
+!ui/AssetGroupToggle.vue
 !ui/AssetRowAmounts.vue
 !ui/AssetRowContent.vue
 !ui/AssetSettings.vue
@@ -7328,6 +7329,6 @@
 !ledger/transfer_endpoints.py
 !dist/assets/BillMap-B_2XlUEk.css
 !ui/transferProjection.ts
-!dist/assets/BillMap-heF79dKf.js
-!dist/assets/index-DU6IjM3v.js
-!dist/assets/index-KyDcXs5J.css
+!dist/assets/BillMap-Cw3gsPWx.js
+!dist/assets/index-bG5gchfC.js
+!dist/assets/index-DswNEjg8.css

@@ -447,7 +447,11 @@ test('assets and hidden assets share classification and keep the book’s explic
   };
   const root = node('root'), app = renderer.createApp(App);
   const byClass = (el, cls) => flatten(el).filter(n => typeof n.props.class === 'string' && n.props.class.split(' ').includes(cls));
-  const groupNames = (items, label) => items.map(item => text(byClass(item, label)[0]).replace(/\s*\(\d+\)$/, ''));
+  const groupNames = (items, ...labels) => items.map(item => {
+    const nodes = labels.flatMap(label => byClass(item, label));
+    assert.equal(nodes.length, 1, 'each group has one visible heading');
+    return text(nodes[0]).replace(/\s*\(\d+\)$/, '');
+  });
   const loanEntry = kind => flatten(root).find(el => el.props['aria-label'] === `${kind}管理`);
   const loanAmount = kind => text(byClass(loanEntry(kind), 'asset-loan-amount')[0]);
   function verifyRows(sections, names, rowClass) {
@@ -475,11 +479,13 @@ test('assets and hidden assets share classification and keep the book’s explic
     eye.props.onKeydown({key:'Enter', shiftKey:true, preventDefault() {}});
     await settle();
     const hiddenGroups = byClass(root, 'hidden-asset-group');
-    const hiddenNames = groupNames(hiddenGroups, 'hidden-group-name');
+    const hiddenNames = groupNames(hiddenGroups, 'hidden-group-name', 'asset-group-label');
     assert.deepEqual(hiddenNames, [...saved.groups, '自定义组']);
     verifyRows(hiddenGroups, hiddenNames, 'hidden-asset-name');
     assert.match(text(hiddenGroups[hiddenNames.indexOf('自定义组')]), /样本2不计入公积金/);
-    assert.match(text(hiddenGroups[hiddenNames.indexOf('信用账户')]), /蚂蚁花呗/);
+    const hiddenCredit = hiddenGroups[hiddenNames.indexOf('信用账户')];
+    assert.match(text(hiddenCredit), /\[蚂蚁花呗\]/);
+    assert.match(text(byClass(hiddenCredit, 'asset-group-total')[0]), /^欠款: ¥0(?:\.00)?$/);
     history.back();
     await settle();
     assert.match(loanAmount('借入'), /^¥ 2(?:\.00)?$/);

@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, useId } from "vue";
+import AssetGroupToggle from "./AssetGroupToggle.vue";
 import AssetGestureRow from "./AssetGestureRow.vue";
 import AssetRowAmounts from "./AssetRowAmounts.vue";
 import AssetRowContent from "./AssetRowContent.vue";
@@ -15,6 +16,7 @@ const props = defineProps<{
   groupFor: (account: Row) => string;
   typeFor: (account: Row) => string;
   subtotal: (members: Row[]) => string;
+  creditSubtotal: (members: Row[]) => string;
   balance: (members: Row[]) => string;
   money: (amount: number, currency: string) => string;
   credit: Row;
@@ -56,7 +58,9 @@ const sections = computed(() => {
     <p v-if="!sections.length" class="hidden-assets-empty">暂无隐藏资产</p>
     <section v-for="({name, items}, i) in sections" :key="name" class="hidden-asset-group">
       <h3>
-        <button type="button" class="hidden-asset-group-toggle" :aria-controls="`${listId}-${i}`"
+        <AssetGroupToggle v-if="name === '信用账户'" :name="name" :count="items.length" :controls="`${listId}-${i}`"
+          :total="masked ? undefined : creditSubtotal(items.flat())" :expanded="!collapsed.has(name)" @toggle="toggle(name)" />
+        <button v-else type="button" class="hidden-asset-group-toggle" :aria-controls="`${listId}-${i}`"
           :aria-expanded="!collapsed.has(name)" @click="toggle(name)">
           <span class="hidden-group-name">{{ name }}</span>
           <span v-if="name === '资金账户' && !masked" class="asset-group-total">余额：{{ subtotal(items.flat()) }}</span>
@@ -69,7 +73,7 @@ const sections = computed(() => {
           <AssetRowContent layout="hidden" :members="members" :type-for="typeFor" :as-of="asOf" :opened="opened" :credit="credit"
             :currency-prompt="currencyPrompt === members[0].id"
             @open="activate(() => members.length > 1 ? currencyPrompt = members[0].id : emit('open', members[0], $event))">
-          <template #figures="{ describeMember, scheduleFor, amountsFor, hasSecondary }">
+          <template #figures="{ describeMember, scheduleFor, scheduleTitle, amountsFor, hasSecondary, creditRow }">
             <div class="hidden-asset-figures">
               <AssetRowAmounts :balance="balance(members)" :currency="members[0].currency" :money="money" :masked="masked"
                 v-bind="members.length === 1 ? amountsFor(members[0]) : {}" />
@@ -79,9 +83,9 @@ const sections = computed(() => {
                   :aria-describedby="describeMember(member)"
                   @click="activate(() => { currencyPrompt = undefined; emit('open', member, $event.currentTarget); })">
                   <span>{{ member.currency }} ›</span>
-                  <AssetRowAmounts v-if="!masked && hasSecondary(member)" v-bind="amountsFor(member)"
-                    :currency="member.currency" :money="money" />
-                  <small v-if="scheduleFor(member)" class="asset-row-hint">{{ scheduleFor(member) }}</small>
+                  <small v-if="scheduleFor(member)" class="asset-row-hint" :title="scheduleTitle(member)">{{ scheduleFor(member) }}</small>
+                  <AssetRowAmounts v-if="!masked && (creditRow || hasSecondary(member))" v-bind="amountsFor(member)"
+                    :balance="creditRow ? balance([member]) : undefined" :currency="member.currency" :money="money" />
                 </button>
               </template>
             </div>

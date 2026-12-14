@@ -1,5 +1,5 @@
 import { computed } from "vue";
-import { accountClassification, accountGroups, creditProfile, isPersonalLoanType } from "./accountTemplates";
+import { accountClassification, accountGroups, creditProfile, creditRowType, isPersonalLoanType } from "./accountTemplates";
 import { monthlyDayCountdown, nextCreditDates } from "./creditSchedule";
 import { iconForAccount } from "./iconTokens";
 import { book, s, type Row } from "./store";
@@ -48,6 +48,9 @@ export function assetRowExclusion(members: Row[]) {
 export function accountCreditProfile(account: Row) {
   return creditProfile(account, mortgageLiabilities.value.has(account.id));
 }
+export function accountCreditRowType(account: Row) {
+  return creditRowType(account, mortgageLiabilities.value.has(account.id));
+}
 
 export function assetLoanView(account: Row) {
   if (accountCreditProfile(account) !== "loan") return;
@@ -75,17 +78,15 @@ export function assetRowSchedule(account: Row, asOf: string) {
   if (profile === "loan" || profile === "mortgage") {
     const facts = loanAssetSummary(account);
     const days = monthlyDayCountdown(asOf, facts?.monthlyDay);
-    const note = facts?.settled ? ["已结清"] : [];
-    if (days !== undefined) note.push("参考");
-    return {loan:true, total:facts?.total, hint:days === undefined ? "" : relativeDay(days) + "还款", reference:note.join(" · ")};
+    return {loan:true, total:facts?.total, hint:days === undefined ? "" : relativeDay(days) + "还款", settled: facts?.settled};
   }
-  if (profile !== "revolving") return {loan:false, hint:"", reference:""};
+  if (profile !== "revolving") return {loan:false, hint:""};
   const dates = nextCreditDates(account.accountDisplay ?? {}, asOf, "revolving");
   const statement = dates.statement ?? Infinity, repayment = dates.repayment ?? Infinity;
   const nearest = Math.min(statement, repayment);
-  if (!Number.isFinite(nearest)) return {loan:false, hint:"", reference:""};
+  if (!Number.isFinite(nearest)) return {loan:false, hint:""};
   const label = statement === repayment ? "出账／还款" : nearest === statement ? "出账" : "还款";
-  return {loan:false, hint:relativeDay(nearest) + label, reference:""};
+  return {loan:false, hint:relativeDay(nearest) + label};
 }
 export function isPersonalLoan(account: Row) {
   return isPersonalLoanType(account, mortgageLiabilities.value.has(account.id));

@@ -715,6 +715,16 @@ td {
 .asset-wide-funds-toggle small { margin-inline-start: auto; white-space: nowrap; }
 .asset-wide-funds-toggle svg { flex-shrink: 0; color: var(--muted); }
 .asset-wide-funds-toggle[aria-expanded="false"] svg { transform: rotate(-90deg); }
+.assets .asset-wide-credit-group { min-width: 0; }
+.assets .asset-wide-credit-group > .row {
+  min-height: 65px;
+  margin: 0;
+  padding: 10px 18px;
+  background: var(--card);
+  border-radius: 0;
+}
+.assets .asset-wide-credit-group > .row:first-of-type { border-start-start-radius: 24px; border-start-end-radius: 24px; }
+.assets .asset-wide-credit-group > .row:last-child { border-end-start-radius: 24px; border-end-end-radius: 24px; }
 
 .books .period {
   margin: 8px 0;
