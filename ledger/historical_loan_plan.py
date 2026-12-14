@@ -6,7 +6,6 @@ from copy import deepcopy
 from uuid import uuid4
 
 from django.db import transaction
-from django.utils.crypto import constant_time_compare, salted_hmac
 
 from .credit_accounts import credit_profile, iso_date
 from .models import Ledger
@@ -233,10 +232,14 @@ def validate_update(state, plan, previous):
 
 
 def signature(ledger, body):
+    from django.utils.crypto import salted_hmac
+
     return salted_hmac(ACTION, canonical([ledger.owner.get_username(), body]), algorithm="sha256").hexdigest()
 
 
 def append(ledger, entry):
+    from django.utils.crypto import constant_time_compare
+
     envelope = entry["payload"]
     shape(envelope, {"plan", "previous", "revision", "signature"})
     body = {k: envelope[k] for k in ("plan", "previous", "revision")}
