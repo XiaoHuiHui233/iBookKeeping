@@ -7441,9 +7441,12 @@
 !/docs/historical-opening.md
 !/ledger/historical_loan_plan.py
 !/ledger/historical_opening.py
+!/ledger/historical_recurring_stats.py
+!/docs/historical-recurring-stats.md
 !/ledger/management/commands/historical_loan_plan.py
 !/tests/test_historical_loan_plan.py
 !/tests/test_historical_opening.py
+!/tests/test_historical_recurring_stats.py
 !/tests/historical-opening.mjs
 !/ui/historicalOpening.ts
 !/ui/LoanAccountDetail.vue
