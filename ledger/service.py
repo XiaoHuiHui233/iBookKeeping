@@ -562,11 +562,11 @@ def load_books(user):
 
 
 def amendment_handlers():
-    from . import account_presentation, import_note_amendment, manual_root_amendment, root_amendment
+    from . import account_presentation, historical_loan_plan, import_note_amendment, manual_root_amendment, root_amendment
     return {account_presentation.CREDIT_ACTION: account_presentation.record,
             account_presentation.LOGO_ACTION: account_presentation.record,
             **{module.ACTION: module.record for module in
-               (account_presentation, import_note_amendment, manual_root_amendment, root_amendment)}}
+               (account_presentation, historical_loan_plan, import_note_amendment, manual_root_amendment, root_amendment)}}
 
 
 @transaction.atomic
@@ -594,8 +594,9 @@ def apply(user, action, p, key, *, executed_at=None, replay=False, calendar_vers
     require(action != historical_installments_action and key != historical_installments_action,
             "历史分期仅限内部导入")
     reserved = amendment_handlers()
+    from .historical_loan_plan import KEY_PREFIX as loan_plan_prefix
     require(action not in reserved and key not in reserved and
-            not (isinstance(key, str) and key.startswith(LOGO_KEY_PREFIX)), "Reserved amendment command")
+            not (isinstance(key, str) and key.startswith((LOGO_KEY_PREFIX, loan_plan_prefix))), "Reserved amendment command")
     require(isinstance(key, str) and 0 < len(key) <= 128, "缺少请求编号")
     ledger = locked_ledger(user)
     s = ledger.state or initial()

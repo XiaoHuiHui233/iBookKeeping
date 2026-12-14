@@ -52,10 +52,12 @@ def api(request, path):
             from .month import posting_rows
             from .transfers import display_rule, TRANSFER_TITLES
             from .currency_catalog import preferences, QUOTE_ONLY, WHOLE
+            from .historical_loan_plan import projection as historical_loan_plans
             state = load_books(user)
             full = state
             category_catalogs = catalogs(full)
             catalog_books = state["books"]
+            selected = None
             if "book" in request.GET and state["books"]:
                 from .asset_preferences import scoped_bootstrap
                 selected = int(request.GET["book"]) or state["books"][0]["id"]
@@ -67,6 +69,7 @@ def api(request, path):
             return JsonResponse({
                 **state,
                 "transactionTemplates": state.get("transactionTemplates", []),
+                "historicalLoanPlans": historical_loan_plans(full, selected),
                 "settings": {"claims": True, "allClaims": True, "showReceipts": True, **FEATURE_DEFAULTS, **REFUND_DEFAULTS, **TEMPLATE_DEFAULTS, **BILL_IMAGE_DEFAULTS, **state["settings"]},
                 "transferTitles": TRANSFER_TITLES,
                 "currencyPrefs": preferences(state),

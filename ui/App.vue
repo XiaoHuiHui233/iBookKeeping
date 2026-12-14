@@ -6,8 +6,8 @@ import { fmt as currencyAmount } from "./store";
 import { archiveCards, archiveKinds, archivePeriods, chineseDate, type ArchiveCard } from "./savingTitles";
 import { describe } from "./currencyCatalog";
 import {
-  accountGroup, accountType, groupAssetRows,
-  accountCreditProfile, bookAccounts, canPostToAccount, preferences, groups as assetGroups, billVisible, isPersonalLoan,
+  accountCreditProfile, accountGroup, accountType, assetLoanView, groupAssetRows,
+  bookAccounts, canPostToAccount, preferences, groups as assetGroups, billVisible, isPersonalLoan,
 } from "./assetPreferences";
 import { defineAsyncComponent } from "vue";
 const BillMap = defineAsyncComponent(() => import("./BillMap.vue"));
@@ -813,6 +813,8 @@ const selectedTopUp = computed(() => isTopUpAccount(selectedAccount.value));
 const wideTopUpActions = (account: Row | undefined) => route.value === "assets" && !assetPanel.value && isTopUpAccount(account);
 const selectedAssetActions = computed(() => phoneAssetDetail.value || wideTopUpActions(selectedAccount.value));
 function canRepayAsset(account: Row) {
+  const loan = assetLoanView(account);
+  if (loan && (loan.settled || loan.remainingPrincipal === 0)) return false;
   // Preserve the legacy direct entrance for existing non-revolving 信贷 rows.
   return prefs.value.enabled && prefs.value.repayment && canPostToAccount(book.value, account) &&
     (accountCreditProfile(account) === "revolving" || account.kind === "信贷");
@@ -891,6 +893,7 @@ function dismissHiddenAssets() {
   if (hiddenAssetsReturning || assetActionBusy.value) return;
   if (hiddenQuick.value) { void finishHiddenQuick(); return; }
   if (assetAction.value) { void showAssetAction(""); return; }
+  if (hiddenAssetDetail.value?.closePlan()) return;
   if (history.state?.assetHiddenList === hiddenAssetsOwner) {
     hiddenAssetsReturning = true;
     history.back();
@@ -1040,6 +1043,16 @@ function openHiddenEditor(kind: "editAccount" | AssetEntryKind, trigger?: EventT
   suspendHiddenAssets(dialog, editorGeneration.value + 1, kind === "editAccount"
     ? hiddenQuick.value?.trigger ?? hiddenAssetsMore.value : (trigger as HTMLElement | null) ?? undefined);
   open(kind === "editAccount" ? kind : "entry", data);
+}
+function openLoanPlanSettings(account: Row, trigger: HTMLButtonElement, inHidden = false) {
+  if (route.value !== "assets" || editor.value || detail.value || balanceAdjustment.value || assetAction.value || assetActionBusy.value ||
+      !assetLoanView(account) || hiddenAssetsReturning) return;
+  if (inHidden) {
+    const dialog = hiddenAssetsDialog.value;
+    if (!dialog?.open || hiddenEditor.value || hiddenAccount.value?.id !== account.id) return;
+    suspendHiddenAssets(dialog, editorGeneration.value + 1, trigger);
+  } else if (selectedAccount.value?.id !== account.id || hiddenAssetsOpen.value) return;
+  open("editAccount", {...account, book:book.value});
 }
 function suspendHiddenAssets(dialog: HTMLDialogElement, key: number, trigger?: HTMLElement) {
   // The body-teleported editor must not be inert behind the native modal.
@@ -1933,7 +1946,15 @@ function sameAccountTransactionOrigin(origin: AccountTransactionOrigin) {
 function accountTransactionEvent(id: number, accountId: number) {
   const event = currentBookTransaction(id);
   const account = accounts.value.find(a => a.id === accountId);
-  if (account && event?.postings.some(([id]: number[]) => id === accountId) && accountReceiptVisible(account, event)) return event;
+  if (!account || !event) return;
+  if (event.postings.some(([id]: number[]) => id === accountId) && accountReceiptVisible(account, event)) return event;
+  // A separate expense is reachable from this loan only through an exact,
+  // server-validated binding and a visible principal posting in this scope.
+  const payment = assetLoanView(account)?.plan?.payments.find(p => p.interestEvent === id);
+  if (payment && receiptTypeVisible(event)) {
+    const principal = currentBookTransaction(payment.principalEvent);
+    if (principal && principal.postings.some(([id]: number[]) => id === accountId) && accountReceiptVisible(account, principal)) return event;
+  }
 }
 function openAccountTransaction(id: number, trigger: HTMLButtonElement, account?: number, inHidden = false) {
   if (account === undefined || detail.value || accountTransaction.value || balanceAdjustment.value || editor.value || assetAction.value || assetActionBusy.value || hiddenAssetsReturning || !hiddenScope.value) return;
@@ -2658,12 +2679,12 @@ window.addEventListener("keydown", (e) => {
         <p v-if="assetValuationText">{{ assetValuationText }}</p></template>
         </div><div v-if="tablet || selectedAccount" class="ipad-pane account-flow" :key="selectedAccount?.id">
           <template v-if="selectedAccount">
-          <AssetAccountDetail ref="assetDetail" :account="selectedAccount" :flows="accountFlows(selectedAccount)"
+          <AssetAccountDetail ref="assetDetail" :account="selectedAccount" :flows="accountFlows(selectedAccount)" loan-settings
             :display="display" :credit="credit[selectedAccount.id]" :mobile="phoneAssetDetail" :show-signs="personal.showSigns"
             :masked="hidden" :can-enter="selectedCanEnter" :blocked="assetActionBusy || !!assetAction"
             :transaction-error="accountTransactionError" @transaction="(id, trigger) => openAccountTransaction(id, trigger, selectedAccount?.id)"
             @back="backFromPhoneAssetDetail" @entry="openSelectedAssetEntry('entry')" @top-up="openSelectedAssetEntry('topUp')"
-            :repay="canRepayAsset(selectedAccount)"
+            @plan-edit="openLoanPlanSettings(selectedAccount, $event)" :repay="canRepayAsset(selectedAccount)"
             @repayment="openSelectedAssetEntry('repayment')" @adjust="openBalanceAdjustment('visible', selectedAccount, $event)">
             <template #more>
               <button ref="phoneAssetMore" type="button" class="account-detail-more" aria-label="更多" aria-haspopup="dialog" :aria-expanded="assetAction === 'menu'"
@@ -2737,10 +2758,11 @@ window.addEventListener("keydown", (e) => {
               <AssetAccountDetail :key="hiddenAssetId" ref="hiddenAssetDetail"
                 :account="hiddenAccount" :flows="hiddenFlows" :display="display" :credit="credit[hiddenAccount.id]"
                 :repay="canRepayAsset(hiddenAccount)"
-                mobile daily title-id="hidden-assets-title" :show-signs="personal.showSigns" :masked="hidden"
+                mobile daily loan-settings title-id="hidden-assets-title" :show-signs="personal.showSigns" :masked="hidden"
                 :can-enter="hiddenCanEnter" :blocked="assetActionBusy || !!assetAction || !!hiddenEditor"
                 :transaction-error="accountTransactionError" @transaction="(id, trigger) => openAccountTransaction(id, trigger, hiddenAccount?.id, true)"
                 @back="dismissHiddenAssets" @entry="openHiddenEditor('entry', $event)" @repayment="openHiddenEditor('repayment', $event)" @top-up="openHiddenEditor('topUp', $event)"
+                @plan-edit="openLoanPlanSettings(hiddenAccount, $event, true)"
                 @adjust="openBalanceAdjustment('hidden', hiddenAccount, $event)">
                 <template #more>
                   <button ref="hiddenAssetsMore" type="button" class="account-detail-more" aria-label="更多" aria-haspopup="dialog" :aria-expanded="assetAction === 'menu'"

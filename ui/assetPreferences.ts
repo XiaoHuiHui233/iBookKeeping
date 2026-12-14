@@ -2,7 +2,8 @@ import { computed } from "vue";
 import { accountClassification, accountGroups, creditProfile, isPersonalLoanType } from "./accountTemplates";
 import { nextCreditDates } from "./creditSchedule";
 import { iconForAccount } from "./iconTokens";
-import { s, type Row } from "./store";
+import { book, s, type Row } from "./store";
+import { loanCalendarDay, loanView, nativeMortgageTotal } from "./loanPlan";
 
 export const groups = accountGroups.map(group => group.title);
 const mortgageLiabilities = computed(() => new Set<number>(s.mortgages?.map(m => m.liability)));
@@ -46,6 +47,25 @@ export function assetRowExclusion(members: Row[]) {
 }
 export function accountCreditProfile(account: Row) {
   return creditProfile(account, mortgageLiabilities.value.has(account.id));
+}
+
+export function assetLoanView(account: Row) {
+  if (accountCreditProfile(account) !== "loan") return;
+  return loanView(account, s.historicalLoanPlans?.find(plan => plan.book === book.value &&
+    plan.account === account.id && plan.currency === account.currency));
+}
+
+// List/reference data only: the original recurring calendar day remains useful
+// independently of actual payment status and never feeds posting or scheduling.
+export function loanAssetSummary(account: Row): { total?: number; monthlyDay?: number; settled: boolean } | undefined {
+  const native = s.mortgages?.filter(m => m.book === book.value && m.liability === account.id && m.currency === account.currency)
+    .sort((a, b) => Number(b.remaining > 0) - Number(a.remaining > 0) || b.id - a.id)[0];
+  if (native) return { total: nativeMortgageTotal(native), monthlyDay: loanCalendarDay(native.firstDue),
+    settled: native.remaining === 0 && Array.isArray(native.rows) && !native.rows.length };
+  const loan = assetLoanView(account);
+  if (!loan) return;
+  const fields = account.accountDisplay ?? {};
+  return { total: loan.total ?? undefined, monthlyDay: loanCalendarDay(fields.firstRepaymentDate, fields.repaymentDay), settled: loan.settled };
 }
 
 // Calendar hints are independent of balances, visibility and notification settings.

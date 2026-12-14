@@ -1,17 +1,19 @@
 <script setup lang="ts">
-import { computed, ref } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, useId, watch } from "vue";
 import AssetHeadline from "./AssetHeadline.vue";
 import AccountBadge from "./AccountBadge.vue";
 import AccountPostingRow from "./AccountPostingRow.vue";
 import CreditScheduleDetails from "./CreditScheduleDetails.vue";
 import RevolvingCreditCards from "./RevolvingCreditCards.vue";
 import RevolvingCreditActivity from "./RevolvingCreditActivity.vue";
+import LoanAccountDetail from "./LoanAccountDetail.vue";
+import LoanPlanView from "./LoanPlanView.vue";
 import Icon from "./Icon.vue";
-import { accountCreditProfile } from "./assetPreferences";
+import { accountCreditProfile, assetLoanView } from "./assetPreferences";
 import type { RevolvingCredit } from "./revolvingCredit";
 import { describe } from "./currencyCatalog";
 import { bounds } from "./ledgerRange";
-import { billClock, month, s, timePrefs, type Row } from "./store";
+import { billClock, book, month, profileId, s, timePrefs, type Row } from "./store";
 import { isTopUpAccount, topUpPosting, transferLegs } from "./topUpAccount";
 
 type Posting = { event: Row; delta: number; balance: number };
@@ -31,15 +33,64 @@ const props = defineProps<{
   blocked?: boolean;
   masked?: boolean;
   transactionError?: string;
+  loanSettings?: boolean;
 }>();
 const emit = defineEmits<{
   edit: []; adjust: [trigger: EventTarget | null]; repayment: [trigger: EventTarget | null];
   topUp: [trigger: EventTarget | null];
   back: []; entry: [trigger: EventTarget | null]; transaction: [id: number, trigger: HTMLButtonElement];
+  planEdit: [trigger: HTMLButtonElement];
 }>();
 const summary = ref<HTMLElement>();
 const revolving = computed(() => accountCreditProfile(props.account) === "revolving");
-defineExpose({ focusTitle: () => summary.value?.focus({ preventScroll: true }) });
+const loan = computed(() => assetLoanView(props.account));
+const loanDetail = ref<InstanceType<typeof LoanAccountDetail>>();
+const loanPlan = ref<InstanceType<typeof LoanPlanView>>();
+const planOpen = ref(false);
+const id = useId();
+const planKey = computed(() => `${id}:${profileId.value}:${book.value}:${props.account.id}`);
+let planScroll: { dialog?: HTMLDialogElement; top: number } | undefined;
+async function showPlan(open: boolean) {
+  if (planOpen.value === open) return;
+  planOpen.value = open;
+  await nextTick();
+  if (open !== planOpen.value) return;
+  if (open) {
+    if (planScroll?.dialog) planScroll.dialog.scrollTop = 0;
+    else if (props.mobile) window.scrollTo(0, 0);
+    loanPlan.value?.focusTitle();
+  } else {
+    if (planScroll?.dialog) planScroll.dialog.scrollTop = planScroll.top;
+    else if (planScroll && props.mobile) window.scrollTo(0, planScroll.top);
+    loanDetail.value?.focusPlan();
+    planScroll = undefined;
+  }
+}
+function openPlan(trigger: HTMLButtonElement) {
+  if (!loan.value || props.blocked || planOpen.value) return;
+  const dialog = trigger.closest?.("dialog") as HTMLDialogElement | null;
+  planScroll = {dialog: dialog ?? undefined, top: dialog?.scrollTop ?? window.scrollY};
+  history.pushState({...history.state, assetLoanPlan: planKey.value}, "");
+  void showPlan(true);
+}
+function closePlan() {
+  if (!planOpen.value || props.blocked) return false;
+  if (history.state?.assetLoanPlan === planKey.value) history.back();
+  else void showPlan(false);
+  return true;
+}
+function syncPlan(event: PopStateEvent) {
+  void showPlan(!!loan.value && event.state?.assetLoanPlan === planKey.value);
+}
+onMounted(() => window.addEventListener("popstate", syncPlan));
+onBeforeUnmount(() => window.removeEventListener("popstate", syncPlan));
+watch(planKey, () => { if (planOpen.value) void showPlan(false); });
+function focusTitle() {
+  if (planOpen.value) loanPlan.value?.focusTitle();
+  else if (loan.value) loanDetail.value?.focusTitle();
+  else summary.value?.focus({preventScroll:true});
+}
+defineExpose({ focusTitle, closePlan });
 function viewTransaction(id: number, trigger: HTMLButtonElement) {
   emit("transaction", id, trigger);
 }
@@ -62,6 +113,9 @@ function money(amount: number, positiveSign = false, withSymbol = true, currency
   if (!withSymbol) return sign + text;
   const symbol = describe(currency).symbol;
   return text.startsWith("-") ? `-${symbol}${text.slice(1)}` : sign + symbol + text;
+}
+function loanMoney(amount: number | null, positiveSign = false) {
+  return amount === null ? "—" : money(amount, positiveSign);
 }
 const months = computed(() => Object.entries(props.flows).map(([month, rows]) => {
   const days = new Map<string, Posting[]>();
@@ -108,7 +162,19 @@ function postingView({event, delta, balance}: Posting) {
 </script>
 
 <template>
-  <div v-if="nativeLayout || revolving" :class="{'mobile-account-detail': nativeLayout, 'wide-top-up-detail': topUp && !mobile}">
+  <template v-if="loan">
+    <LoanPlanView v-if="planOpen" ref="loanPlan" :account-name="account.name" :currency="account.currency" :title-id="titleId"
+      :model="loan" :money="loanMoney" :editable="loanSettings" :disabled="blocked" :masked="masked"
+      @back="closePlan" @edit="emit('planEdit', $event)" />
+    <LoanAccountDetail v-else ref="loanDetail" :account="account" :model="loan" :flows="flows" :posting-view="postingView"
+      :mobile="mobile" :title-id="titleId" :money="loanMoney" :show-signs="showSigns" :blocked="blocked" :can-enter="canEnter"
+      :repay="repay" :transaction-error="transactionError" @transaction="viewTransaction" @plan="openPlan"
+      @back="emit('back')" @entry="emit('entry', $event)" @adjust="emit('adjust', $event)" @repayment="emit('repayment', $event)">
+      <template #more><slot name="more" /></template>
+      <template #actions><slot name="actions" /></template>
+    </LoanAccountDetail>
+  </template>
+  <div v-else-if="nativeLayout || revolving" :class="{'mobile-account-detail': nativeLayout, 'wide-top-up-detail': topUp && !mobile}">
     <header v-if="nativeLayout" class="account-detail-header">
       <button v-if="mobile" type="button" aria-label="返回" @click="emit('back')"><Icon name="back" :size="23" /></button>
       <h1 :id="titleId" ref="summary" tabindex="-1">账户详情</h1>

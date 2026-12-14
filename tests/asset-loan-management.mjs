@@ -76,7 +76,7 @@ const { outputFiles } = await build({
     export {default as AccountBadge} from './ui/AccountBadge.vue';
     export {default as App} from './ui/App.vue';
     export {phone, tablet} from './ui/appearance';
-    export {accountGroup, groups, preferences} from './ui/assetPreferences';
+    export * from './ui/assetPreferences';
     export {accountGroups} from './ui/accountTemplates';
     export {s, book, reload} from './ui/store';
   ` }, bundle: true, write: false,
@@ -527,7 +527,7 @@ test('assets and hidden assets share classification and keep the book’s explic
   } finally { app.unmount(); phone.value = true; }
 });
 
-async function mountHiddenAssets(extraAccounts = []) {
+async function mountHiddenAssets(extraAccounts = [], loanFixture = {}) {
   index = 0;
   stack = [point('#assets', null)];
   location.hash = '#assets';
@@ -547,7 +547,7 @@ async function mountHiddenAssets(extraAccounts = []) {
   const e = (id,date,postings,operationLabel,book=7) => ({id,book,date,time:'08:12',currency:'CNY',kind:'income',tags:[],postings,operationLabel});
   const events = [e(1,'2025-04-01',[[101,500]],'最早流水'),
     e(2,'2025-05-05',[[101,-100],[103,100]],'样本转出'), e(3,'2025-05-05',[[101,300]],'样本转入'),
-    e(4,'2025-05-04',[[102,250]],'美元流水'), e(5,'2025-05-05',[[101,99900]],'其他账本流水',8)];
+    e(4,'2025-05-04',[[102,250]],'美元流水'), e(5,'2025-05-05',[[101,99900]],'其他账本流水',8), ...(loanFixture.events ?? [])];
   const writes = [], fixture = {accounts,saved,events,writes,currencyPrefs:undefined};
   globalThis.fetch = async (url, options) => {
     const endpoint = url.split('?')[0].split('/').at(-1);
@@ -558,7 +558,7 @@ async function mountHiddenAssets(extraAccounts = []) {
     }
     const responses = {
       session:{user:'fixture',profileId:19}, 'state-version':{version:String(writes.length+1)},
-      state:{books:[{id:7,name:'样本账本'},{id:8,name:'其他账本'}],accounts,events,
+      state:{books:[{id:7,name:'样本账本'},{id:8,name:'其他账本'}],accounts,events, historicalLoanPlans:loanFixture.plans,
         catalogs:{7:{expense:{其他:{name:'其他',parent:'',hidden:false}}}},
         accountPresentationGroups:[[101,102,103]],currencyPrefs:fixture.currencyPrefs,settings:{multiBookEnabled:true,assetBooks:{7:saved}}},
       assetSummary:{balances:{101:700,102:250,103:100},balancesCny:{101:'700',102:'1800',103:'90'}},credit:{},
@@ -589,6 +589,117 @@ async function mountHiddenAssets(extraAccounts = []) {
   };
   return Object.assign(fixture,{all,root,app,settle,eye,open,dialog,inside,find,click});
 }
+
+test('loan row contract preserves the nominal due day and the documented full amount after settlement', () => {
+  const {loanAssetSummary} = bundle.exports;
+  assert.equal(typeof loanAssetSummary, 'function');
+  const old = a(201,'房贷','旧贷款',{balance:0,accountDisplay:{firstRepaymentDate:'2001-01-31', loanPrincipal:'100', loanPaidPeriods:12, loanTotalPeriods:12}});
+  const native = a(202,'借入','原生贷款');
+  const saved = [s.historicalLoanPlans,s.mortgages,book.value];
+  try {
+    book.value = 7;
+    s.historicalLoanPlans = [{book:7,account:201,currency:'CNY',settledOn:'2001-12-31',totals:{total:11300,remainingPrincipal:0}}];
+    s.mortgages = [{id:300,book:7,liability:202,currency:'CNY',firstDue:'2002-01-10',original:22000,remaining:0,
+      history:[{kind:'payment',principal:20000,interest:1500},{kind:'prepay',principal:2000,interest:0}, {kind:'reprice'}], rows:[]}];
+    assert.deepEqual(loanAssetSummary(old), {total:11300,monthlyDay:31,settled:true});
+    assert.deepEqual(loanAssetSummary(native), {total:23500,monthlyDay:10,settled:true});
+    book.value = 8;
+    assert.equal(loanAssetSummary(old).total,undefined, 'other ledger may not use the first ledger’s archived evidence');
+    assert.equal(loanAssetSummary(old).monthlyDay,31);
+    assert.equal(loanAssetSummary(a(203,'信贷','循环信用',{subtype:'信用卡'})),undefined);
+  } finally { [s.historicalLoanPlans,s.mortgages,book.value] = saved; }
+});
+
+test('verified historical loan receipts and plan share the phone, hidden and wide paths', async () => {
+  const account = (id,name,visible) => a(id,'房贷',name,{visible,balance:0,importedBadge:badge('贷款'),
+    accountDisplay:{version:1,loanPrincipal:'100',loanTotalPeriods:3,loanPaidPeriods:1,firstRepaymentDate:'2025-04-10'}});
+  const accounts = [account(201,'固定贷款样本',true),account(202,'隐藏贷款样本',false),
+    a(203,'信贷','未绑定贷款样本',{balance:-8800,subtype:'贷款',accountDisplay:{version:1,loanPrincipal:'100'}})];
+  const events = [], plans = [];
+  for (const [aid,base] of [[201,210],[202,220]]) {
+    const event = (id,kind,date,postings,additional={}) => ({id:base+id,book:7,kind,date,postings,
+      time:'06:12',currency:'CNY',expense:0,income:0,tags:[],canEdit:true,...additional});
+    events.push(event(0,'opening','2025-04-01',[[aid,-10000]]),
+      event(1,'repayment','2025-04-10',[[103,-3000],[aid,3000]]),
+      event(2,'expense','2025-04-10',[[103,-500]],{expense:500,note:'原利息分录',category:'其他'}),
+      event(3,'repayment','2025-04-20',[[103,-7000],[aid,7000]]),
+      event(4,'expense','2025-04-20',[[103,-100]],{expense:100,category:'其他'}),
+      event(5,'expense','2025-04-20',[[103,-100]],{expense:100,note:'同日无关分录',category:'其他'}));
+    plans.push({version:1,book:7,account:aid,currency:'CNY',principal:10000,totalPeriods:3,paidPeriods:1,
+      settledOn:'2025-04-20', installments:[{period:1,date:'2025-04-10',status:'paid',principal:3000,interest:500,rate:'3.5'},
+        {period:3,date:'2025-06-10',status:'waived',principal:4000,interest:400,rate:'3.2'}],
+      payments:[{principalEvent:base+1,interestEvent:base+2,date:'2025-04-10',principal:3000,interest:500,balanceBefore:10000,balanceAfter:7000},
+        {principalEvent:base+3,interestEvent:base+4,date:'2025-04-20',principal:7000,interest:100,balanceBefore:7000,balanceAfter:0}],
+      adjustments:[{id:'rate',kind:'rate',date:'2025-04-11',rateBefore:'3.5',rateAfter:'3.2'},
+        {id:'custom',kind:'custom',date:'2025-04-15',period:2,balanceBefore:7100,balanceAfter:7000},
+        {id:'close',kind:'settlement',date:'2025-04-20',balanceBefore:7000,balanceAfter:0}],
+      totals:{total:10600,paidPrincipal:10000,paidInterest:600,paidComplete:true,remainingPrincipal:0,remainingInterest:0}});
+  }
+  const v = await mountHiddenAssets(accounts,{events,plans});
+  const byClass = key => v.all().find(el => String(el.props.class).split(' ').includes(key));
+  const detail = () => byClass('loan-account-detail'), plan = () => byClass('loan-plan-page');
+  const click = async (name,scope) => { const el = v.click(name, scope && flatten(scope)); await v.settle(); return el; };
+  const openDetail = async name => {
+    await click(`${name}详情`);
+    assert.ok(detail());
+    assert.match(text(detail()), /已还清.*剩余未还.*贷款总额（本息）/);
+    assert.match(text(detail()), /流入\s*¥\s*106(?:\.00)?/);
+    assert.match(text(detail()), /流入\s*¥\s*71(?:\.00)?/);
+    assert.match(text(detail()), /欠款.*70(?:\.00)?.*0(?:\.00)?/);
+    assert.doesNotMatch(text(detail()), /可用额度|本期还款|同日无关分录/);
+  };
+  const checkPlan = async () => {
+    const link = await click('查看贷款计划', detail());
+    assert.ok(plan());
+    assert.match(text(plan()), /贷款计划.*已还本息.*剩余本息.*已还本金.*剩余本金.*已还利息.*剩余利息/);
+    assert.match(text(plan()), /第 1 期.*已还款.*第 3 期.*提前结清未扣款/);
+    assert.match(text(plan()), /仅显示已核实的期表/);
+    assert.match(text(plan()), /利率调整.*自定义贷款.*提前结清/);
+    assert.equal((await click('按本金',plan())).props['aria-pressed'],true);
+    await click('返回',plan());
+    assert.equal(plan(),undefined);
+    assert.equal(document.activeElement?.props['aria-label'],link.props['aria-label']);
+  };
+  const editPlan = async hidden => {
+    await click('查看贷款计划',detail());
+    await click('编辑贷款设置',plan());
+    if (hidden) assert.equal(v.dialog(),undefined);
+    const heading = v.find('h2','修改账户');
+    assert.ok(heading);
+    assert.equal(v.find('input','名称')?.value, hidden ? '隐藏贷款样本' : '固定贷款样本');
+    assert.ok(v.all().some(el => el.props['data-credit-fields'] === 'loan'));
+    await click('返回',heading.parent);
+    assert.ok(plan());
+    await click('返回',plan());
+  };
+  try {
+    await openDetail('固定贷款样本');
+    await checkPlan();
+    const interest = flatten(detail()).find(el => el.props['data-event-id'] === 212);
+    assert.ok(interest);
+    interest.props.onClick({currentTarget:interest});
+    await v.settle();
+    assert.ok(v.all().some(el => el.tag==='dialog' && text(el).includes('原利息分录')));
+    history.back();
+    await v.settle();
+    await editPlan(false);
+    await click('返回',detail());
+    await v.open();
+    await openDetail('隐藏贷款样本');
+    await checkPlan();
+    await editPlan(true);
+    await click('返回',detail());
+    history.back();
+    await v.settle();
+    phone.value = false;
+    await v.settle();
+    await openDetail('固定贷款样本');
+    await checkPlan();
+    await click('未绑定贷款样本详情');
+    assert.match(text(detail()), /未核对本息/);
+    assert.deepEqual(v.writes,[]);
+  } finally { v.app.unmount(); phone.value = true; }
+});
 
 function swipeAssetRow(row) {
   const event = {isPrimary:true,button:0,pointerId:4,clientX:240,clientY:100,currentTarget:row,target:row};
