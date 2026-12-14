@@ -39,6 +39,9 @@ const template = templateAction === "saveTemplate" || templateAction === "postTe
 const savingTemplate = templateAction === "saveTemplate";
 const {prefs}=usePersonalization(()=>owner);
 const prefilled = !!seed.copied || editing || (template && !!seed.id);
+const legacySide = prefilled && (seed.missingTransferSide === "out" || seed.missingTransferSide === "in")
+  ? seed.missingTransferSide : undefined;
+const legacyEdit = editing && !!legacySide;
 const modes: Mode[] = ["expense", "income", "transfer"];
 const defaultMode = templateAction === "entry" && prefs.value.rememberEntryType
   ? lastEntryMode(owner) : "expense";
@@ -161,7 +164,7 @@ const chips = computed(() => [
   ...(mode.value === "expense"
     ? [...(s.settings.claims ? ["报销"] : []), ...(prefs.value.expenseDiscount || Number(f.discount) ? ["优惠"] : [])]
     : []),
-  ...(mode.value === "transfer" ? ["手续费"] : []),
+  ...(mode.value === "transfer" && !legacyEdit ? ["手续费"] : []),
   ...(locationPreferences.value.enabled ? ["位置"] : []),
   "标签",
   ...(templateAction !== "saveTemplate" && (s.settings.billImagesEnabled !== false || editing || files.value.length || committed.value) ? ["图片"] : []),
@@ -208,7 +211,7 @@ async function closeTool(change?:Row) {
   opener?.focus();
 }
 function press(k: string) {
-  if (locked.value) return;
+  if (locked.value || legacyEdit) return;
   expression.value = editExpression(expression.value, k).value;
 }
 function submitExpression(event: KeyboardEvent) {
@@ -302,8 +305,8 @@ function payload() {
     if (selected.some(id => id != null && !postingAccount(f.book, id)))
       throw Error(template ? "模板账户不可用，请重新选择" : "账户不可用，请重新选择");
   }
-  if (transfer && !account) throw Error("请选择转出账户");
-  if (transfer && (!target.value || target.value === account))
+  if (transfer && !legacyEdit && !account) throw Error("请选择转出账户");
+  if (transfer && !legacyEdit && (!target.value || target.value === account))
     throw Error("请选择不同的转出和转入账户");
   if (!f.date || !f.time) throw Error("请填写日期和交易时间");
   const data: Row = {
@@ -323,7 +326,7 @@ function payload() {
   if(hasPair.value && rate.value) Object.assign(data,{confirmedRate:rate.value,rateTarget:targetCode.value});
   else if(editing && seed.original.confirmedRate) data.confirmedRate=null;
   if (transfer) {
-    data.to = target.value;
+    data.to = legacyEdit ? target.value ?? null : target.value;
     if (cross.value) {
       const signed = editing && Number(seed.received) < 0 && f.received.startsWith("-");
       data.received = editing && f.received === seed.received ? seed.received
@@ -549,17 +552,20 @@ async function save(again: boolean) {
         <template v-else
           ><div class="entry-transfer">
             <label
-              ><button aria-label="转出账户" @click="openPanel('转出账户')"><AccountBadge v-if="outgoingAccount" :account="outgoingAccount" />{{outgoingAccount?.name || '请选择转出账户'}}</button></label
+              ><button aria-label="转出账户" :disabled="legacyEdit" @click="openPanel('转出账户')"><AccountBadge v-if="outgoingAccount" :account="outgoingAccount" />{{outgoingAccount?.name || (legacySide === 'out' ? '' : '请选择转出账户')}}</button></label
             ><button
               aria-label="交换账户"
+              :disabled="legacyEdit || (!!legacySide && (!source || !target))"
               @click="[source, target] = [target, source]"
             >
               <Icon name="transfer" :size="20" /></button
             ><label
-              ><button aria-label="转入账户" @click="openPanel('转入账户')"><AccountBadge v-if="incomingAccount" :account="incomingAccount" />{{incomingAccount?.name || '请选择转入账户'}}</button></label
+              ><button aria-label="转入账户" :disabled="legacyEdit" @click="openPanel('转入账户')"><AccountBadge v-if="incomingAccount" :account="incomingAccount" />{{incomingAccount?.name || (legacySide === 'in' ? '' : '请选择转入账户')}}</button></label
             >
           </div>
           <output v-if="source || target">{{ transferTitle }}</output>
+          <small v-if="legacyEdit">历史单边转账：原金额及账户保留</small>
+          <small v-else-if="legacySide && (!source || !target)">历史草稿保留空端；新转账仍需两个账户。</small>
           <label v-if="cross" class="entry-received"
             >对方实收（{{
               s.accounts.find((a) => a.id === target)?.currency
@@ -613,7 +619,7 @@ async function save(again: boolean) {
             inputmode="none"
             maxlength="96"
             :placeholder="savingTemplate ? '0.00' : '0.' + '0'.repeat(prefs.minimumDecimals)"
-            :disabled="locked"
+            :disabled="locked || legacyEdit"
             @input="
               expression = expression
                 .replaceAll('*', '×')
@@ -644,7 +650,7 @@ async function save(again: boolean) {
           </button>
         </div>
       </div>
-      <NumericKeypad embedded :disabled="locked" :finish-disabled="busy"
+      <NumericKeypad embedded :disabled="locked || legacyEdit" :finish-disabled="busy"
         :finish-label="savingTemplate ? '保存模板' : '完成'" @press="press" :finish="() => save(false)">
         <template v-if="savingTemplate">保存<br/>模板</template><template v-else>完成</template>
       </NumericKeypad>

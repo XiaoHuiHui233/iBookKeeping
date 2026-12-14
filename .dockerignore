@@ -7320,7 +7320,9 @@
 !ui/LoanPlanView.vue
 !ui/loanPlan.ts
 !dist/assets/BillMap-7-2zGm4T.css
-!dist/assets/BillMap-Cle5UTml.js
-!dist/assets/index-CH_g8nHI.css
-!dist/assets/index-CzXFFRBU.js
 !ui/TransactionTags.vue
+!dist/assets/BillMap-BCS0XA39.js
+!dist/assets/index-DSijfirU.css
+!dist/assets/index-N4MtUd0d.js
+!ledger/transfer_endpoints.py
+!ui/legacyTransfer.ts

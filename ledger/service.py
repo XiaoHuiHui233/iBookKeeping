@@ -562,9 +562,11 @@ def load_books(user):
 
 
 def amendment_handlers():
-    from . import account_presentation, historical_loan_plan, import_note_amendment, manual_root_amendment, root_amendment
+    from . import (account_presentation, historical_loan_plan, import_note_amendment,
+                   manual_root_amendment, root_amendment, transfer_endpoints)
     return {account_presentation.CREDIT_ACTION: account_presentation.record,
             account_presentation.LOGO_ACTION: account_presentation.record,
+            transfer_endpoints.ACTION: transfer_endpoints.replay,
             **{module.ACTION: module.record for module in
                (account_presentation, historical_loan_plan, import_note_amendment, manual_root_amendment, root_amendment)}}
 
@@ -573,6 +575,7 @@ def amendment_handlers():
 def apply(user, action, p, key, *, executed_at=None, replay=False, calendar_version=None, manual_claim=False, history_proof=None, strict_currency=False, internal_archived_savings=False):
     from .installments import ACTIONS as installment_actions
     from .historical_installments import RESUME
+    require("missingTransferSide" not in p, "缺失转账端点仅限历史修正")
     if action == "adjust" and "adjustVersion" in p:
         from .balance_adjustments import validate_payload
         validate_payload(p)

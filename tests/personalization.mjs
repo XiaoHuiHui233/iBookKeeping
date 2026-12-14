@@ -180,6 +180,9 @@ globalThis.fetch = async (url, opts) => {
     case "/api/v1/receipts/126":
     case "/api/v1/receipts/127":
     case "/api/v1/receipts/128":
+    case "/api/v1/receipts/851":
+    case "/api/v1/receipts/852":
+    case "/api/v1/receipts/853":
       assert.equal(opts.method, "GET");
       result = {items: []};
       break;
@@ -208,6 +211,7 @@ const bundle = await build({
     resolveDir: process.cwd(),
     contents: `
  export * from './ui/store';export * from './ui/personalLedger';export * from './ui/personalization';
+ export {reportMetrics} from './ui/reportMetrics';
  export {recommended} from './ui/assetPreferences';
  export {phone, tablet} from './ui/appearance';
  export {default as AccountDetail} from './ui/AssetAccountDetail.vue';
@@ -950,6 +954,69 @@ set("minimumDecimals", 0);
 await settle();
 assert.match(metricText(homeExpense), /1,201$/);
 set("minimumDecimals", 5);
+{
+  const make = (id, missing, delta, kind = "transfer") => ({
+    id, kind, missingTransferSide: missing, book: 8, date: mod.exports.day.value, time: "08:52",
+    timezone: "Asia/Shanghai", currency: "CNY", canEdit: kind === "transfer", canDelete: false,
+    operationLabel: kind === "metadata" ? "历史记录" : "转账", expense: 0, income: 0,
+    historical: {source_ids: [String(id)], source_type: 4, amount: 96000},
+    postings: [[3, delta]], tags: ["单边夹具"], note: `单边流水${id}`,
+  });
+  const received = make(851, "out", 3123), sent = make(852, "in", -764), zero = make(853, "in", 0, "metadata");
+  const metrics = mod.exports.reportMetrics([received, sent, zero], []);
+  assert.deepEqual(metrics["转账"].map(x => [x.event.id, x.amount]), [[851, 3123], [852, 764]]);
+  s.events.push(received, sent, zero);
+  find(e => e.props.type === "search").props["onUpdate:modelValue"]("单边夹具");
+  await settle();
+  assert.match(contents(find(ledgerButton(851))), /\+31\.23000.*→.*测试账户/);
+  assert.match(contents(find(ledgerButton(852))), /-7\.64000.*测试账户.*→/);
+  assert.doesNotMatch(contents(find(ledgerButton(853))), /960|undefined/);
+  const accountValue = side => el => el.props["data-transfer-account"] === side;
+  for (const phone of [false, true]) {
+    mod.exports.phone.value = phone;
+    await settle();
+    await click(ledgerButton(851));
+    const nodes = descendants(find(isTransaction));
+    assert.equal(contents(nodes.find(accountValue("out"))).trim(), "");
+    assert.match(contents(nodes.find(accountValue("in"))), /测试账户/);
+    if (phone) await click(el => el.props["aria-label"] === "关闭" && nodes.includes(el));
+    else await click(transactionClose);
+  }
+  mod.exports.phone.value = false;
+  await settle();
+  await click(ledgerButton(851));
+  const pick = side => e => e.type === "button" && e.props["aria-label"] === side;
+  const textOnly = el => descendants(el).filter(n => n.type !== "comment").map(n => n.text).join("").trim();
+  await click(e => e.type === "button" && contents(e) === "复制账单");
+  assert.equal(textOnly(find(pick("转出账户"))), "");
+  assert.match(contents(find(pick("转入账户"))), /测试账户/);
+  const count = writes.length;
+  await click(e => e.props["aria-label"] === "完成");
+  assert.equal(writes.length, count, "复制草稿不能绕过新转账的双端验证");
+  await click(e => e.props.class === "entry-close");
+  await click(ledgerButton(851));
+  await click(e => e.type === "button" && contents(e) === "更正流水");
+  assert.equal(textOnly(find(pick("转出账户"))), "");
+  assert.match(contents(find(pick("转入账户"))), /测试账户/);
+  assert.equal(find(pick("转入账户")).props.disabled, true);
+  assert.equal(find(e => e.type === "input" && e.props["aria-label"] === "金额").props.disabled, true);
+  await click(e => e.props["aria-label"] === "完成");
+  assert.equal(writes.at(-1).action, "correct");
+  const {account: from, to, amount, id, missingTransferSide} = writes.at(-1).data;
+  assert.deepEqual([from, to, amount, id, missingTransferSide], [null, 3, "31.23", 851, undefined]);
+  for (const mobile of [true, false]) {
+    const asset = mount(mod.exports.AccountDetail, {account, mobile, showSigns: true, display: ledgerFmt,
+      flows: {"2026-01": [received, sent, zero].map(event => ({event, delta: event.postings[0][1], balance: 7000}))}});
+    const row = n => asset.all().find(isPosting(n));
+    assert.match(contents(row(851)), /→ 测试账户.*\+¥?31\.23000/);
+    assert.match(contents(row(852)), /测试账户 →.*-¥?7\.64000/);
+    assert.match(contents(row(853)), /测试账户 →/);
+    asset.unmount();
+  }
+  s.events.splice(s.events.findIndex(e => e.id === 851), 3);
+  find(e => e.props.type === "search").props["onUpdate:modelValue"]("");
+  await settle();
+}
 // The same current-month event is reachable through the tablet's daily list and
 // receipt, the separate calendar route, and the phone's yearly filter.
 {

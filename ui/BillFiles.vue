@@ -29,6 +29,7 @@ const filters = computed(() => ({
   book: targetBook.value,
   account: account.value,
   kind: kind.value,
+  output: output.value,
 }));
 let generation = 0,
   request: Row | undefined;
@@ -55,7 +56,7 @@ watch(
     count.value = undefined;
     error.value = "";
     try {
-      const r = await api("bill-export", f);
+      const r = await api("bill-export", { ...f, countOnly: true });
       if (current) count.value = r.count;
     } catch (e) {
       if (current) error.value = String(e);
@@ -91,15 +92,12 @@ async function action(confirm = false) {
   const version = generation;
   try {
     if (!props.importing) {
-      const r = await api("bill-export", {
-        ...filters.value,
-        output: output.value,
-      });
+      const r = await api("bill-export", filters.value);
       if (r.count !== count.value) {
         count.value = r.count;
         throw Error("匹配数量已更新，请核对后导出");
       }
-      const name = "普通流水_" + start.value + "_" + end.value + ".";
+      const name = (output.value === "csv" ? "账单_" : "普通流水_") + start.value + "_" + end.value + ".";
       if (output.value === "csv") csvFile(r.csv, name + "csv");
       else download(r.file, name + "json");
       outcome.value = "已生成 " + r.count + " 笔流水文件";
@@ -242,7 +240,7 @@ async function action(confirm = false) {
         <p v-else>按文件内编号使用当前用户的账本和账户。解析后请核对目标。</p>
         <label v-if="!importing"
           >流水类型<select aria-label="流水类型" v-model="kind">
-            <option value="">全部普通流水</option>
+            <option value="">{{ output === 'csv' ? '全部可导出流水' : '全部普通流水' }}</option>
             <option
               v-for="k in ['expense', 'income', 'transfer', 'repayment']"
               :value="k"
@@ -268,7 +266,7 @@ async function action(confirm = false) {
                 : "正在核对范围"
               : count
                 ? "匹配 " + count + " 笔流水"
-                : "所选范围内没有普通流水"
+                : "所选范围内没有可导出流水"
           }}
         </p>
         <small>收据图片请使用设置中的「备份与恢复」。</small>
@@ -317,8 +315,8 @@ async function action(confirm = false) {
         版仅提供编号，请仔细核对目标。
       </p>
       <p>
-        分析 CSV 每笔一行，转账保留两侧账户变动，不适用于重新导入。原生 JSON
-        可交换手工普通流水及更正。完整历史与图片请使用备份。
+        分析 CSV 每笔一行；历史转账缺失的转出或转入账户留空，不适用于重新导入。
+        原生 JSON 只交换手工普通流水及更正。完整历史与图片请使用备份。
       </p>
       <button @click="help?.close()">关闭</button>
     </dialog>

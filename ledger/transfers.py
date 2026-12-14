@@ -11,6 +11,19 @@ def without_category(row):
     return {k: v for k, v in row.items() if k not in ("category", "categoryPath")}
 
 
+def endpoints(event):
+    """Return (out, in) posting slots, not null entries in postings."""
+    legs = event["postings"]
+    if len(legs) == 1:
+        if event.get("missingTransferSide") == "out":
+            return None, legs[0]
+        if event.get("missingTransferSide") == "in":
+            return legs[0], None
+    if event["kind"] in ("transfer", "repayment") and len(legs) == 2:
+        return legs[0], legs[1]
+    return None, None
+
+
 def direction(state, source, target):
     kinds = {
         a["id"]: a.get("kind") for a in state["accounts"]

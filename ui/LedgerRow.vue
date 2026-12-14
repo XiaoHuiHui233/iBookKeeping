@@ -10,6 +10,7 @@ import { acct, billClock, ledgerFmt as fmt, locationPreferences, profileId, s, t
 import { appBase } from "./appBase";
 import { computed } from "vue";
 import { displayAmount } from "./personalLedger";
+import { legacyTransferRoute } from "./legacyTransfer";
 import {usePersonalization} from "./personalization";
 import {useRowSwipe} from "./useRowSwipe";
 const {prefs}=usePersonalization(()=>profileId.value);
@@ -102,7 +103,7 @@ const actions = [
         @error="(e) => (e.target as HTMLImageElement).hidden = true" />
       <span class="amount">
         <span :data-flow="billFlow(event, devicePrefs.bills)">{{ amountText }}<template v-if="showDateAndCurrency || showCurrency"> {{ event.currency }}</template></span>
-        <small>{{ event.postings.length ? acct(event.postings[0][0]) : "无账户" }}</small>
+        <small>{{ legacyTransferRoute(event, acct) ?? (event.postings.length ? acct(event.postings[0][0]) : "无账户") }}</small>
       </span>
     </button>
     <div class="swipe-actions" :class="{'receipt-actions':event.isReimbursementReceipt || event.kind==='receipt'}" :style="{width:width+'px'}" :inert="!active || drag !== undefined">

@@ -511,6 +511,7 @@ def workflow(s, action, p, stamp=None):
             e = lookup(s["events"], ref)
             require(
                 e["kind"] == "transfer"
+                and len(e["postings"]) == 2
                 and e["postings"][1][1] == n
                 and lookup(s["accounts"], e["postings"][1][0])["currency"]
                 == plan["currency"],

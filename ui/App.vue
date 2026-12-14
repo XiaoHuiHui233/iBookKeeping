@@ -103,6 +103,7 @@ import SupplementalHistory from "./SupplementalHistory.vue";
 import PersonalizationPage from "./PersonalizationPage.vue";
 import {usePersonalization} from "./personalization";
 import {amountMatches, copyDraft, displayAmount} from "./personalLedger";
+import {legacyEndpoints, legacyTransferDraft, legacyTransferRoute} from "./legacyTransfer";
 const {prefs:personal}=usePersonalization(()=>profileId.value);
 const tabs = {
     books: "账本",
@@ -190,6 +191,12 @@ const route = ref(routeFromHash()),
 provide("categoryBillDetails", (event:Row) => detail.value = event);
 provide("categoryBillAction", rowAction);
 const phoneBill = computed(() => phone.value && route.value === "books");
+const legacyDetail = computed(() => detail.value && legacyEndpoints(detail.value));
+const detailSides = computed(() => {
+  const legs = legacyDetail.value;
+  return legs ? (["out", "in"] as const).map(side => ({side, id: legs[side]?.[0],
+    label: side === "out" ? "转出账户" : "转入账户"})) : [];
+});
 const billLegs = computed(() => {
   const event = detail.value;
   if (!event || !phoneBill.value) return [];
@@ -475,7 +482,7 @@ function rowAction(action: "refund" | "correct" | "deleteEntry", row: Row) {
       account: row.postings[0]?.[0] ?? null, to: row.postings[1]?.[0],
       amount: String(amount / 100),
       received: String((row.postings[1]?.[1] || 0) / 100),
-      discount: String((row.discount || 0) / 100), fee: String((row.fee || 0) / 100) });
+      discount: String((row.discount || 0) / 100), fee: String((row.fee || 0) / 100), ...legacyTransferDraft(row) });
   } else if (action === "refund" && row.canRefund) {
     const refunded = s.events.reduce((sum, e) => sum + (e.original === row.id ? e.refunded || 0 : 0), 0);
     const eligible = bookAccounts(row.book,true).filter(a => a.currency === row.currency);
@@ -2300,7 +2307,7 @@ window.addEventListener("keydown", (e) => {
         <div v-for="event in list" :key="event.id" class="row">
           <CategorySymbol v-if="categoryOperation(event.kind)" :row="catalog(event.book,categoryOperation(event.kind))[event.categoryPath ?? event.category]" :path="event.categoryPath ?? event.category ?? ''" />
           <span class="grow">{{ event.operationLabel || names[event.kind] }}<small>{{ eventCategoryLabel(event) }}</small><TransactionTags :event="event" /></span>
-          <span v-for="[id,delta] in event.postings" :key="id">{{ acct(id) }}<small class="bookkeeping-number" :data-flow="billFlow(event,devicePrefs.bills)">{{ fmt(delta,s.accounts.find(a=>a.id===id)?.currency) }} {{ s.accounts.find(a=>a.id===id)?.currency }}</small></span>
+          <span v-for="[id,delta] in event.postings" :key="id">{{ legacyTransferRoute(event, acct) ?? acct(id) }}<small class="bookkeeping-number" :data-flow="billFlow(event,devicePrefs.bills)">{{ fmt(delta,s.accounts.find(a=>a.id===id)?.currency) }} {{ s.accounts.find(a=>a.id===id)?.currency }}</small></span>
         </div>
         <button v-if="after" @click="fetchMonth(true)">加载更多流水</button>
         <p v-if="!list.length">暂无数据</p>
@@ -2942,7 +2949,7 @@ window.addEventListener("keydown", (e) => {
           <template v-for="leg in billLegs">
             <div><dt>金额</dt><dd :data-flow="billFlow(detail,devicePrefs.bills)">{{ leg.unit.symbol }}<span class="bookkeeping-number">{{ detailAmount(leg.amount,leg.unit.code) }}</span></dd></div>
             <div><dt>货币</dt><dd>{{ leg.unit.name }} ({{ leg.unit.code }})</dd></div>
-            <div><dt>账户</dt><dd>{{ acct(leg.id) }}<template v-if="leg.kind"> ({{ leg.kind }})</template></dd></div>
+            <div v-if="!legacyDetail"><dt>账户</dt><dd>{{ acct(leg.id) }}<template v-if="leg.kind"> ({{ leg.kind }})</template></dd></div>
           </template>
         </dl>
         <dl v-if="detail.note || detail.tags?.length">
@@ -2962,6 +2969,9 @@ window.addEventListener("keydown", (e) => {
         {{ detail.operationLabel ? detail.operationLabel : [names[detail.kind], eventCategoryLabel(detail)].filter(Boolean).join(" · ") }}
       </p>
       </template>
+      <dl v-if="legacyDetail" class="legacy-transfer-accounts">
+        <div v-for="leg in detailSides" :key="leg.side"><dt>{{ leg.label }}</dt><dd :data-transfer-account="leg.side">{{ leg.id == null ? '' : acct(leg.id) }}</dd></div>
+      </dl>
       <PostingBadges :event="detail" />
       <p v-if="detail.executedAt">
         服务器实际执行 {{ new Date(detail.executedAt).toLocaleString() }}
@@ -2969,7 +2979,7 @@ window.addEventListener("keydown", (e) => {
       <p v-if="detail.confirmedRate && !(accountTransaction && hidden)">本笔确认汇率 · 1 {{detail.currency}} = {{detail.confirmedRate}} {{detail.rateTarget}}</p>
       <template v-if="!phoneBill">
       <p v-for="[id, n] in detail.postings">
-        {{ acct(id) }}　<span class="bookkeeping-number" :data-flow="billFlow(detail,devicePrefs.bills)">{{ detailAmount(n,s.accounts.find(a=>a.id===id)?.currency) }}</span>
+        <template v-if="!legacyDetail">{{ acct(id) }}　</template><span class="bookkeeping-number" :data-flow="billFlow(detail,devicePrefs.bills)">{{ detailAmount(n,s.accounts.find(a=>a.id===id)?.currency) }}</span>
         {{ s.accounts.find((a) => a.id === id)?.currency }}
       </p>
       <p v-if="detail.note">{{ detail.note }}</p>

@@ -16,6 +16,7 @@ from .categories import catalogs, event_path
 from .exchange import ORDINARY, export_entries, references, transaction_payload
 from .models import Command, Ledger
 from .service import apply, lookup, money, mutate, require, snapshot
+from .transfers import endpoints
 
 HEADER = ["日期", "类型", "金额", "币种", "备注"]
 LABEL = {"expense": "支出", "income": "收入", "transfer": "转账", "repayment": "还款"}
@@ -344,13 +345,15 @@ def filtered_export(user, p):
         if p.get(field):
             lookup(state[group], p[field])
     require(not p.get("kind") or p["kind"] in ORDINARY, "流水类型无效")
+    output = p.get("output", "csv")
+    require(output in ("csv", "json"), "导出格式无效")
     events = [
         e
         for e in state["events"]
         if start <= e["date"] <= end
-        and e["kind"] in ORDINARY
+        and (e["kind"] in ORDINARY or output == "csv" and e.get("missingTransferSide") and e["kind"] == "metadata")
         and (not p.get("book") or e["book"] == p["book"])
-        and (not p.get("kind") or e["kind"] == p["kind"])
+        and (not p.get("kind") or ("transfer" if e["kind"] == "metadata" else e["kind"]) == p["kind"])
         and (not p.get("account") or any(a == p["account"] for a, _ in e["postings"]))
     ]
     ids = set(
@@ -358,8 +361,10 @@ def filtered_export(user, p):
             "result__id", flat=True
         )
     )
-    events = [e for e in events if e["id"] in ids]
+    events = [e for e in events if e["id"] in ids or output == "csv" and e.get("missingTransferSide")]
     result = {"count": len(events)}
+    if p.get("countOnly") is True:
+        return result
     if p.get("output") == "json":
         result["file"] = export_entries(user, events)
     if p.get("output") == "csv":
@@ -378,6 +383,8 @@ def filtered_export(user, p):
                 "收入",
                 "账户变动（按账户币种）",
                 "备注",
+                "转出账户",
+                "转入账户",
             ]
         )
         for e in events:
@@ -393,11 +400,12 @@ def filtered_export(user, p):
             for ident, delta in e["postings"]:
                 a = lookup(state["accounts"], ident)
                 legs.append(f"{a['name']} #{ident} {delta / 100:.2f} {a['currency']}")
+            source, target = endpoints(e)
             writer.writerow(
                 [
                     e["date"],
                     e["time"],
-                    LABEL[e["kind"]],
+                    LABEL.get(e["kind"], "历史记录"),
                     cell(lookup(state["books"], e["book"])["name"]),
                     cell(label),
                     e["currency"],
@@ -405,6 +413,8 @@ def filtered_export(user, p):
                     f"{e['income'] / 100:.2f}",
                     cell(" / ".join(legs)),
                     cell(e["note"]),
+                    cell(lookup(state["accounts"], source[0])["name"]) if source else "",
+                    cell(lookup(state["accounts"], target[0])["name"]) if target else "",
                 ]
             )
         result["csv"] = "\ufeff" + stream.getvalue()
