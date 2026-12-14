@@ -177,6 +177,18 @@ def exercise_unused_account_delete(users, apply):
         raise AssertionError("must not remove an opening with an attachment")
     assert snapshot(owner) == before
     assert Receipt.objects.filter(pk=receipt.pk).exists()
+    make_command = lambda op: dict(owner=owner.pk, book=book, changes={"organize":{"operation":op, "account":attached}})
+    apply(owner, "assetPreferences", make_command("archive"), "archive-protected")
+    archived = snapshot(owner)
+    try:
+        apply(owner, "assetPreferences", make_command("deleteArchived"), "delete-protected-archive")
+    except ValueError as exc:
+        assert "已有流水" in str(exc), str(exc)
+    else:
+        raise AssertionError("archived deletion must retain even a native zero opening")
+    assert snapshot(owner) == archived
+    assert Receipt.objects.filter(pk=receipt.pk).exists()
+    apply(owner, "assetPreferences", make_command("restore"), "restore-protected")
     receipt.delete()
     assert delete(empty)["id"] == empty
     after: dict[str, Any] = snapshot(owner)

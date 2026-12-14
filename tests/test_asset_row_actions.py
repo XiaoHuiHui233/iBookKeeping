@@ -80,6 +80,38 @@ class AssetRowTests(unittest.TestCase):
         self.assertEqual(expected['accountOrder'], [1, 3, 4, 6])
         self.assertEqual(self.state['events'], original['events'])
 
+    def test_archive_delete_uses_real_account_guard_and_requires_archive_membership(self):
+        for ident, reason in [(1, '不在已归档'), (5, '不属于')]:
+            original = deepcopy(self.state)
+            with self.subTest(ident=ident), self.assertRaisesRegex(ValueError, reason):
+                self.organize('deleteArchived', account=ident)
+            self.assertEqual(self.state, original)
+        for field, patch, reason in [
+            ('events', [dict(id=12, postings=[[1, 0]], revisions=[dict(postings=[[6, -8]])])], '已有流水'),
+            ('rules', [dict(params={'to': 6})], '计划或模板'),
+            ('accountPresentationGroups', [[6, 1]], '合并账户组'),
+        ]:
+            old = self.state.get(field, None)
+            self.state[field] = patch
+            original = deepcopy(self.state)
+            with self.subTest(field=field), self.assertRaisesRegex(ValueError, reason):
+                self.organize('deleteArchived', account=6)
+            self.assertEqual(self.state, original)
+            if old is None:
+                self.state.pop(field)
+            else:
+                self.state[field] = old
+        archived = self.state['accounts'][5]
+        archived['source_id'] = 'fixture'
+        original = deepcopy(self.state)
+        with self.assertRaisesRegex(ValueError, '迁移历史'):
+            self.organize('deleteArchived', account=6)
+        self.assertEqual(self.state, original)
+        archived.pop('source_id')
+        self.organize('deleteArchived', account=6)
+        self.assertNotIn(6, [a['id'] for a in self.state['accounts']])
+        self.assertEqual(self.state['settings']['assetBooks']['1']['archivedAccounts'], [])
+
 
 if __name__ == '__main__':
     unittest.main()

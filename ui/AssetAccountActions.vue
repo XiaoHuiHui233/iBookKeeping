@@ -3,11 +3,12 @@ import { ref } from "vue";
 import type { Row } from "./store";
 import AnchoredActionMenu from "./surfaces/AnchoredActionMenu.vue";
 
-defineProps<{ account: Row; mode: "menu" | "archive" | "delete"; anchor?: HTMLElement; busy: boolean; error: string }>();
+defineProps<{ account: Row; mode: "menu" | "archive" | "delete"; archived?: boolean; anchor?: HTMLElement; busy: boolean; error: string }>();
 const emit = defineEmits<{
   change: [mode: "" | "archive" | "delete"];
   confirm: [operation: "archive" | "delete" | "hide" | "unhide"];
   edit: [];
+  restore: [];
 }>();
 const menu = ref<InstanceType<typeof AnchoredActionMenu>>();
 const first = ref<HTMLButtonElement>();
@@ -18,12 +19,13 @@ defineExpose({
 </script>
 
 <template>
-  <AnchoredActionMenu v-if="mode === 'menu' && anchor" ref="menu" :anchor="anchor" label="账户操作" @dismiss="!busy && emit('change', '')">
-    <button ref="first" type="button" class="action-pill" :disabled="busy" @click="emit('edit')">修改</button>
-    <button type="button" class="action-pill" :disabled="busy" @click="emit('confirm', account.visible === false ? 'unhide' : 'hide')">
+  <AnchoredActionMenu v-if="mode === 'menu' && anchor" ref="menu" :anchor="anchor" :archive-bubble="archived" label="账户操作" @dismiss="!busy && emit('change', '')">
+    <button ref="first" type="button" class="action-pill" :autofocus="archived" :disabled="busy" @click="emit('edit')">修改</button>
+    <button v-if="archived" type="button" class="action-pill" :disabled="busy" @click="emit('restore')">取消归档</button>
+    <button v-else type="button" class="action-pill" :disabled="busy" @click="emit('confirm', account.visible === false ? 'unhide' : 'hide')">
       {{ account.visible === false ? '取消隐藏' : '隐藏' }}
     </button>
-    <button type="button" class="action-pill" :disabled="busy" @click="emit('change', 'archive')">归档账户</button>
+    <button v-if="!archived" type="button" class="action-pill" :disabled="busy" @click="emit('change', 'archive')">归档账户</button>
     <button type="button" class="action-pill destructive" :disabled="busy" @click="emit('change', 'delete')">删除账户</button>
     <p v-if="error" class="action-error" role="alert">{{ error }}</p>
   </AnchoredActionMenu>
@@ -62,6 +64,9 @@ button { min-height: 44px; background: light-dark(#e9e9ec, #373739); }
   font-weight: 500;
   overflow-wrap: anywhere;
 }
+.archive-action-bubble .action-pill { color: #fff; background: rgb(255 255 255 / 14%); }
+.archive-action-bubble .action-pill.destructive { color: #ff797b; }
+.archive-action-bubble .action-pill:active:not(:disabled) { background: rgb(255 255 255 / 22%); }
 .action-pill:focus-visible { outline: 2px solid var(--blue); outline-offset: -2px; }
 .action-pill:active:not(:disabled) { background: light-dark(rgb(0 0 0 / 12%), rgb(255 255 255 / 18%)); }
 .action-error { padding: 2px 6px; }

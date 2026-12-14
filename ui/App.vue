@@ -1221,7 +1221,8 @@ function openSelectedAssetEntry(kind: AssetEntryKind) {
   open("entry", assetEntrySeed(account, kind));
 }
 type PhoneAssetOverlay = "menu" | "groups" | "archive";
-type ArchiveLayer = { view: "archive"; scope: string; epoch: string; account?: number; restore?: boolean };
+type ArchiveAccountAction = "menu" | "edit" | "restore" | "delete";
+type ArchiveLayer = { view: "archive"; scope: string; epoch: string; account?: number; action?: ArchiveAccountAction };
 const phoneAssetOverlay = ref<PhoneAssetOverlay | "">("");
 // The archive is a standalone destination from both the phone and wide menus.
 const archiveAllowed = computed(() => route.value === "assets" && !!hiddenScope.value);
@@ -1235,7 +1236,8 @@ const archiveListView = ref<InstanceType<typeof ArchivedAccounts>>();
 const archiveDetail = ref<InstanceType<typeof AssetAccountDetail>>();
 const archiveMore = ref<HTMLButtonElement>();
 const archiveDetailId = ref<number>();
-const archiveActionId = ref<number>();
+const archiveAccountAction = ref<ArchiveAccountAction>();
+const archiveActionMenu = ref<InstanceType<typeof AssetAccountActions>>();
 let archiveListOrigin: {id: number; trigger?: HTMLElement; scroll: number} | undefined;
 let archiveScopeEpoch = randomUUID();
 let phoneAssetOverlayReturning = false;
@@ -1261,7 +1263,7 @@ async function renderPhoneAssetOverlay(view: PhoneAssetOverlay | "", restoreFocu
   phoneAssetOverlay.value = view;
   assetPanel.value = view === "menu" ? "" : view;
   if (view !== "archive") {
-    archiveActionId.value = archiveDetailId.value = undefined;
+    archiveAccountAction.value = archiveDetailId.value = undefined;
     archiveListOrigin = undefined;
   }
   if (!restoreFocus) return;
@@ -1302,14 +1304,15 @@ function currentArchiveLayer(): ArchiveLayer | undefined {
   if (archiveAllowed.value && phoneAssetOverlay.value === "archive" && state?.scope === hiddenScope.value &&
       state.view === "archive" && state.epoch === archiveScopeEpoch) return state;
 }
-async function renderArchiveDetail(id: number | undefined, action = false) {
+async function renderArchiveDetail(id: number | undefined, action?: ArchiveAccountAction) {
   const previous = archiveDetailId.value;
-  const closingAction = archiveActionId.value !== undefined && !action;
+  const closingAction = archiveAccountAction.value !== undefined && !action;
   archiveDetailId.value = id;
-  archiveActionId.value = action ? id : undefined;
-  if (id === previous && !closingAction) return;
+  archiveAccountAction.value = id === undefined ? undefined : action;
   await nextTick();
-  if (phoneAssetOverlay.value !== "archive" || archiveDetailId.value !== id || archiveActionId.value !== undefined) return;
+  if (phoneAssetOverlay.value !== "archive" || archiveDetailId.value !== id || archiveAccountAction.value !== action) return;
+  if (action === "menu") archiveActionMenu.value?.focusFirst();
+  if (action || (id === previous && !closingAction)) return;
   if (id !== undefined) {
     if (id !== previous) window.scrollTo(0, 0);
     if (closingAction) archiveMore.value?.focus({preventScroll:true});
@@ -1332,14 +1335,22 @@ function openArchivedDetail(account: number, trigger: EventTarget | null) {
 function openArchiveAction() {
   const state = currentArchiveLayer();
   const account = archiveAccount.value?.id;
-  if (!state || account === undefined || state.account !== account || state.restore || phoneAssetOverlayReturning || detail.value) return;
-  history.pushState({...history.state, assetHomeOverlay:{...state, restore:true}}, "");
-  void renderArchiveDetail(account, true);
+  if (!state || account === undefined || state.account !== account || state.action || phoneAssetOverlayReturning || detail.value) return;
+  history.pushState({...history.state, assetHomeOverlay:{...state, action:"menu"}}, "");
+  void renderArchiveDetail(account, "menu");
+}
+function chooseArchiveAction(action: Exclude<ArchiveAccountAction, "menu">) {
+  const state = currentArchiveLayer();
+  if (state?.action !== "menu" || state.account !== archiveAccount.value?.id || phoneAssetOverlayReturning) return;
+  // Replace the transient menu so Cancel or browser Back returns to the detail.
+  archiveActionMenu.value?.closeMenu();
+  history.replaceState({...history.state, assetHomeOverlay:{...state, action}}, "");
+  void renderArchiveDetail(state.account, action);
 }
 function dismissArchiveAction() {
-  if (archiveActionId.value === undefined || phoneAssetOverlayReturning) return;
+  if (archiveAccountAction.value === undefined || phoneAssetOverlayReturning) return;
   const state = currentArchiveLayer();
-  if (state?.restore && state.account === archiveActionId.value) {
+  if (state?.action && state.account === archiveDetailId.value) {
     phoneAssetOverlayReturning = true;
     history.back();
   } else void renderArchiveDetail(archiveDetailId.value);
@@ -1356,7 +1367,7 @@ function dismissArchivedDetail() {
   } else void renderArchiveDetail(undefined);
 }
 function archiveLayerDepth(layer: ArchiveLayer, state: {assetLoanPlan?: string; accountTransaction?: string}) {
-  return 1 + Number(!!layer.restore) + Number(!!state.assetLoanPlan) + Number(!!state.accountTransaction);
+  return 1 + Number(!!layer.action) + Number(!!state.assetLoanPlan) + Number(!!state.accountTransaction);
 }
 function syncPhoneAssetOverlayHistory(event: PopStateEvent) {
   const here = archiveAllowed.value && location.hash === "#assets";
@@ -1381,7 +1392,7 @@ function syncPhoneAssetOverlayHistory(event: PopStateEvent) {
       }
       if (id !== undefined && archiveDetailId.value === undefined)
         archiveListOrigin = {id, scroll:window.scrollY};
-      void renderArchiveDetail(id, id !== undefined && !!state.restore);
+      void renderArchiveDetail(id, id === undefined ? undefined : state.action);
     }
     void renderPhoneAssetOverlay(state.view);
     return true;
@@ -1510,12 +1521,15 @@ async function organize(operation: string, account?: number, name?: string | nul
 function writeAssetOrganization(operation: string, account?: number, name?: string | null, key?: string) {
   return write("assetPreferences", {book:book.value, owner:profileId.value, changes:{organize:{operation, account, name}}}, key);
 }
-async function restoreArchivedAccount(account: number, key: string) {
-  if (!archiveAllowed.value || assetPanel.value !== "archive" || archiveActionId.value !== account ||
-      !isArchivedAccount(account)) throw new Error("该账户已不在当前账本的归档列表中");
+async function commitArchiveAction(operation: "restore" | "delete", account: number, key: string) {
+  const state = currentArchiveLayer();
+  if (state?.action !== operation || state.account !== account || archiveAccount.value?.id !== account)
+    throw new Error("该账户已不在当前账本的归档列表中");
   const scope = hiddenScope.value;
-  await writeAssetOrganization("restore", account, undefined, key);
-  if (scope === hiddenScope.value && isArchivedAccount(account)) throw new Error("尚未读回恢复结果，请重试");
+  await writeAssetOrganization(operation === "delete" ? "deleteArchived" : "restore", account, undefined, key);
+  if (scope !== hiddenScope.value) return;
+  const stillPresent = operation === "delete" ? accounts.value.some(a => a.id === account) : isArchivedAccount(account);
+  if (stillPresent) throw new Error(`尚未读回${operation === "delete" ? "删除" : "恢复"}结果，请重试`);
 }
 function groupFor(account: Row) {
   return folderFor(account.id) ?? accountGroup(account);
@@ -2112,7 +2126,7 @@ function openAccountTransaction(id: number, trigger: HTMLButtonElement, account?
   if (account === undefined || detail.value || accountTransaction.value || balanceAdjustment.value || editor.value || assetAction.value || assetActionBusy.value || hiddenAssetsReturning || !hiddenScope.value) return;
   const origin = {key:randomUUID(), id, account, trigger, view, scope:hiddenScope.value, path:route.value,
     scroll:view === "archive" ? window.scrollY : undefined};
-  if (!sameAccountTransactionOrigin(origin)) return;
+  if (!sameAccountTransactionOrigin(origin) || (view === "archive" && archiveAccountAction.value)) return;
   const event = accountTransactionEvent(id, account, view);
   accountTransactionError.value = event ? "" : transactionUnavailable;
   if (!event) return;
@@ -2212,7 +2226,7 @@ function fallbackParent() {
 function back() {
   if (editor.value) closeEditor();
   else if (detail.value) dismissTransactionDetail();
-  else if (archiveActionId.value !== undefined) dismissArchiveAction();
+  else if (archiveAccountAction.value !== undefined) dismissArchiveAction();
   else if (archiveDetailId.value !== undefined) {
     if (!archiveDetail.value?.closePlan()) dismissArchivedDetail();
   } else if (phoneAssetOverlay.value) dismissPhoneAssetOverlay();
@@ -2361,8 +2375,9 @@ window.addEventListener("keydown", (e) => {
   <ArchivedAccounts v-else-if="assetHomeRoute && assetPanel === 'archive'" :key="hiddenScope"
     ref="archiveListView"
     :accounts="archivedAccounts" :groups="archivedGroups" :group-for="groupFor"
-    :balance="archivedAssetBalance" :money="assetMoney" :selected="archiveAccount?.id" :action="archiveActionId" :restore="restoreArchivedAccount"
-    @open="openArchivedDetail" @dismiss="dismissArchiveAction" @back="back">
+    :balance="archivedAssetBalance" :money="assetMoney" :selected="archiveAccount?.id" :commit="commitArchiveAction"
+    :operation="archiveAccountAction === 'restore' || archiveAccountAction === 'delete' ? archiveAccountAction : undefined"
+    :inert="archiveAccountAction === 'edit'" @open="openArchivedDetail" @dismiss="dismissArchiveAction" @back="back">
     <template #detail="{titleId}">
       <AssetAccountDetail v-if="archiveAccount" :key="archiveAccount.id" ref="archiveDetail" :account="archiveAccount"
         :flows="accountFlows(archiveAccount, true)" :credit="credit[archiveAccount.id]" :display="display"
@@ -2370,8 +2385,13 @@ window.addEventListener("keydown", (e) => {
         :transaction-error="accountTransactionError" :lookup-transaction="(id, account) => accountTransactionEvent(id, account, 'archive')"
         @back="back" @transaction="(id, trigger) => openAccountTransaction(id, trigger, archiveAccount?.id, 'archive')">
         <template #more>
-          <button ref="archiveMore" type="button" class="account-detail-more" aria-haspopup="dialog"
-            :aria-expanded="archiveActionId !== undefined" @click="openArchiveAction">更多</button>
+          <button ref="archiveMore" type="button" class="account-detail-more archive-detail-more" aria-haspopup="dialog"
+            :aria-expanded="archiveAccountAction === 'menu'" @click="openArchiveAction">更多</button>
+        </template>
+        <template #actions>
+          <AssetAccountActions v-if="archiveAccountAction === 'menu' && archiveMore" ref="archiveActionMenu" archived mode="menu"
+            :account="archiveAccount" :anchor="archiveMore" :busy="false" error="" @change="$event === 'delete' ? chooseArchiveAction('delete') : dismissArchiveAction()"
+            @edit="chooseArchiveAction('edit')" @restore="chooseArchiveAction('restore')" />
         </template>
       </AssetAccountDetail>
     </template>
@@ -3181,6 +3201,8 @@ window.addEventListener("keydown", (e) => {
   </dialog>
   <RuleEditor v-if="['rule','editRule'].includes(editor)" :rule="editor==='editRule'?seed:undefined" :owner="profileId" @close="editor=''" />
   <Editor v-else-if="editor" :key="profileId + '/' + editorGeneration" @template-saved="editor=''; if ($event && s.settings.templateReturnHome) nav('books')" @fresh="open('entry')" :owner="profileId" :action="editor" :seed="seed" :scoped-asset="!!hiddenEditor" @close="closeEditor" />
+  <Editor v-if="archiveAccountAction === 'edit' && archiveAccount" :key="`${hiddenScope}:${archiveAccount.id}:archive-editor`"
+    :owner="profileId" action="editAccount" :seed="{...archiveAccount, book}" scoped-asset archived-asset @close="dismissArchiveAction" />
   <BalanceAdjustmentSheet v-if="balanceAdjustment && selectedAdjustmentAccount" :book="balanceAdjustment.book"
     :currency="balanceAdjustment.currency" :initial="balanceAdjustment.initial" :masked="hidden"
     :can-record="adjustmentCanRecord" :confirm="confirmBalanceAdjustment" @close="closeBalanceAdjustment" />

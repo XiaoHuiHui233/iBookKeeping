@@ -80,7 +80,7 @@ const writes = [],
   adjustResponses = [],
   vibrations = [],
   locations = [];
-let archiveRestoreResponse;
+let archiveRestoreResponse, archiveDeleteResponse, archiveEditResponse;
 Object.defineProperties(navigator, {
   languages: { value: ["zh-CN"] },
   vibrate: { value: (p) => vibrations.push(p) },
@@ -200,6 +200,9 @@ globalThis.fetch = async (url, opts) => {
       writes.push(JSON.parse(opts.body));
       if (archiveRestoreResponse && writes.at(-1).data.changes?.organize?.operation === "restore")
         return archiveRestoreResponse(writes.at(-1));
+      if (archiveDeleteResponse && writes.at(-1).data.changes?.organize?.operation === "deleteArchived")
+        return archiveDeleteResponse(writes.at(-1));
+      if (archiveEditResponse && writes.at(-1).action === "editAccount") return archiveEditResponse(writes.at(-1));
       if ((writes.at(-1).data.adjustVersion === 1 || writes.at(-1).data.balanceAdjustment) && adjustResponses.length)
         return adjustResponses.shift()();
       if (["delete", "deleteVisible"].includes(writes.at(-1).data.changes?.organize?.operation))
@@ -1711,8 +1714,15 @@ await openArchive();
 
 await click(e => e === archiveGroups()[1]);
 window.scrollY = 110;
-const archiveDialog = () => archiveNodes().find(e => e.type === "dialog" && e.open);
+const archiveDialog = () => archiveNodes().find(e => e.props.class === "archived-account-action" && e.open);
 const archiveMoreButton = () => archiveDetailNodes().find(e => textButton("更多")(e));
+const archiveBubble = () => archiveNodes().find(e => String(e.props.class).split(" ").includes("anchored-action-menu") && e.open);
+const archiveMenuButton = text => e => textButton(text)(e) && !!archiveBubble() && descendants(archiveBubble()).includes(e);
+const openArchiveMenu = async (rect = {left:322, right:378, top:92, bottom:120}) => {
+  archiveMoreButton().rect = rect;
+  await click(e => e === archiveMoreButton());
+};
+const pickArchiveAction = async label => { await openArchiveMenu(); await click(archiveMenuButton(label)); };
 const archiveActionButton = text => e => textButton(text)(e) && !!archiveDialog() && descendants(archiveDialog()).includes(e);
 await clickAssetTarget(archiveBalance(phoneArchiveRow()));
 assert.equal(contents(archiveDetailTitle()), "账户详情");
@@ -1730,13 +1740,62 @@ for (const control of blockedArchiveControls) {
 await settle();
 assert.ok(!application.all().some(e => e.props.id === "editor-title"));
 assert.equal(writes.length, beforeMenuWrites);
-await click(e => e === archiveMoreButton());
+await openArchiveMenu();
+assert.ok(archiveBubble(), "More anchors the three account actions instead of opening a confirmation");
+assert.deepEqual(descendants(archiveBubble()).filter(e => e.type === "button").map(contents), ["修改", "取消归档", "删除账户"]);
+assert.ok(document.activeElement === find(archiveMenuButton("修改")));
+assert.equal(archiveBubble().props.style.width, "240px");
+assert.equal(archiveBubble().props.style.left, "72px");
+assert.ok(!archiveDialog());
+const bubble = archiveBubble();
+bubble.rect = {left:72, right:312, top:8, bottom:200};
+bubble.props.onClick({target:bubble, currentTarget:bubble, clientX:350, clientY:190});
+await settle();
+assert.ok(!archiveBubble() && document.activeElement === archiveMoreButton());
+const archiveOriginalWidth = window.innerWidth;
+window.innerWidth = 280;
+await openArchiveMenu({left:90,right:138,top:90,bottom:118});
+assert.match(String(archiveBubble().props.class), /archive-action-below/);
+assert.equal(archiveBubble().props.style.width, "240px");
+assert.equal(archiveBubble().props.style.left, "12px");
+history.back();
+await settle();
+window.innerWidth = archiveOriginalWidth;
+assert.ok(!archiveBubble() && document.activeElement === archiveMoreButton());
+await pickArchiveAction("修改");
+const archivedEditor = () => application.all().find(e => e.props["aria-labelledby"] === "editor-title" && e.props.role === "dialog");
+const archivedEditorNodes = () => descendants(archivedEditor());
+const archiveEditBack = e => archivedEditorNodes().includes(e) && e.type === "button" && e.props["aria-label"] === "返回";
+assert.match(contents(archivedEditor()), /修改账户.*账户名称.*账户备注/);
+assert.ok(!archivedEditorNodes().some(e => (e.type === "button" && /余额调整|贷款金额|总额度/.test(contents(e))) || e.props["aria-label"] === "归属账本"));
+await click(archiveEditBack);
+assert.ok(!archivedEditor() && document.activeElement === archiveMoreButton());
+await pickArchiveAction("修改");
+const editArchivedName = archivedEditorNodes().find(e => e.props["aria-label"] === "名称");
+editArchivedName.props["onUpdate:modelValue"]("合成话费新名");
+archiveEditResponse = ({ data }) => {
+  const stored = s.accounts.find(a => a.id === data.id);
+  stored.name = data.name;
+  return {ok:true, json:async () => ({id:data.id})};
+};
+try {
+  await archivedEditorNodes().find(e => e.type === "form").props.onSubmit({preventDefault(){}});
+  await settle();
+  assert.ok(!archivedEditor() && document.activeElement === archiveMoreButton());
+  assert.equal(writes.length, beforeMenuWrites + 1);
+  const {action, data} = writes.pop();
+  assert.equal(action, "editAccount");
+  assert.deepEqual(data, {editVersion:1, owner:7, book:8, id:15, name:"合成话费新名", note:"", included:false});
+  assert.ok(s.settings.assetBooks[8].archivedAccounts.includes(15));
+  assert.match(contents(archivedDetailSurface()), /合成话费新名.*25\.35000/);
+  s.accounts.find(a => a.id === 15).name = "样例归档话费";
+  await settle();
+} finally { archiveEditResponse = undefined; }
+await pickArchiveAction("取消归档");
 assert.ok(topLayer.at(-1) === archiveDialog());
-assert.match(contents(archiveDialog()), /账户操作.*样例归档话费/);
+assert.match(contents(archiveDialog()), /确认恢复账户.*样例归档话费/);
 assert.ok(document.activeElement === find(archiveActionButton("取消")));
-assert.deepEqual(descendants(archiveDialog()).filter(e => e.type === "button").map(contents), ["取消", "恢复账户"]);
-await click(archiveActionButton("恢复账户"));
-assert.match(contents(archiveDialog()), /确认恢复账户/);
+assert.deepEqual(descendants(archiveDialog()).filter(e => e.type === "button").map(contents), ["取消", "确认恢复"]);
 await click(archiveActionButton("取消"));
 assert.ok(!archiveDialog() && document.activeElement === archiveMoreButton());
 await click(archiveDetailBack);
@@ -1794,20 +1853,36 @@ assert.match(contents(archivedDetailSurface()), /流水不存在或当前不可�
 s.events.splice(archivedInIndex, 0, archivedInBefore);
 await settle();
 assert.equal(writes.length, beforeMenuWrites);
-await click(e => e === archiveMoreButton());
+await openArchiveMenu();
 const actionEscape = {key:"Escape", stopPropagation(){this.stopped = true;}, preventDefault(){this.prevented = true;}};
-archiveDialog().props.onKeydown(actionEscape);
+archiveBubble().props.onKeydown(actionEscape);
 await settle();
 assert.ok(actionEscape.stopped && actionEscape.prevented);
 assert.ok(!archiveDialog() && document.activeElement === archiveMoreButton());
-await click(e => e === archiveMoreButton());
-await click(archiveActionButton("恢复账户"));
+await pickArchiveAction("删除账户");
+assert.match(contents(archiveDialog()), /确认删除账户.*样例归档饭卡/);
+assert.equal(writes.length, beforeMenuWrites);
+await click(archiveActionButton("取消"));
+assert.ok(!archiveDialog() && document.activeElement === archiveMoreButton());
+assert.equal(writes.length, beforeMenuWrites);
+await pickArchiveAction("删除账户");
+archiveDeleteResponse = () => ({ok:false, status:400, json:async () => ({error:"账户已有流水，无法删除"})});
+try {
+  await click(archiveActionButton("确认删除"));
+  const rejected = writes.pop();
+  assert.equal(rejected.action, "assetPreferences");
+  assert.deepEqual(rejected.data, {owner:7, book:8, changes:{organize:{operation:"deleteArchived", account:18}}});
+  assert.match(contents(archiveDialog()), /删除失败.*已有流水/);
+  assert.ok(s.settings.assetBooks[8].archivedAccounts.includes(18));
+  assert.equal(s.events.find(e => e.id === 7016).postings[0][0], 18);
+  await click(archiveActionButton("取消"));
+} finally { archiveDeleteResponse = undefined; }
+await pickArchiveAction("取消归档");
 history.back();
 await settle();
 assert.ok(archivedDetailSurface() && !archiveDialog() && document.activeElement === archiveMoreButton());
 assert.equal(writes.length, beforeMenuWrites);
-await click(e => e === archiveMoreButton());
-await click(archiveActionButton("恢复账户"));
+await pickArchiveAction("取消归档");
 const savedArchive = s.settings.assetBooks[8];
 // Acknowledge a request but leave the archive state intact: keep the same
 // idempotency key for a retry and do not report success until state readback.
@@ -1921,6 +1996,10 @@ await clickAssetTarget(archiveRow("合成归档信用卡"));
 assert.match(contents(archivedDetailSurface()), /合成归档信用卡.*账户余额 \(CNY\).*-¥25\.00000.*当期账单/);
 assert.ok(archivePosting(7100));
 assert.ok(archiveMoreButton());
+await openArchiveMenu();
+assert.ok(archiveBubble());
+history.back();
+await settle();
 await click(archiveDetailBack);
 await clickAssetTarget(archiveRow("合成归档贷款"));
 assert.match(contents(archivedDetailSurface()), /合成归档贷款.*账户余额 \(CNY\).*-¥37\.00000.*剩余未还/);
@@ -1934,6 +2013,24 @@ assert.ok(!archiveDetailNodes().some(e => e.props["aria-label"] === "编辑贷�
 await click(archiveDetailBack);
 assert.ok(document.activeElement?.props["aria-label"] === "查看贷款计划");
 await click(archiveDetailBack);
+const emptyArchiveId = 7102;
+s.accounts.push({id:emptyArchiveId, assetBook:8, visible:true, included:false, name:"合成未用账户", kind:"钱包", currency:"CNY"});
+savedArchive.archivedAccounts.push(emptyArchiveId);
+await settle();
+await clickAssetTarget(archiveRow("合成未用账户"));
+await pickArchiveAction("删除账户");
+archiveDeleteResponse = ({data}) => {
+  const id = data.changes.organize.account;
+  s.accounts.splice(s.accounts.findIndex(a => a.id === id), 1);
+  savedArchive.archivedAccounts = savedArchive.archivedAccounts.filter(a => a !== id);
+  return {ok:true, json:async () => ({id})};
+};
+try {
+  await click(archiveActionButton("确认删除"));
+  assert.equal(writes.pop().data.changes.organize.account, emptyArchiveId);
+  assert.ok(!archiveDialog() && !archivedDetailSurface() && !archiveRow("合成未用账户"));
+  assert.ok(document.activeElement === archiveTitle());
+} finally { archiveDeleteResponse = undefined; }
 await click(archiveBack);
 s.accounts.splice(archiveTypeIndex);
 s.events.splice(archiveTypeEvents);

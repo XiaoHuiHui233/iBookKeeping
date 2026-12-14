@@ -103,11 +103,17 @@ def update(s, p, *, native_opening=None, protected=()):
             settings = s["settings"].setdefault("assetBooks", {}).setdefault(str(book), {})
             settings.setdefault("rowOrder", {}).setdefault(view, {})[group] = order
             return {}
-        if operation in ("hide", "unhide", "delete", "deleteVisible"):
+        if operation in ("hide", "unhide", "delete", "deleteVisible", "deleteArchived"):
             ident = command.get("account")
             require(command.keys() == {"operation", "account"} and type(ident) is int and ident in ids,
                     "账户不属于当前账本或不可用")
             account = lookup(s["accounts"], ident)
+            if operation == "deleteArchived":
+                require(ident in archived_ids, "账户不在已归档账户中，请刷新")
+                # An archived account's history is never removed as part of deletion,
+                # including an otherwise disposable native opening record.
+                remove_unused_account(s, account, None, protected)
+                return account
             from_visible = operation in ("hide", "deleteVisible")
             require(account.get("visible", True) is from_visible and ident not in archived_ids,
                     "账户不在当前资产列表中，请刷新" if from_visible else "账户不在已隐藏资产中，请刷新")

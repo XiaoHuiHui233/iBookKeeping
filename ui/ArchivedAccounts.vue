@@ -16,8 +16,8 @@ const props = defineProps<{
   balance: (account: Row) => string;
   money: (amount: number, currency: string) => string;
   selected?: number;
-  action?: number;
-  restore: (account: number, key: string) => Promise<unknown>;
+  operation?: "restore" | "delete";
+  commit: (operation: "restore" | "delete", account: number, key: string) => Promise<unknown>;
 }>();
 const emit = defineEmits<{back: []; open: [id: number, trigger: EventTarget | null]; dismiss: []}>();
 const id = useId();
@@ -43,9 +43,8 @@ function toggle(name: string) {
   else collapsed.value.add(name);
 }
 
-type Action = { id: number; name: string; key?: string };
+type Action = { id: number; name: string; operation: "restore" | "delete"; key?: string };
 const action = shallowRef<Action>();
-const confirming = ref(false);
 const busy = ref(false);
 const failure = ref("");
 function open(account: Row, trigger: EventTarget | null) {
@@ -63,37 +62,30 @@ function dialogKey(event: KeyboardEvent) {
     dismiss();
   } else cycleFocus(event, dialog.value);
 }
-watch([() => props.action, dialog], async ([accountId, panel]) => {
+watch([() => props.selected, () => props.operation, dialog], async ([accountId, operation, panel]) => {
   if (!panel) return;
   const account = props.accounts.find(row => row.id === accountId);
-  confirming.value = false;
   failure.value = "";
-  if (!account) {
+  if (!account || !operation) {
     if (panel.open) panel.close();
     action.value = undefined;
     return;
   }
-  const current = {id:account.id, name:account.name};
+  const current: Action = {id:account.id, name:account.name, operation};
   action.value = current;
   await nextTick();
   if (action.value !== current || !panel.isConnected) return;
   if (!panel.open) panel.showModal();
   cancel.value?.focus({preventScroll:true});
 }, {flush:"post"});
-async function chooseRestore() {
-  if (busy.value || !action.value) return;
-  confirming.value = true;
-  await nextTick();
-  cancel.value?.focus({preventScroll:true});
-}
-async function confirmRestore() {
+async function confirmAction() {
   const current = action.value;
-  if (!confirming.value || !current || busy.value) return;
+  if (!current || busy.value) return;
   busy.value = true;
   failure.value = "";
   try {
     // Retain the same idempotency key if the write succeeds but its readback fails.
-    await props.restore(current.id, current.key ??= randomUUID());
+    await props.commit(current.operation, current.id, current.key ??= randomUUID());
   } catch (error) {
     if (action.value === current) failure.value = String(error);
   } finally {
@@ -146,14 +138,15 @@ onBeforeUnmount(() => { if (dialog.value?.open) dialog.value.close(); });
       :aria-describedby="action ? `${id}-action-account` : undefined" :aria-busy="busy"
       @cancel.stop.prevent="dismiss" @keydown="dialogKey" @click="outsideDialog($event) && dismiss()">
       <div v-if="action" class="archived-action-body">
-        <h2 :id="`${id}-action-title`">{{ confirming ? '确认恢复账户' : '账户操作' }}</h2>
+        <h2 :id="`${id}-action-title`">{{ action.operation === 'restore' ? '确认恢复账户' : '确认删除账户' }}</h2>
         <p :id="`${id}-action-account`">{{ action.name }}</p>
-        <p v-if="confirming">恢复后将回到归档前的账户可见状态，不修改余额或流水。</p>
-        <p v-if="failure" role="alert">恢复失败：{{ failure }}</p>
+        <p v-if="action.operation === 'restore'">恢复后将回到归档前的账户可见状态，不修改余额或流水。</p>
+        <p v-else>删除不可撤销。已有流水、关联导入历史或仍被引用的账户不能删除；共享账户删除后会从所有账本移除。</p>
+        <p v-if="failure" role="alert">{{ action.operation === 'restore' ? '恢复' : '删除' }}失败：{{ failure }}</p>
         <div class="archived-action-buttons">
           <button ref="cancel" type="button" :disabled="busy" @click="dismiss">取消</button>
-          <button v-if="!confirming" type="button" @click="chooseRestore">恢复账户</button>
-          <button v-else type="button" :disabled="busy" @click="confirmRestore">确认恢复</button>
+          <button type="button" :disabled="busy" :class="{'archived-action-destructive':action.operation === 'delete'}" @click="confirmAction">
+            {{ action.operation === 'restore' ? '确认恢复' : '确认删除' }}</button>
         </div>
       </div>
     </dialog>
@@ -175,7 +168,20 @@ onBeforeUnmount(() => { if (dialog.value?.open) dialog.value.close(); });
   padding-inline: max(16px, env(safe-area-inset-left), env(safe-area-inset-right));
 }
 .archived-detail-surface { width: min(100%, 720px); margin-inline: auto; }
-.archived-detail-surface :deep(.account-detail-more) { margin-inline-start: auto; min-height: 44px; }
+.archived-detail-surface :deep(.archive-detail-more) {
+  position: relative;
+  flex: none;
+  margin-inline-start: auto;
+  min-width: 44px;
+  min-height: 28px;
+  padding: 4px 10px;
+  border: 0;
+  border-radius: 999px;
+  background: #343434;
+  color: white;
+  font-size: 12px;
+}
+.archived-detail-surface :deep(.archive-detail-more)::after { content: ""; position: absolute; inset: -8px 0; }
 .archived-accounts-bar {
   position: sticky;
   top: 0;
@@ -263,7 +269,7 @@ onBeforeUnmount(() => { if (dialog.value?.open) dialog.value.close(); });
 }
 .archived-account-action::backdrop { background: rgb(0 0 0 / 42%); }
 .archived-action-body > p { margin: 8px 0; }
-.archived-action-body > [role="alert"] { color: var(--coral); }
+.archived-action-destructive, .archived-action-body > [role="alert"] { color: var(--coral); }
 .archived-action-buttons { display: flex; flex-wrap: wrap; gap: 8px; margin-block-start: 14px; }
 .archived-action-buttons > button { flex: 1 1 auto; min-height: 44px; }
 </style>

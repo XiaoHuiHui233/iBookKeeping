@@ -48,7 +48,7 @@ import {
   type Row,
   currencies,
 } from "./store";
-const props = defineProps<{ action: string; seed: Row; owner: number; scopedAsset?: boolean }>(),
+const props = defineProps<{ action: string; seed: Row; owner: number; scopedAsset?: boolean; archivedAsset?: boolean }>(),
   emit = defineEmits(["close", "fresh", "templateSaved"]);
 const scopedAsset = props.scopedAsset;
 const editAccount = props.action === "editAccount";
@@ -179,7 +179,7 @@ const accountBadge = computed(() => ({
   ...(editAccount ? props.seed : {}), kind: f.kind, subtype: subtype.value,
   accountDisplay: { ...displayFields, bank: bankType.value ? displayFields.bank : undefined },
 }));
-const archived = computed(() => editAccount && preferences(f.book).archivedAccounts?.includes(props.seed.id));
+const archived = computed(() => editAccount && (props.archivedAsset || preferences(f.book).archivedAccounts?.includes(props.seed.id)));
 const scheduleProfile = computed(() => {
   const profile = accountCreditProfile(editAccount ? props.seed : {kind: f.kind, subtype: subtype.value});
   return profile === "revolving" || profile === "loan" ? profile : undefined;
@@ -458,6 +458,10 @@ function accountDisplayPayload() {
 function accountEditData() {
   const data: Row = {editVersion: 1, owner: props.owner, book: f.book, id: f.id,
     name: f.name.trim(), note: f.note, included: f.included};
+  if (props.archivedAsset) {
+    if (f.book !== book.value || !preferences(f.book).archivedAccounts?.includes(f.id)) throw Error("账户已不在当前归档列表中");
+    return {...data, included:props.seed.included !== false};
+  }
   if (assigned.value && f.assetBook !== (props.seed.assetBook ?? null)) data.assetBook = f.assetBook;
   if (showVisibility.value && !archived.value && f.visible !== (props.seed.visible !== false)) data.visible = f.visible;
   const original = props.seed.accountDisplay ?? {version: 1};
@@ -617,7 +621,7 @@ async function submit() {
           <form id="ledger-editor-form" class="account-form" :class="{ 'debit-form': debit, 'credit-form': scheduleProfile }" :inert="saving" @submit.prevent="submit">
             <section class="account-basics">
               <div class="account-form-identity">
-                <button v-if="canChangeBank" ref="bankButton" type="button" @click="changeBank">
+                <button v-if="canChangeBank && !archivedAsset" ref="bankButton" type="button" @click="changeBank">
                   <AccountBadge :account="accountBadge"/><span>{{ rawBank || '选择机构' }}</span>
                 </button>
                 <span v-else-if="bankType || rawBank" class="account-form-badge" title="机构已锁定">
@@ -635,29 +639,29 @@ async function submit() {
               </div>
               <label><span>账户名称</span><input v-model="f.name" aria-label="名称" :placeholder="createAccount && debit && rawBank ? `如：${rawBank}储蓄卡 6688` : '请输入账户名称'" required pattern=".*\S.*" maxlength="120"></label>
               <button type="button" @click="openField('note', $event)">账户备注<span class="tail" :class="{ muted: !f.note }">{{ f.note || '点击填写备注（可不填）' }}</span></button>
-              <button v-if="scheduleProfile === 'loan'" type="button" @click="openField('principal', $event)">贷款金额<span class="tail arrow" :class="{muted: !creditAmount}">{{ creditAmount || '未设置' }}</span></button>
+              <button v-if="scheduleProfile === 'loan' && !archivedAsset" type="button" @click="openField('principal', $event)">贷款金额<span class="tail arrow" :class="{muted: !creditAmount}">{{ creditAmount || '未设置' }}</span></button>
             </section>
-            <CreditAccountFields v-if="scheduleProfile" :profile="scheduleProfile" :fields="displayFields" :amount="creditAmount"
+            <CreditAccountFields v-if="scheduleProfile && !archivedAsset" :profile="scheduleProfile" :fields="displayFields" :amount="creditAmount"
               @amount="openField('limit', $event)">
               <template #balance><AccountBalanceField :label="amountLabel" :value="amountValue" :archived="!!archived"
                 :blocked="editAccount && !canAdjust" @open="openField('amount', $event)" /></template>
             </CreditAccountFields>
             <section>
-              <AccountBalanceField v-if="!scheduleProfile" :label="amountLabel" :value="amountValue" :archived="!!archived"
+              <AccountBalanceField v-if="!scheduleProfile || archivedAsset" :label="amountLabel" :value="amountValue" :archived="!!archived"
                 :blocked="editAccount && !canAdjust" @open="openField('amount', $event)" />
               <button v-if="createAccount" type="button" @click="openField('currency', $event)">账户币种<span class="tail arrow">{{ describe(f.currency).name }} ({{ f.currency }})</span></button>
               <div v-else aria-label="账户币种" title="账户币种已锁定">账户币种<span class="tail">{{ describe(f.currency).name }} ({{ f.currency }})<small class="field-lock"><Icon name="lock" :size="13"/><span>已锁定</span></small></span></div>
-              <label>计入总资产<input type="checkbox" role="switch" v-model="f.included"></label>
+              <label>计入总资产<input type="checkbox" role="switch" :disabled="archivedAsset" v-model="f.included"></label>
             </section>
             <section v-if="canSelectForPosting"><label>记账时可被选择<input type="checkbox" role="switch" aria-label="记账时可被选择" :disabled="archived"
               :checked="!archived && displayFields.selectable !== false"
               @change="displayFields.selectable = ($event.target as HTMLInputElement).checked ? undefined : false"></label></section>
             <!-- Opening/current debt is distinct from loan principal. Keep both editable. -->
-            <section v-if="scheduleProfile === 'loan'">
+            <section v-if="scheduleProfile === 'loan' && !archivedAsset">
               <AccountBalanceField :label="amountLabel" :value="amountValue" :archived="!!archived"
                 :blocked="editAccount && !canAdjust" @open="openField('amount', $event)" />
             </section>
-            <section v-if="assigned || liabilityIcon || showVisibility || createAccount && !debit">
+            <section v-if="!archivedAsset && (assigned || liabilityIcon || showVisibility || createAccount && !debit)">
               <label v-if="liabilityIcon">图标<select v-model="displayFields.icon" aria-label="图标">
                 <option :value="undefined">默认</option><option v-for="(label,key) in loanIcons" :key="key" :value="key">{{ label }}</option>
               </select></label>

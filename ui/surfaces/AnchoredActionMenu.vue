@@ -3,10 +3,11 @@ import { onBeforeUnmount, onMounted, ref } from "vue";
 import { cycleFocus, outsideDialog } from "./dialog";
 import { useSurfacePlacement } from "./placement";
 
-const props = defineProps<{ anchor: HTMLElement; label: string; placement?: "trigger" }>();
+const props = defineProps<{ anchor: HTMLElement; label: string; placement?: "trigger"; archiveBubble?: boolean }>();
 const emit = defineEmits<{ dismiss: [] }>();
 const panel = ref<HTMLDialogElement>();
 const position = ref<Record<string, string>>({});
+const below = ref(false);
 let observer: ResizeObserver | undefined;
 
 function place() {
@@ -20,10 +21,20 @@ function place() {
     return;
   }
   const edge = Math.max(13, Math.min(window.innerWidth - 12, left - 10));
+  const maxWidth = Math.min(240, Math.max(0, window.innerWidth - 24));
+  const safeTop = Math.max(8, parseFloat(window.getComputedStyle?.(panel.value).getPropertyValue?.("--action-safe-top")) || 0);
+  below.value = !!props.archiveBubble && edge - 12 < Math.min(180, maxWidth);
+  if (below.value) {
+    const width = maxWidth;
+    const height = panel.value.offsetHeight;
+    const x = Math.min(Math.max(12, right - width), window.innerWidth - width - 12);
+    const y = Math.max(safeTop, Math.min(bottom + 8, window.innerHeight - height - 8));
+    position.value = {left:`${x}px`, top:`${y}px`, width:`${width}px`};
+    return;
+  }
   const width = Math.min(240, edge - 12);
   const height = panel.value.offsetHeight;
   const center = (top + bottom) / 2;
-  const safeTop = parseFloat(window.getComputedStyle?.(panel.value).getPropertyValue?.("--action-safe-top")) || 8;
   const y = Math.max(8, Math.min(Math.max(safeTop, center - height / 2), window.innerHeight - height - 8));
   const tip = Math.max(16, Math.min(height - 16, center - y));
   position.value = {left: `${edge - width}px`, top: `${y}px`, width: `${width}px`, "--tip-y": `${tip}px`};
@@ -51,6 +62,7 @@ onMounted(() => {
   if (!panel.value) return;
   props.anchor.focus({ preventScroll: true });
   panel.value.showModal();
+  if (props.archiveBubble) panel.value.querySelector<HTMLButtonElement>("button")?.focus({preventScroll:true});
   if (typeof ResizeObserver !== "undefined") {
     observer = new ResizeObserver(place);
     observer.observe(panel.value);
@@ -64,7 +76,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <dialog ref="panel" class="anchored-action-menu" :class="{ 'anchored-action-trigger': placement === 'trigger' }" :aria-label="label" :style="position"
+  <dialog ref="panel" class="anchored-action-menu" :class="{ 'anchored-action-trigger': placement === 'trigger', 'archive-action-bubble': archiveBubble, 'archive-action-below': below }" :aria-label="label" :style="position"
     @click="outside" @cancel.stop.prevent="dismiss" @keydown="keydown">
     <div class="anchored-action-rows"><slot /></div>
   </dialog>
@@ -114,7 +126,12 @@ onBeforeUnmount(() => {
   clip-path: polygon(0 0, 100% 50%, 0 100%);
   pointer-events: none;
 }
-.anchored-action-trigger::after { content: none; }
+.archive-action-below::after, .anchored-action-trigger::after { content: none; }
+.archive-action-bubble.archive-action-bubble { --action-menu-glass: rgb(52 52 52 / 88%); border-radius: 31px; color: #fff; }
+@media (prefers-reduced-motion: no-preference) {
+  .archive-action-bubble[open] { animation: archive-action-enter 130ms ease-out; }
+}
+@keyframes archive-action-enter { from { opacity: 0; translate: 4px 0; } to { opacity: 1; translate: 0 0; } }
 .anchored-action-trigger > .anchored-action-rows { gap: 0; padding: 8px 14px; }
 @supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
   .anchored-action-menu {
