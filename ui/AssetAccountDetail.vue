@@ -34,6 +34,7 @@ const props = defineProps<{
   masked?: boolean;
   transactionError?: string;
   loanSettings?: boolean;
+  lookupTransaction?: (id: number, accountId: number) => Row | undefined;
 }>();
 const emit = defineEmits<{
   edit: []; adjust: [trigger: EventTarget | null]; repayment: [trigger: EventTarget | null];
@@ -168,7 +169,7 @@ function postingView({event, delta, balance}: Posting) {
       @back="closePlan" @edit="emit('planEdit', $event)" />
     <LoanAccountDetail v-else ref="loanDetail" :account="account" :model="loan" :flows="flows" :posting-view="postingView"
       :mobile="mobile" :title-id="titleId" :money="loanMoney" :show-signs="showSigns" :blocked="blocked" :can-enter="canEnter"
-      :repay="repay" :transaction-error="transactionError" @transaction="viewTransaction" @plan="openPlan"
+      :repay="repay" :transaction-error="transactionError" :lookup-transaction="lookupTransaction" @transaction="viewTransaction" @plan="openPlan"
       @back="emit('back')" @entry="emit('entry', $event)" @adjust="emit('adjust', $event)" @repayment="emit('repayment', $event)">
       <template #more><slot name="more" /></template>
       <template #actions><slot name="actions" /></template>

@@ -67,6 +67,7 @@ import { billFlow, heatLevel } from "./appearanceOptions";
 import TimeSettings from "./TimeSettings.vue";
 import LedgerRow from "./LedgerRow.vue";
 import PostingBadges from "./PostingBadges.vue";
+import TransactionTags from "./TransactionTags.vue";
 import { computed, provide, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vue";
 import {
   s,
@@ -2181,6 +2182,7 @@ window.addEventListener("keydown", (e) => {
         <p>{{ archiveEvent.operationLabel || names[archiveEvent.kind] }}</p>
         <p v-for="[accountId,delta] in archiveEvent.postings" :key="accountId">{{ acct(accountId) }}　{{ currencyAmount(delta,archiveEvent.currency) }} {{ archiveEvent.currency }}</p>
         <p v-if="archiveEvent.note">{{ archiveEvent.note }}</p>
+        <TransactionTags :event="archiveEvent" />
       </template>
       <template v-else-if="archiveSelected"><h2>{{ archiveSelected.check?'已打卡':'未打卡' }}</h2>
         <p>{{ chineseDate(archiveSelected.date) }}</p>
@@ -2238,7 +2240,7 @@ window.addEventListener("keydown", (e) => {
       @navigate="navigateLoan" @back="back" @add="data => open('account', data)">
       <template #detail="{ account }">
         <AssetAccountDetail ref="assetDetail" :account="account" :flows="accountFlows(account)" :display="display" :show-signs="personal.showSigns" editable
-          :transaction-error="accountTransactionError" @transaction="(id, trigger) => openAccountTransaction(id, trigger, account.id)"
+          :transaction-error="accountTransactionError" :lookup-transaction="accountTransactionEvent" @transaction="(id, trigger) => openAccountTransaction(id, trigger, account.id)"
           @edit="open('editAccount',{...account})" @adjust="openBalanceAdjustment('loan', account, $event)" />
       </template>
     </LoanManagement>
@@ -2295,7 +2297,11 @@ window.addEventListener("keydown", (e) => {
       <dialog v-if="home" ref="receiptDialog" class="day-receipt" aria-label="记账小票">
         <header><h2>记账小票</h2><button @click="receiptDialog?.close()">关闭</button></header>
         <p>{{ s.books.find(b=>b.id===book)?.name }} · {{ day }} · {{ currency }}</p>
-        <div v-for="event in list" :key="event.id" class="row"><CategorySymbol v-if="categoryOperation(event.kind)" :row="catalog(event.book,categoryOperation(event.kind))[event.categoryPath ?? event.category]" :path="event.categoryPath ?? event.category ?? ''" /><span>{{ event.operationLabel || names[event.kind] }}<small>{{ eventCategoryLabel(event) }}</small></span><span v-for="[id,delta] in event.postings">{{ acct(id) }}<small class="bookkeeping-number" :data-flow="billFlow(event,devicePrefs.bills)">{{ fmt(delta,s.accounts.find(a=>a.id===id)?.currency) }} {{ s.accounts.find(a=>a.id===id)?.currency }}</small></span></div>
+        <div v-for="event in list" :key="event.id" class="row">
+          <CategorySymbol v-if="categoryOperation(event.kind)" :row="catalog(event.book,categoryOperation(event.kind))[event.categoryPath ?? event.category]" :path="event.categoryPath ?? event.category ?? ''" />
+          <span class="grow">{{ event.operationLabel || names[event.kind] }}<small>{{ eventCategoryLabel(event) }}</small><TransactionTags :event="event" /></span>
+          <span v-for="[id,delta] in event.postings" :key="id">{{ acct(id) }}<small class="bookkeeping-number" :data-flow="billFlow(event,devicePrefs.bills)">{{ fmt(delta,s.accounts.find(a=>a.id===id)?.currency) }} {{ s.accounts.find(a=>a.id===id)?.currency }}</small></span>
+        </div>
         <button v-if="after" @click="fetchMonth(true)">加载更多流水</button>
         <p v-if="!list.length">暂无数据</p>
         <p>支出 {{ fmt(summaryData.days?.[day]?.expense) }} · 收入 {{ fmt(summaryData.days?.[day]?.income) }}</p>
@@ -2695,7 +2701,7 @@ window.addEventListener("keydown", (e) => {
           <AssetAccountDetail ref="assetDetail" :account="selectedAccount" :flows="accountFlows(selectedAccount)" loan-settings
             :display="display" :credit="credit[selectedAccount.id]" :mobile="phoneAssetDetail" :show-signs="personal.showSigns"
             :masked="hidden" :can-enter="selectedCanEnter" :blocked="assetActionBusy || !!assetAction"
-            :transaction-error="accountTransactionError" @transaction="(id, trigger) => openAccountTransaction(id, trigger, selectedAccount?.id)"
+            :transaction-error="accountTransactionError" :lookup-transaction="accountTransactionEvent" @transaction="(id, trigger) => openAccountTransaction(id, trigger, selectedAccount?.id)"
             @back="backFromPhoneAssetDetail" @entry="openSelectedAssetEntry('entry')" @top-up="openSelectedAssetEntry('topUp')"
             @plan-edit="openLoanPlanSettings(selectedAccount, $event)" :repay="canRepayAsset(selectedAccount)"
             @repayment="openSelectedAssetEntry('repayment')" @adjust="openBalanceAdjustment('visible', selectedAccount, $event)">
@@ -2773,7 +2779,7 @@ window.addEventListener("keydown", (e) => {
                 :repay="canRepayAsset(hiddenAccount)"
                 mobile daily loan-settings title-id="hidden-assets-title" :show-signs="personal.showSigns" :masked="hidden"
                 :can-enter="hiddenCanEnter" :blocked="assetActionBusy || !!assetAction || !!hiddenEditor"
-                :transaction-error="accountTransactionError" @transaction="(id, trigger) => openAccountTransaction(id, trigger, hiddenAccount?.id, true)"
+                :transaction-error="accountTransactionError" :lookup-transaction="accountTransactionEvent" @transaction="(id, trigger) => openAccountTransaction(id, trigger, hiddenAccount?.id, true)"
                 @back="dismissHiddenAssets" @entry="openHiddenEditor('entry', $event)" @repayment="openHiddenEditor('repayment', $event)" @top-up="openHiddenEditor('topUp', $event)"
                 @plan-edit="openLoanPlanSettings(hiddenAccount, $event, true)"
                 @adjust="openBalanceAdjustment('hidden', hiddenAccount, $event)">
@@ -2939,9 +2945,9 @@ window.addEventListener("keydown", (e) => {
             <div><dt>账户</dt><dd>{{ acct(leg.id) }}<template v-if="leg.kind"> ({{ leg.kind }})</template></dd></div>
           </template>
         </dl>
-        <dl v-if="detail.note || detail.tags.length">
+        <dl v-if="detail.note || detail.tags?.length">
           <div v-if="detail.note"><dt>备注</dt><dd>{{ detail.note }}</dd></div>
-          <div v-if="detail.tags.length"><dt>标签</dt><dd>{{ detail.tags.join('、') }}</dd></div>
+          <div v-if="detail.tags?.length"><dt>标签</dt><dd class="bill-detail-tags"><TransactionTags :event="detail" /></dd></div>
         </dl>
       </template>
       <template v-else>
@@ -2966,7 +2972,8 @@ window.addEventListener("keydown", (e) => {
         {{ acct(id) }}　<span class="bookkeeping-number" :data-flow="billFlow(detail,devicePrefs.bills)">{{ detailAmount(n,s.accounts.find(a=>a.id===id)?.currency) }}</span>
         {{ s.accounts.find((a) => a.id === id)?.currency }}
       </p>
-      <p>{{ detail.note }} {{ detail.tags.join("、") }}</p>
+      <p v-if="detail.note">{{ detail.note }}</p>
+      <TransactionTags :event="detail" />
       </template>
       <small v-if="phoneBill" class="bill-reference">流水详情 #{{ detail.id }}<template v-if="billClock(detail.time) && detail.timezone"> · {{ detail.timezone }}</template></small>
       <p>
@@ -3019,6 +3026,8 @@ window.addEventListener("keydown", (e) => {
 </template>
 
 <style scoped>
+.bill-detail-tags { min-width: 0; }
+.bill-detail-tags :deep(.transaction-tags) { justify-content: end; margin-top: 0; text-align: start; }
 .asset-account-group .asset-row-balance { min-width: 0; overflow-wrap: anywhere; text-align: end; font-variant-numeric: tabular-nums; }
 .delete-dialog { inset:0; margin:auto; width:min(80vw,310px); padding:22px 18px 16px; color:white; background:#292929; border:0; border-radius:20px; text-align:center }
 .visible-asset-dialog { color: var(--text); background: var(--card); }

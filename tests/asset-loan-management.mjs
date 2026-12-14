@@ -620,11 +620,11 @@ test('verified historical loan receipts and plan share the phone, hidden and wid
     const event = (id,kind,date,postings,additional={}) => ({id:base+id,book:7,kind,date,postings,
       time:'06:12',currency:'CNY',expense:0,income:0,tags:[],canEdit:true,...additional});
     events.push(event(0,'opening','2025-04-01',[[aid,-10000]]),
-      event(1,'repayment','2025-04-10',[[103,-3000],[aid,3000]]),
-      event(2,'expense','2025-04-10',[[103,-500]],{expense:500,note:'原利息分录',category:'其他'}),
+      event(1,'repayment','2025-04-10',[[103,-3000],[aid,3000]],{tags:['本金示例','本息共用']}),
+      event(2,'expense','2025-04-10',[[103,-500]],{expense:500,note:'原利息分录',category:'其他',tags:['利息示例','本息共用']}),
       event(3,'repayment','2025-04-20',[[103,-7000],[aid,7000]]),
       event(4,'expense','2025-04-20',[[103,-100]],{expense:100,category:'其他'}),
-      event(5,'expense','2025-04-20',[[103,-100]],{expense:100,note:'同日无关分录',category:'其他'}));
+      event(5,'expense','2025-04-20',[[103,-100]],{expense:100,note:'同日无关分录',category:'其他',tags:['不关联']}));
     plans.push({version:1,book:7,account:aid,currency:'CNY',principal:10000,totalPeriods:3,paidPeriods:1,
       settledOn:'2025-04-20', installments:[{period:1,date:'2025-04-10',status:'paid',principal:3000,interest:500,rate:'3.5'},
         {period:3,date:'2025-06-10',status:'waived',principal:4000,interest:400,rate:'3.2'}],
@@ -638,6 +638,7 @@ test('verified historical loan receipts and plan share the phone, hidden and wid
   const v = await mountHiddenAssets(accounts,{events,plans});
   const byClass = key => v.all().find(el => String(el.props.class).split(' ').includes(key));
   const detail = () => byClass('loan-account-detail'), plan = () => byClass('loan-plan-page');
+  const tagText = el => flatten(el).filter(n => n.props.class === 'transaction-tag').map(text);
   const click = async (name,scope) => { const el = v.click(name, scope && flatten(scope)); await v.settle(); return el; };
   const openDetail = async name => {
     await click(`${name}详情`);
@@ -647,6 +648,7 @@ test('verified historical loan receipts and plan share the phone, hidden and wid
     assert.match(text(detail()), /流入\s*¥\s*71(?:\.00)?/);
     assert.match(text(detail()), /欠款.*70(?:\.00)?.*0(?:\.00)?/);
     assert.doesNotMatch(text(detail()), /可用额度|本期还款|同日无关分录/);
+    assert.deepEqual(tagText(detail()), ['#本金示例','#本息共用','#利息示例']);
   };
   const checkPlan = async () => {
     const link = await click('查看贷款计划', detail());
@@ -674,12 +676,19 @@ test('verified historical loan receipts and plan share the phone, hidden and wid
   };
   try {
     await openDetail('固定贷款样本');
+    const scopedInterest = s.events.find(el => el.id === 212);
+    scopedInterest.book = 8;
+    await v.settle();
+    assert.deepEqual(tagText(detail()), ['#本金示例','#本息共用'], 'never show an unavailable interest event’s tags');
+    scopedInterest.book = 7;
+    await v.settle();
     await checkPlan();
     const interest = flatten(detail()).find(el => el.props['data-event-id'] === 212);
     assert.ok(interest);
     interest.props.onClick({currentTarget:interest});
     await v.settle();
-    assert.ok(v.all().some(el => el.tag==='dialog' && text(el).includes('原利息分录')));
+    const interestDetail = v.all().find(el => el.tag==='dialog' && text(el).includes('原利息分录'));
+    assert.deepEqual(tagText(interestDetail), ['#利息示例','#本息共用']);
     history.back();
     await v.settle();
     await editPlan(false);

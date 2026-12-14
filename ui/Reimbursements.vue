@@ -3,6 +3,7 @@ import CurrencyField from "./CurrencyField.vue";
 import { useSurfacePlacement } from "./surfaces/placement";
 import Editor from "./Editor.vue";
 import CategorySymbol from "./CategorySymbol.vue";
+import TransactionTags from "./TransactionTags.vue";
 import { catalog } from "./categoryCatalog";
 import { accountIcon, bookAccounts } from "./assetPreferences";
 import AmountCalculator from "./AmountCalculator.vue";
@@ -49,6 +50,7 @@ async function load() {
 watch([book,currency,status,()=>s.claims,()=>props.owner],load,{immediate:true});
 watch(query,()=>{selected.value=[];expanded.value=undefined;});
 const visible=computed(()=>rows.value.filter(r=>matchesClaim(r,query.value)).sort((a,b)=>b.date.localeCompare(a.date)||b.id-a.id));
+const originalBills = computed(() => Object.fromEntries(s.events.filter(e => e.book === book.value).map(e => [e.id, e])));
 const groups=computed(()=>{
   const byMonth=new Map<string,Row[]>();
   for(const r of visible.value){
@@ -212,7 +214,8 @@ async function settle(){
     <article v-for="r in rs" :key="r.id"><div class="line">
       <input v-if="selectable(r)" type="checkbox" :aria-label="'选择'+(r.note||r.category)" v-model="selected" :value="r.id">
       <button class="bill" :aria-expanded="expanded===r.id" @click="expanded=expanded===r.id?undefined:r.id"><b>{{ r.category }}</b><strong>{{ r.displayMinor==null?'金额未知':money(r.displayMinor) }}<template v-if="r.parenMinor!=null"> ({{ fmt(r.parenMinor,currency) }})</template></strong>
-      <small>{{ r.date.slice(5) }}{{ r.note ? ' · '+r.note : '' }}</small><small>{{ accountRoute(r) }}</small></button></div>
+      <small>{{ r.date.slice(5) }}{{ r.note ? ' · '+r.note : '' }}</small><small>{{ accountRoute(r) }}</small>
+      <TransactionTags v-if="originalBills[r.event]" :event="originalBills[r.event]" /></button></div>
       <div class="detail" v-if="expanded===r.id"><button v-if="r.canSettle" @click="editOne(r)">报销</button><button @click="$emit('detail',r.event)">原账单</button><p>原金额 {{ money(r.original) }} · 支出 {{ money(r.expense) }}</p>
       <p>实际到账 {{ r.receivedMinor==null?'未知':money(r.receivedMinor) }} · 已核销 {{ r.actual==null?'未知':money(r.actual) }} · 待核销 {{ money(r.remaining) }}</p>
       <button v-for="id in r.receiptEvents" @click="$emit('detail',id)">到账流水 #{{ id }}</button></div>
@@ -278,6 +281,7 @@ article+article .line:before {content:"";position:absolute;top:0;left:19px;right
 .bill :nth-child(even) {text-align:right}
 .bill strong,.source-card b {font-weight:400}
 .bill small {overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.bill > :deep(.transaction-tags) {grid-column:1 / -1;margin-block:2px 6px}
 .detail {padding:0 16px 10px 40px}
 input[type=checkbox] {appearance:none;flex:none;display:grid;place-content:center;min-height:19px;height:19px;width:19px;border-radius:50%;padding:0;margin:0;border:1.5px solid var(--muted);background:transparent;position:relative}
 input[type=checkbox]:before {content:"";position:absolute;inset:-8px}

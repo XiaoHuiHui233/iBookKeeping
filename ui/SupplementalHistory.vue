@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import LedgerCategory from "./LedgerCategory.vue";
+import TransactionTags from "./TransactionTags.vue";
 import { computed, ref, watch } from "vue";
 import { api, s, type Row } from "./store";
 
@@ -147,7 +148,7 @@ function display(v: unknown) {
         :key="event.id"
         @click="emit('open', event)"
       >
-        <LedgerCategory :event="event"/> 查看账本记录 {{ event.id }}
+        <LedgerCategory :event="event"><TransactionTags :event="event" /></LedgerCategory> 查看账本记录 {{ event.id }}
       </button>
     </article>
   </section>

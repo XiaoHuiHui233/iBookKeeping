@@ -4,6 +4,7 @@ import AccountBadge from "./AccountBadge.vue";
 import AccountPostingRow from "./AccountPostingRow.vue";
 import Icon from "./Icon.vue";
 import LoanAdjustmentRow from "./LoanAdjustmentRow.vue";
+import TransactionTags from "./TransactionTags.vue";
 import { loanAssetSummary } from "./assetPreferences";
 import { bounds } from "./ledgerRange";
 import { loanMonths, loanReminder, type LoanFlows, type LoanPosting, type LoanView } from "./loanPlan";
@@ -14,6 +15,7 @@ const props = defineProps<{
   blocked?: boolean; canEnter?: boolean; repay?: boolean; transactionError?: string;
   money: (amount: number | null, positiveSign?: boolean) => string;
   postingView: (row: LoanPosting) => { event: Row; time: string; amount: string; balance: string; route?: string; mobile?: boolean; disabled?: boolean };
+  lookupTransaction?: (id: number, accountId: number) => Row | undefined;
 }>();
 const emit = defineEmits<{
   back: []; entry: [target: EventTarget | null]; adjust: [target: EventTarget | null];
@@ -87,6 +89,8 @@ function toggle(period: string, index: number, event: Event) {
                 <button v-if="payment.interestEvent != null" type="button" :data-event-id="payment.interestEvent" aria-haspopup="dialog" :disabled="blocked"
                   @click="emit('transaction', payment.interestEvent, $event.currentTarget as HTMLButtonElement)">利息原流水</button>
               </small>
+              <TransactionTags :event="posting.event"
+                :related-event="payment.interestEvent == null ? undefined : lookupTransaction?.(payment.interestEvent, account.id)" />
             </div>
             <div class="loan-payment-total">
               <b>{{ money(payment.principal + payment.interest, showSigns) }}</b>

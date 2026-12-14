@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import LedgerCategory from "./LedgerCategory.vue";
 import PostingBadges from "./PostingBadges.vue";
+import TransactionTags from "./TransactionTags.vue";
 import type { Row } from "./store";
 
 const props = defineProps<{
@@ -22,9 +23,13 @@ function open(event: MouseEvent) {
   <button type="button" class="account-transaction" :class="mobile ? 'account-posting' : 'row'"
     :data-event-id="event.id" aria-haspopup="dialog" :disabled="disabled" @click="open">
     <LedgerCategory :event="event" v-slot="{ title }">
-      <small v-if="time">{{ time }}</small>
-      <small v-if="route">{{ route }}</small>
-      <small v-if="event.note && event.note !== title">{{ event.note }}</small>
+      <template v-if="route">
+        <small v-if="time">{{ time }}</small>
+        <small>{{ route }}</small>
+        <small v-if="event.note && event.note !== title">{{ event.note }}</small>
+      </template>
+      <small v-else-if="time || (event.note && event.note !== title)">{{ [time, event.note !== title && event.note].filter(Boolean).join(' · ') }}</small>
+      <TransactionTags :event="event" />
       <PostingBadges :event="event" />
     </LedgerCategory>
     <b class="account-posting-amount">{{ amount }}<small>余额 {{ balance }}</small></b>

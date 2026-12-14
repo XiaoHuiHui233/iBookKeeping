@@ -614,7 +614,7 @@ def child_preview(state, data, rows=None):
         result["bills"] = [
             {
                 k: e.get(k)
-                for k in ("id", "date", "note", "currency", "expense", "income")
+                for k in ("id", "book", "date", "note", "currency", "expense", "income", "tags")
             }
             for e in events
         ]

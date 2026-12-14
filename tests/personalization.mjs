@@ -46,6 +46,7 @@ globalThis.window = {
   isSecureContext: true,
 };
 globalThis.requestAnimationFrame = (cb) => setImmediate(cb);
+globalThis.cancelAnimationFrame = clearImmediate;
 window.getComputedStyle = () => ({});
 globalThis.Document = class {};
 globalThis.ShadowRoot = class {};
@@ -144,6 +145,21 @@ globalThis.fetch = async (url, opts) => {
     case "/api/v1/books/8/month":
       result = { rows: state.events, days: {}, after: null };
       break;
+    case "/api/v1/report": {
+      const { currency, books, tags, accounts } = JSON.parse(opts.body);
+      result = { start: "2020-01-01", end: "2099-01-01", days: [], expense: 0, income: 0,
+        currency, components: {}, scope: { books, tags, accounts } };
+      break;
+    }
+    case "/api/v1/category-preview":
+      result = { count: 1, bills: [source] };
+      break;
+    case "/api/v1/history/row":
+      result = { references: ["42"], count: 1 };
+      break;
+    case "/api/v1/history/row/42":
+      result = { data: { date: source.date }, links: [{ source_id: 42, event_id: source.id }] };
+      break;
     case "/api/v1/books/8/reimbursements":
       result = {rows:[{id:1, event:123, receiptEvents:[128,9999], date:"2023-01-01", category:"样例报销",
         sourceAccounts:[], destinationAccounts:[], original:100, expense:100, remaining:100}]};
@@ -193,7 +209,7 @@ const bundle = await build({
     contents: `
  export * from './ui/store';export * from './ui/personalLedger';export * from './ui/personalization';
  export {recommended} from './ui/assetPreferences';
- export {phone} from './ui/appearance';
+ export {phone, tablet} from './ui/appearance';
  export {default as AccountDetail} from './ui/AssetAccountDetail.vue';
  export {default as AccountEditor} from './ui/Editor.vue';
  export {popNumericSheet} from './ui/useRulePicker';
@@ -204,6 +220,10 @@ const bundle = await build({
  export {default as RuleBills} from './ui/RuleBills.vue';
  export {default as Tags} from './ui/TagManagement.vue';
  export {default as ChildSort} from './ui/ChildCategorySort.vue';
+ export {default as ChildActions} from './ui/ChildCategoryActions.vue';
+ export {default as BillMap} from './ui/BillMap.vue';
+ export {default as SupplementalHistory} from './ui/SupplementalHistory.vue';
+ export {default as Reports} from './ui/Reports.vue';
  export {default as Page} from './ui/PersonalizationPage.vue';
  export {default as Entry} from './ui/EntrySheet.vue';
  export {default as LedgerRow} from './ui/LedgerRow.vue';
@@ -213,12 +233,19 @@ const bundle = await build({
   platform: "node",
   format: "cjs",
   write: false,
-  external: ["vue", "maplibre-gl/*"],
+  external: ["vue"],
   loader: { ".css": "empty", ".svg": "text" },
   plugins: [
     {
       name: "components",
       setup(b) {
+        // No map worker, browser or tile requests: exercise the real fallback list.
+        b.onResolve({filter: /^maplibre-gl\/dist\/maplibre-gl-csp\.js$/}, () => ({path: "map", namespace: "fixture-map"}));
+        b.onResolve({filter: /^maplibre-gl\/dist\/maplibre-gl-csp-worker\.js\?url$/}, () => ({path: "worker", namespace: "fixture-map"}));
+        b.onLoad({filter: /^worker$/, namespace: "fixture-map"}, () => ({contents: `export default '/fixture-worker-not-loaded';`}));
+        b.onLoad({filter: /^map$/, namespace: "fixture-map"}, () => ({
+          contents: `export default {setWorkerUrl(){},addProtocol(){},removeProtocol(){},Map: class {constructor(){throw new Error('No WebGL in memory')}}};`,
+        }));
         b.onLoad({ filter: /\.vue$/ }, ({ path }) => {
           const {descriptor} = parse(readFileSync(path, "utf8"));
           if (!path.endsWith("/AssetRowContent.vue")) {
@@ -455,6 +482,70 @@ assert.ok(row.all().some((e) => String(e.text).trim() === "1,200.50"));
 row.unmount();
 
 const postingBadges = nodes => nodes.filter(el => el.props.class === "posting-label").map(el => el.text);
+const tagChips = nodes => nodes.filter(el => el.props.class === "transaction-tag").map(el => el.text);
+const expenseTags = { ...source, tags: ["演示菜系"], postings: [[3, -1234]] };
+for (const mobile of [true, false]) {
+  const opened = [];
+  const asset = mount(mod.exports.AccountDetail, {
+    account, flows: { "2020-01": [{ event: expenseTags, delta: -1234, balance: 4567 }] },
+    display: ledgerFmt, showSigns: true, mobile, onTransaction: id => opened.push(id),
+  });
+  assert.deepEqual(tagChips(asset.all()), ["#演示菜系"], "saved expense tag in account detail");
+  const tagList = asset.all().find(el => el.props.class === "transaction-tags");
+  assert.equal(tagList.parent.children[tagList.parent.children.indexOf(tagList) - 1].text, `${mobile ? "01-02 " : ""}12:31 · 样例备注`);
+  const amounts = asset.all().find(el => el.props.class === "account-posting-amount");
+  assert.deepEqual(descendants(amounts).map(el => el.text).filter(Boolean), mobile ? ["-¥12.34", "余额 ¥45.67"] : ["-12.34", "余额 45.67 CNY"]);
+  const button = asset.all().find(el => el.props["data-event-id"] === expenseTags.id);
+  button.props.onClick({currentTarget: button});
+  assert.deepEqual(opened, [expenseTags.id]);
+  asset.unmount();
+}
+const taggedBill = mount(LedgerRow, { event: expenseTags, active: false });
+assert.deepEqual(tagChips(taggedBill.all()), ["#演示菜系"], "saved expense tag in a default ledger row");
+taggedBill.unmount();
+{
+  const previousCatalogs = s.tagCatalogs;
+  const file = "ui/TransactionTags.vue";
+  const style = parse(readFileSync(file, "utf8")).descriptor.styles.find(style => style.scoped);
+  const {code, errors} = compileStyle({source: style.content, filename: file, id: "data-v-tag-test", scoped: true});
+  assert.equal(errors.length, 0);
+  assert.match(code, /\.transaction-tags\[data-v-tag-test\]\s*\{[^}]*display: flex;[^}]*flex-wrap: wrap;/);
+  assert.match(code, /\.transaction-tag\[data-v-tag-test\]\s*\{[^}]*max-width: 100%;[^}]*overflow-wrap: anywhere;[^}]*#ffcc42/);
+  const longTag = "LongTag".repeat(17);
+  const tag = (name, color, archived = false) => ({ name, color, archived, group: null });
+  s.tagCatalogs = {
+    8: { enabled: false, tags: [tag("旧标签", "#458AC0", true), tag(longTag, null)] },
+    9: { enabled: true, tags: [tag("旧标签", "#DC8374")] },
+  };
+  const event = { ...expenseTags, kind: "refund", tags: ["旧标签", longTag, "旧标签", "#保留字面"], postings: [[3, 1234]] };
+  const amountAt = nodes => descendants(nodes.find(el => el.props.class === "amount")).map(el => el.text).join("");
+  const attachmentsBefore = s.settings.showBillImages;
+  s.settings.showBillImages = true;
+  for (const [ownerBook, color] of [[8, "#458AC0"], [9, "#DC8374"]]) {
+    const detailCalls = [];
+    const fixture = { ...event, book: ownerBook, imageReceipt: 33, postingLabels: ["自动", "分期1/2"] };
+    const display = mount(LedgerRow, { event: fixture, active: false, onDetails: () => detailCalls.push(fixture.id) });
+    const nodes = display.all();
+    const chips = nodes.filter(el => el.props.class === "transaction-tag");
+    assert.deepEqual(chips.map(el => el.text), ["#旧标签", `#${longTag}`, "#保留字面"]);
+    assert.deepEqual(chips.map(el => el.props.style["--transaction-tag-color"]), [color, undefined, undefined]);
+    assert.deepEqual(postingBadges(nodes), ["自动", "分期1/2", "不计收支"]);
+    const thumbnail = nodes.find(el => el.props.class === "bill-thumbnail");
+    assert.match(thumbnail?.props.src, /\/receipts\/123\/33\?/);
+    const money = amountAt(nodes);
+    assert.match(money, /12\.34/);
+    assert.doesNotMatch(money, /CNY/);
+    nodes.find(el => el.props["aria-keyshortcuts"]).props.onClick();
+    assert.deepEqual(detailCalls, [123]);
+    display.unmount();
+    const empty = mount(LedgerRow, { event: { ...fixture, tags: [] }, active: false });
+    assert.equal(empty.all().filter(el => el.props.class === "transaction-tags").length, 0, "no empty tag block");
+    assert.equal(amountAt(empty.all()), money, "amount is identical with and without tags");
+    empty.unmount();
+  }
+  s.settings.showBillImages = attachmentsBefore;
+  s.tagCatalogs = previousCatalogs;
+}
 for (const [postingLabels, excludeStats, expected] of [
   [["自动"], true, ["自动", "不计收支"]],
   [["自动"], false, ["自动"]],
@@ -834,11 +925,12 @@ const isPosting = id => el => el.type === "button" && el.props["aria-haspopup"] 
 function assertPostingContext(posting, { route, note, labels = [] }) {
   const nodes = descendants(posting);
   for (const text of [route, note].filter(Boolean)) {
-    assert.equal(nodes.filter(el => el.type === "small" && contents(el) === text).length, 1, text);
+    assert.equal(nodes.filter(el => el.type === "small" && (contents(el) === text || contents(el).endsWith(" · " + text))).length, 1, text);
   }
   assert.deepEqual(postingBadges(nodes), labels);
 }
 const transactionClose = el => contents(el) === "关闭" && isTransaction(el.parent?.parent ?? {});
+const ledgerButton = id => el => el.type === "button" && el.props["aria-keyshortcuts"] && el.parent?.props["data-event-id"] === id;
 async function openPosting(posting, id) {
   posting.props.onClick({currentTarget: posting});
   await settle();
@@ -858,20 +950,72 @@ set("minimumDecimals", 0);
 await settle();
 assert.match(metricText(homeExpense), /1,201$/);
 set("minimumDecimals", 5);
+// The same current-month event is reachable through the tablet's daily list and
+// receipt, the separate calendar route, and the phone's yearly filter.
+{
+  const id = 124;
+  const assertTaggedRow = (where, expectedAmount) => {
+    const node = find(ledgerButton(id));
+    assert.deepEqual(tagChips(descendants(node)), ["#test"], where);
+    const amount = descendants(node).find(el => el.props.class === "amount");
+    assert.match(contents(amount), expectedAmount);
+  };
+  mod.exports.tablet.value = true;
+  await settle();
+  assertTaggedRow("tablet ledger home", /-1,200\.50000/);
+  await click(el => el.type === "button" && el.text === "记账小票");
+  const receipt = find(el => el.props.class === "day-receipt");
+  assert.equal(receipt.open, true);
+  assert.ok(tagChips(descendants(receipt)).includes("#test"));
+  receipt.close();
+  mod.exports.tablet.value = false;
+  await settle();
+  await click(el => el.props.class === "calendar-link");
+  assert.equal(location.hash, "#calendar");
+  assertTaggedRow("income/expense calendar", /-1,200\.50000/);
+  mod.exports.phone.value = true;
+  await nextTick();
+  await click(ledgerButton(id));
+  const phoneDetail = find(isTransaction);
+  assert.deepEqual(tagChips(descendants(phoneDetail)), ["#test"]);
+  assert.match(contents(phoneDetail), /日期|时间/);
+  await click(el => el.props["aria-label"] === "关闭" && descendants(phoneDetail).includes(el));
+  mod.exports.phone.value = false;
+  history.back();
+  await settle();
+  assert.equal(location.hash, "#books");
+  const more = find(el => el.props["aria-label"] === "更多" && "data-menu-trigger" in el.props);
+  more.rect = { left: 300, right: 350, top: 20, bottom: 64 };
+  const previousViewport = [globalThis.innerWidth, globalThis.innerHeight];
+  globalThis.innerWidth = window.innerWidth;
+  globalThis.innerHeight = window.innerHeight;
+  for (const range of ["按年查看", "按月查看"]) {
+    await more.props.onClick({currentTarget: more});
+    await settle();
+    await click(el => el.props["aria-label"] === "选择时间范围");
+    await click(el => el.props.role === "radio" && contents(el).includes(range));
+    assertTaggedRow(range, /-¥1,200\.50000/);
+  }
+  [globalThis.innerWidth, globalThis.innerHeight] = previousViewport;
+}
 const input = find((e) => e.props.type === "search");
-input.props["onUpdate:modelValue"]("样例备注");
+assert.deepEqual(tagChips(descendants(find(ledgerButton(124)))), ["#test"], "timeline consumes the saved tags");
+input.props["onUpdate:modelValue"]("test");
 await settle();
-await click((el) => el.type === "button" && el.props["aria-keyshortcuts"]);
+assert.deepEqual(tagChips(descendants(find(ledgerButton(123)))), ["#test"], "search by the stored name exposes the same tag");
+await click(ledgerButton(123));
+assert.deepEqual(tagChips(descendants(find(isTransaction))), ["#test"], "detail shows the same tag once");
 assert.deepEqual(postingBadges(descendants(find(isTransaction))), ["不计收支"]);
 await click((el) => el.type === "button" && contents(el) === "复制账单");
 const beforeCopy = writes.length;
 await click((el) => el.props.class === "entry-close");
 assert.equal(writes.length, beforeCopy);
-await click((el) => el.type === "button" && el.props["aria-keyshortcuts"]);
+await click(ledgerButton(123));
 await click((el) => el.type === "button" && contents(el) === "复制账单");
 await click((el) => el.props["aria-label"] === "完成");
 assert.equal(writes.length, beforeCopy + 1);
 assert.equal(writes.at(-1).data.discount, "1200.5");
+assert.deepEqual(writes.at(-1).data.tags, ["test"], "the presentation prefix is never copied into data");
 for (const [query, expected] of [
   ["fraction", "-1,200.50000"],
   ["whole", "-1,200.00000 JPY"],
@@ -1543,6 +1687,7 @@ hiddenPeriod.open = true;
 hiddenPeriod.props.onToggle({currentTarget:hiddenPeriod});
 await settle();
 const oldPosting = find(isPosting(128));
+assert.deepEqual(tagChips(descendants(oldPosting)), ["#test"], "hidden historical expense keeps its tag");
 hiddenDialog.scrollTop = 173;
 const oldDetail = await openPosting(oldPosting, 128);
 assert.ok(topLayer.at(-2) === hiddenDialog, "the account dialog remains underneath the transaction");
@@ -1564,6 +1709,7 @@ assert.ok(!application.all().some(isTransaction));
 assert.equal(s.accounts.find(a => a.id === 16).visible, false);
 
 const hiddenPosting = find(isPosting(126));
+assert.deepEqual(tagChips(descendants(hiddenPosting)), ["#test"], "hidden cross-currency transfer keeps its tag");
 assertPostingContext(hiddenPosting, {route: "测试账户 → 样例隐藏", note: hiddenTransfer.note, labels: ["不计收支"]});
 const hiddenTransaction = await openPosting(hiddenPosting, 126);
 assert.match(contents(hiddenTransaction), /测试账户.*CNY.*样例隐藏.*USD.*合成换汇/);
@@ -1671,11 +1817,18 @@ const septemberCreditFlow = byStatement("2023-09-30");
 assert.match(contents(augustCreditFlow), /2023-07-31.*2023-08-30.*账单金额.*流出.*流入/);
 assert.ok(descendants(augustCreditFlow).some(isPosting(271)) && descendants(augustCreditFlow).some(isPosting(272)));
 assert.ok(!descendants(augustCreditFlow).some(isPosting(273)) && descendants(septemberCreditFlow).some(isPosting(273)));
+assert.deepEqual(tagChips(descendants(descendants(septemberCreditFlow).find(isPosting(273)))), ["#test"], "credit statement repayment row uses the saved tag");
 assert.equal(augustCreditFlow.type, "details");
 assert.equal(descendants(augustCreditFlow).filter(e => e !== augustCreditFlow && e.type === "details").length, 2);
 augustCreditFlow.props.onToggle({currentTarget:{open:true}});
 await settle();
 assert.equal(augustCreditFlow.props.open, true);
+const creditExpense = descendants(augustCreditFlow).find(isPosting(271));
+assert.deepEqual(tagChips(descendants(creditExpense)), ["#test"], "historical credit statement expense uses the saved tag");
+assert.match(contents(creditExpense), /-\$10\.25000.*余额/);
+const creditExpenseDetail = await openPosting(creditExpense, 271);
+assert.deepEqual(tagChips(descendants(creditExpenseDetail)), ["#test"]);
+await click(transactionClose);
 augustCreditFlow.props.onToggle({currentTarget:{open:false}});
 await settle();
 assert.equal(augustCreditFlow.props.open, false);
@@ -1759,6 +1912,7 @@ const visibleHomeAccount = find(e => e.type === "button" && e.props["aria-label"
 await visibleHomeAccount.props.onClick({currentTarget: visibleHomeAccount});
 await settle();
 const visiblePosting = find(isPosting(126));
+assert.deepEqual(tagChips(descendants(visiblePosting)), ["#test"], "the other transfer leg uses the same tag");
 assertPostingContext(visiblePosting, {route: "测试账户 → 样例隐藏", note: hiddenTransfer.note, labels: ["不计收支"]});
 const visibleLeg = await openPosting(visiblePosting, 126);
 assert.equal(contents(visibleLeg), contents(hiddenTransaction), "both currencies use the same event, not separate postings");
@@ -1771,6 +1925,7 @@ await settle();
 await click(el => el.props["aria-label"] === "借出管理");
 await click(el => el.props["aria-label"] === "合成借出详情" && String(el.props.class).includes("loan-row-content"));
 const loanPosting = find(isPosting(127));
+assert.deepEqual(tagChips(descendants(loanPosting)), ["#test"], "loan repayment keeps its tag");
 assertPostingContext(loanPosting, {route: "合成借出 → 样例隐藏", note: repayment.note, labels: ["不计收支"]});
 const loanTransaction = await openPosting(loanPosting, 127);
 assert.match(contents(loanTransaction), /合成借出.*••••.*样例隐藏.*••••.*合成还款/);
@@ -1785,6 +1940,7 @@ assert.equal(writes.length, beforeLoans);
 location.hash = "#claims";
 windowEvents.dispatchEvent(new Event("hashchange"));
 await settle();
+assert.deepEqual(tagChips(descendants(find(el => el.props.class === "bill" && contents(el).includes("样例报销")))), ["#test"], "reimbursement summary displays the original transaction's tag");
 await click(el => el.type === "button" && el.props.class === "bill" && contents(el).includes("样例报销"));
 for (const id of [128, 9999]) {
   await click(textButton(`到账流水 #${id}`));
@@ -1794,6 +1950,7 @@ for (const id of [128, 9999]) {
 await click(textButton("原账单"));
 const originalBill = find(isTransaction);
 assert.match(contents(originalBill), /流水详情 #123/);
+assert.deepEqual(tagChips(descendants(originalBill)), ["#test"]);
 await click(transactionClose);
 assert.equal(writes.length, beforeLoans);
 
@@ -2100,6 +2257,41 @@ const previousPosting = {
   event: {id: 698, kind: "transfer", book: 8, date: "2024-01-22", postings: [[native.id, 7109], [peer.id, -777]]},
   delta: 7109, balance: 7109,
 };
+{
+  const prepaid = { ...native, id: 302, name: "测试储值", kind: "充值账户" };
+  const credit = { ...peer, id: 303, name: "测试信用", kind: "信贷", balance: -5000 };
+  s.accounts.push(prepaid, credit);
+  set("minimumDecimals", 2);
+  const charge = { ...transferPosting, event: { ...transferPosting.event,
+    tags: ["充值样例"], postings: [[peer.id, -660], [prepaid.id, 5200]] } };
+  const payment = { event: { ...repaymentPosting.event, currency: "HKD", tags: ["还款样例"],
+    postings: [[prepaid.id, -3900], [credit.id, 500]] }, delta: -3900, balance: 7110 };
+  for (const mobile of [true, false]) {
+    const openings = [];
+    const prepaidDetail = mount(mod.exports.AccountDetail, {
+      account: prepaid, mobile, showSigns: true, display: ledgerFmt,
+      flows: { "2024-03": [charge, payment] }, onTransaction: id => openings.push(id),
+    });
+    const chargeRow = prepaidDetail.all().find(isPosting(700));
+    const paymentRow = prepaidDetail.all().find(isPosting(699));
+    assert.deepEqual(tagChips(descendants(chargeRow)), ["#充值样例"]);
+    assert.deepEqual(tagChips(descendants(paymentRow)), ["#还款样例"]);
+    assert.match(contents(chargeRow), /充值.*样例外币 → 测试储值.*\+HK\$52\.00/);
+    assert.match(contents(paymentRow), /还款.*测试储值 → 测试信用.*-\$5\.00.*余额 HK\$71\.10/);
+    paymentRow.props.onClick({currentTarget: paymentRow});
+    assert.deepEqual(openings, [699]);
+    prepaidDetail.unmount();
+  }
+  const creditDetail = mount(mod.exports.AccountDetail, {
+    account: credit, mobile: true, showSigns: true, display: ledgerFmt,
+    flows: { "2024-03": [{ ...payment, delta: 500, balance: -5000 }] },
+  });
+  const creditRow = creditDetail.all().find(isPosting(699));
+  assert.deepEqual(tagChips(descendants(creditRow)), ["#还款样例"]);
+  assert.match(contents(creditRow), /\+\$5\.00.*余额 -\$50\.00/);
+  creditDetail.unmount();
+  s.accounts.splice(-2, 2);
+}
 s.settings.timePreferences = {monthStart: 15, hour24: false};
 set("minimumDecimals", 2);
 const masked = ref(false), signed = ref(true);
@@ -2154,6 +2346,65 @@ assert.equal(rangeText(calendarPeriods[1]), "2月1日 - 2月29日");
 calendarDetail.unmount();
 console.log("Phone account period, per-posting currency, date, masking and collapse checks passed.");
 
+// Separate row renderers outside the journal share the same presentation.
+{
+  const priorEvents = s.events;
+  const priorStatistics = s.settings.statistics;
+  const priorViewport = [globalThis.innerWidth, globalThis.innerHeight];
+  [globalThis.innerWidth, globalThis.innerHeight] = [400, 800];
+  const preset = { ...source, id: 123, date: mod.exports.today(), excludeStats: false,
+    note: "测试标签显示", tags: ["行程"], postings: [[3, -1234]], gross: 1234, expense: 1234 };
+  const reportMovement = { ...preset, kind: "repayment", operationLabel: "还款", postings: [[3, -1234], [5, 234]], expense: 0 };
+  s.events = [reportMovement];
+  s.settings.statistics = { order: ["flow"] };
+  const report = mount(mod.exports.Reports, {});
+  await settle();
+  const repaymentMetric = report.all().find(el => el.type === "button" && contents(el).startsWith("还款"));
+  assert.ok(repaymentMetric, "report repayment metric opens a visible row drilldown");
+  repaymentMetric.props.onClick();
+  await nextTick();
+  const rows = report.all().find(el => el.props.class === "metric-drill");
+  assert.equal(rows.open, true);
+  assert.deepEqual(tagChips(descendants(rows)), ["#行程"]);
+  assert.match(contents(rows), /12\.34/);
+  rows.close();
+  report.unmount();
+  const map = mount(mod.exports.BillMap, { rows: [preset] });
+  await nextTick();
+  map.all().find(el => el.props.class === "bm-count").props.onClick();
+  await nextTick();
+  map.all().find(el => el.props.class === "bm-callout").props.onClick();
+  await nextTick();
+  const mapRow = map.all().find(el => el.props.class === "bm-bill");
+  assert.deepEqual(tagChips(descendants(mapRow)), ["#行程"]);
+  assert.match(contents(mapRow), /测试标签显示.*12\.34/);
+  map.unmount();
+  const anchor = element("button");
+  anchor.rect = {left: 40, right: 100, top: 40, bottom: 70, height: 30};
+  const child = mount(mod.exports.ChildActions, { owner: 7, book: 8, operation: "expense",
+    source: "示例", rows: state.catalogs[8].expense, anchor });
+  await child.all().find(textButton("查看账单")).props.onClick();
+  await settle();
+  const childRow = child.all().find(el => el.type === "article");
+  assert.deepEqual(tagChips(descendants(childRow)), ["#test"]);
+  assert.match(contents(childRow), /CNY.*0\.00.*样例备注/s);
+  child.all().find(el => el.type === "dialog").close();
+  child.unmount();
+  let historicalOpen;
+  const archive = mount(mod.exports.SupplementalHistory, { onOpen: event => historicalOpen = event.id });
+  await settle();
+  await archive.all().find(textButton("42")).props.onClick();
+  await settle();
+  const archiveRow = archive.all().find(el => el.type === "button" && contents(el).includes("查看账本记录"));
+  assert.deepEqual(tagChips(descendants(archiveRow)), ["#行程"]);
+  archiveRow.props.onClick();
+  assert.equal(historicalOpen, 123);
+  archive.unmount();
+  s.events = priorEvents;
+  s.settings.statistics = priorStatistics;
+  [globalThis.innerWidth, globalThis.innerHeight] = priorViewport;
+}
+
 // Two different sort interactions. Only confirming a moved category writes.
 const beforeSort = writes.length;
 const selectedSort = [];
@@ -2183,9 +2434,17 @@ assert.equal(writes.length, beforeSort);
 {
   const previousEvents = s.events;
   const rule = { id: 81, history: [] };
-  s.events = [{ ...source, rule: rule.id, date: "2025-01-02" }];
+  const billed = { ...source, rule: rule.id, date: "2025-01-02", postingLabels: ["自动"] };
+  s.events = [billed];
   portal.props.id = "rule-bills-tools";
-  const bills = mount(mod.exports.RuleBills, { rule });
+  const opened = [];
+  const bills = mount(mod.exports.RuleBills, { rule, onDetails: row => opened.push(row.id) });
+  const scheduledRow = bills.all().find(ledgerButton(123));
+  assert.deepEqual(tagChips(descendants(scheduledRow)), ["#test"], "recurring history displays tags");
+  assert.deepEqual(postingBadges(descendants(scheduledRow)), ["自动", "不计收支"]);
+  assert.match(contents(scheduledRow), /2025-01-02.*0\.00\s*CNY/);
+  scheduledRow.props.onClick();
+  assert.deepEqual(opened, [123]);
   const headings = () => bills.all().filter(el => el.props.class === "date-heading");
   const dates = () => headings().map(el => contents(el.children[0]));
   assert.deepEqual(dates(), ["01/02 星期四"]);
@@ -2209,15 +2468,20 @@ assert.equal(writes.length, beforeSort);
   assert.deepEqual(dates(), ["CNY"]);
   assert.equal(writes.length, beforeSort);
   bills.unmount();
-  const categoryBills = mount(mod.exports.RuleBills, { categoryEvents: s.events, tools: portal });
+  const categoryBills = mount(mod.exports.RuleBills, { categoryEvents: s.events, tools: portal, onDetails: row => opened.push(row.id) });
   const categoryDates = categoryBills.all().filter(el => el.props.class === "date-heading");
   assert.deepEqual(categoryDates.map(el => contents(el.children[0])), ["2025/01/02 星期四", "2020/01/02 星期四"]);
+  const categoryRow = categoryBills.all().find(ledgerButton(123));
+  assert.deepEqual(tagChips(descendants(categoryRow)), ["#test"], "primary-category history displays tags");
+  assert.match(contents(categoryRow), /0\.00\s*CNY/);
+  assert.doesNotMatch(contents(categoryRow), /2025-01-02/, "category history still omits the inline date");
+  categoryRow.props.onClick();
+  assert.deepEqual(opened, [123, 123]);
   categoryBills.unmount();
   delete portal.props.id;
   s.events = previousEvents;
 }
 
-globalThis.cancelAnimationFrame = clearImmediate;
 const categories = mount(mod.exports.ChildSort, {
   title: "排序", siblings: ["a", "b"].map(name => [name, { name }]),
   parent: "fixture", owner: 7, book: 8, operation: "expense",

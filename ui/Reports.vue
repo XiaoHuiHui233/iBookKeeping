@@ -10,6 +10,7 @@ import SystemSymbol from "./SystemSymbol.vue";
 import { prefs as devicePrefs } from "./deviceAppearance";
 import CategorySymbol from "./CategorySymbol.vue";
 import LedgerCategory from "./LedgerCategory.vue";
+import TransactionTags from "./TransactionTags.vue";
 import Icon from "./Icon.vue";
 import { ref, computed, watch } from "vue";
 import {
@@ -704,7 +705,10 @@ const area = computed(() =>
     <dialog class="metric-drill" ref="drill" :aria-label="drillLabel">
       <div class="heading"><h2>{{ drillLabel }}</h2><button @click="drill?.close()">关闭</button></div>
       <div class="row" v-for="row in metricRows[drillLabel]" :key="row.event.id">
-        <LedgerCategory :event="row.event"><small>{{ row.event.date }} {{ billClock(row.event.time) }}</small></LedgerCategory><b>{{ money(row.amount) }}</b>
+        <LedgerCategory :event="row.event">
+          <small>{{ row.event.date }} {{ billClock(row.event.time) }}</small>
+          <TransactionTags :event="row.event" />
+        </LedgerCategory><b>{{ money(row.amount) }}</b>
       </div>
     </dialog>
     <dialog

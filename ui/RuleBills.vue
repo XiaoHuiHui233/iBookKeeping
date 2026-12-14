@@ -140,7 +140,7 @@ const closed = ref(new Set<string>());
         :key="row.id"
         :event="row"
         :active="openId === row.id"
-        :show-tags="!!categoryEvents"
+        :show-currency="!!categoryEvents"
         :show-date-and-currency="!categoryEvents"
         @details="$emit('details', row)"
         @reveal="openId = $event ? row.id : undefined"

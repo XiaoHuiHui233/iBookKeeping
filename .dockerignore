@@ -7300,7 +7300,6 @@
 !ui/HiddenAssetsList.vue
 !ui/useRowSwipe.ts
 !ui/useAssetRowGestures.ts
-!dist/assets/BillMap-CZ0NXuGW.css
 !dist/assets/maplibre-gl-csp-worker-IWcPH1Lr.js
 !dist/assets/world-land-D8MPixL-.svg
 !ledger/credit_accounts.py
@@ -7320,6 +7319,8 @@
 !ui/LoanAdjustmentRow.vue
 !ui/LoanPlanView.vue
 !ui/loanPlan.ts
-!dist/assets/BillMap-SsXW5Eua.js
-!dist/assets/index-BASmxXiF.js
-!dist/assets/index-D80d0Fie.css
+!dist/assets/BillMap-7-2zGm4T.css
+!dist/assets/BillMap-Cle5UTml.js
+!dist/assets/index-CH_g8nHI.css
+!dist/assets/index-CzXFFRBU.js
+!ui/TransactionTags.vue

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import TransactionTags from "./TransactionTags.vue";
 import { outsideDialog } from "./surfaces/dialog";
 import { useSurfacePlacement } from "./surfaces/placement";
 import { computed, nextTick, onMounted, ref } from "vue";
@@ -198,6 +199,7 @@ onMounted(() => sheet.value?.showModal());
             {{ bill.date }} · {{ bill.currency }}
             {{ fmt(bill.expense || bill.income, bill.currency) }}
             {{ bill.note }}
+            <TransactionTags :event="bill" />
           </article></template
         >
         <template v-else>

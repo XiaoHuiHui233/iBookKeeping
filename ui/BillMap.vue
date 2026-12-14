@@ -22,6 +22,7 @@ import {
 } from "./billMap";
 import { acct, fmt, names, type Row } from "./store";
 import CategorySymbol from "./CategorySymbol.vue";
+import TransactionTags from "./TransactionTags.vue";
 import { describe } from "./currencyCatalog";
 import {
   catalog,
@@ -452,6 +453,7 @@ function accounts(r: Row) {
                 <small>{{
                   [r.time, r.note].filter(Boolean).join(" · ")
                 }}</small>
+                <TransactionTags :event="r" />
               </div>
               <div class="bm-value">
                 <b>{{ money(billAmount(r), r.currency, !isMovement(r)) }}</b>

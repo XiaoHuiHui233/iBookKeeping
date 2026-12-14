@@ -5,6 +5,7 @@ import { prefs as devicePrefs } from "./deviceAppearance";
 import { tablet } from "./appearance";
 import LedgerCategory from "./LedgerCategory.vue";
 import PostingBadges from "./PostingBadges.vue";
+import TransactionTags from "./TransactionTags.vue";
 import { acct, billClock, ledgerFmt as fmt, locationPreferences, profileId, s, type Row } from "./store";
 import { appBase } from "./appBase";
 import { computed } from "vue";
@@ -16,7 +17,7 @@ const props = defineProps<{
   event: Row;
   currencyMark?: boolean;
   showDateAndCurrency?: boolean;
-  showTags?: boolean;
+  showCurrency?: boolean;
   active: boolean;
 }>();
 const emit = defineEmits<{
@@ -92,7 +93,7 @@ const actions = [
             .join(" · ")
         }}</small>
         <small v-if="locationPreferences.enabled && locationPreferences.display && event.location">{{ event.location.label || "坐标位置" }}</small>
-        <small v-if="showTags && event.tags?.length">{{ event.tags.join(" · ") }}</small>
+        <TransactionTags :event="event" />
         <PostingBadges :event="event" />
       </LedgerCategory>
       <img v-if="s.settings.showBillImages === true && event.imageReceipt" class="bill-thumbnail"
@@ -100,7 +101,7 @@ const actions = [
         alt="账单图片" loading="lazy" width="38" height="38"
         @error="(e) => (e.target as HTMLImageElement).hidden = true" />
       <span class="amount">
-        <span :data-flow="billFlow(event, devicePrefs.bills)">{{ amountText }}<template v-if="showDateAndCurrency || showTags"> {{ event.currency }}</template></span>
+        <span :data-flow="billFlow(event, devicePrefs.bills)">{{ amountText }}<template v-if="showDateAndCurrency || showCurrency"> {{ event.currency }}</template></span>
         <small>{{ event.postings.length ? acct(event.postings[0][0]) : "无账户" }}</small>
       </span>
     </button>
@@ -152,6 +153,9 @@ const actions = [
 }
 .row.dragging {
   transition: none;
+}
+.amount {
+  flex-shrink: 0;
 }
 .swipe-actions {
   position: absolute;
