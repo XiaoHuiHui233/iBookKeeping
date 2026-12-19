@@ -25,6 +25,7 @@ export const categoryIcons: Record<string, string> = {
   工资: "M3 5h18v14H3Z M7 8l5 5 5-5 M8 12h8m-8 3h8m-4-3v5",
   奖金: "M7 3h10v5a5 5 0 0 1-10 0Z M7 5H3q0 6 5 6m9-6h4q0 6-5 6 M12 13v6m-5 2h10",
   公积金: "m2 9 10-7 10 7Z M5 11v7m5-7v7m5-7v7m5-7v7 M2 21h20",
+  "automatic:housing-fund": "M3 10 12 3l9 7v11H3Z M9 9l3 4 3-4 M9 13h6m-6 3h6m-3-3v6",
   红包: "M4 3h16v18H4Z M4 6q8 10 16 0 M10 11a2 2 0 1 0 4 0 2 2 0 1 0-4 0",
   退税: "M5 8V2h14v19l-3-2-3 2-3-2 M8 5h8 M3 14h9q4 0 4-4 M7 10l-4 4 4 4",
   意外收入: "m12 2 3 6 7 1-5 5 1 8-6-4-6 4 1-8-5-5 7-1Z",

@@ -7198,6 +7198,7 @@
 !ui/InstallmentManagement.vue
 !ui/InstallmentPicker.vue
 !ui/LedgerCategory.vue
+!ui/LedgerEventSymbol.vue
 !ui/LedgerMenu.vue
 !ui/LedgerRow.vue
 !ui/LoanManagement.vue
@@ -7329,6 +7330,6 @@
 !ledger/transfer_endpoints.py
 !dist/assets/BillMap-B_2XlUEk.css
 !ui/transferProjection.ts
-!dist/assets/BillMap-Cw3gsPWx.js
-!dist/assets/index-bG5gchfC.js
-!dist/assets/index-DswNEjg8.css
+!dist/assets/BillMap-DCN8GcfP.js
+!dist/assets/index-B16XopEG.js
+!dist/assets/index-Kn1Ahtje.css
