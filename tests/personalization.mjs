@@ -232,6 +232,7 @@ const bundle = await build({
  export {reportMetrics} from './ui/reportMetrics';
  export {recommended} from './ui/assetPreferences';
  export {phone, tablet} from './ui/appearance';
+ export {appearance as systemAppearance} from './ui/systemAppearance';
  export {default as AccountDetail} from './ui/AssetAccountDetail.vue';
  export {default as AccountEditor} from './ui/Editor.vue';
  export {popNumericSheet} from './ui/useRulePicker';
@@ -508,6 +509,115 @@ assert.ok(row.all().some((e) => String(e.text).trim() === "1,200.50"));
 row.unmount();
 
 const postingBadges = nodes => nodes.filter(el => el.props.class === "posting-label").map(el => el.text);
+const categorySymbol = nodes => nodes.find(el => el.props.class === "category-symbol");
+const maskFor = (nodes, path) => nodes.some(el => el.props.style?.maskImage?.endsWith(
+  "/category-masks/" + path.split("/").map(encodeURIComponent).join("/") + ".png)",
+));
+function assertSubwayCircle(row, entry) {
+  const symbols = descendants(row).filter(el => el.props.class === "category-symbol" && el.props["data-category-path"] === "交通/地铁");
+  assert.equal(symbols.length, 1, entry);
+  const [symbol] = symbols;
+  assert.equal(symbol?.props.style?.backgroundColor, "#EF6454", entry);
+  assert.ok(maskFor(descendants(symbol), "交通/地铁"), entry);
+}
+{
+  const previous = {catalogs: s.catalogs, installments: s.installments};
+  const previousOverrides = s.settings.categoryCatalog;
+  const previousAppearance = mod.exports.systemAppearance.value;
+  const category = (name, parent, icon, color) => ({ name, parent, icon, color, hidden: false });
+  const metro = category("地铁", "交通", "mask:交通/地铁", "#f16554");
+  const electronics = category("大件", "数码", "mask:数码/大件", "#f16554");
+  const housing = category("公积金", "", "公积金", "#47b891");
+  const other = category("工资", "", "工资", "#47b891");
+  const custom = category("样例", "", "emoji:🧪", "#7654ab");
+  s.catalogs = { 8: {
+    expense: { "交通/地铁": metro, "数码/大件": electronics, 样例: custom },
+    income: { 公积金: housing, 工资: other },
+  } };
+  s.settings.categoryCatalog = { 8: { expense: { 样例: custom } } };
+  s.installments = [
+    { id: 41, params: { mode: "purchase" }, rows: [{ posted: 203, interest: 0 }, { posted: 208, interest: 0 }] },
+    { id: 42, params: { mode: "bill" }, rows: [{ posted: 209, interest: 50 }] },
+  ];
+  const activeMetro = { ...source, id: 201, category: "地铁", categoryPath: "交通/地铁", rule: 88 };
+  const historicalHousing = { ...source, id: 202, kind: "income", category: "公积金", postingLabels: ["自动"], excludeStats: true };
+  const installment = { ...source, id: 203, kind: "installment", category: "数码/大件", plan: 41, postingLabels: ["自动", "分期1/3"] };
+  const historicMetro = { ...source, id: 204, category: "交通/地铁", postingLabels: ["自动"] };
+  const namedTagOnly = { ...source, id: 205, category: "交通/地铁", tags: ["自动"] };
+  const customBill = { ...source, id: 206, category: "样例", rule: 88 };
+  const salary = { ...source, id: 207, kind: "income", category: "工资", rule: 88 };
+  const uncategorized = { ...installment, id: 208, category: "" };
+  const interest = { ...installment, id: 209, plan: 42 };
+  const creation = { ...installment, id: 210, kind: "principal" };
+  const manualHousing = { ...historicalHousing, id: 211, postingLabels: [] };
+  const transfer = { ...source, id: 212, kind: "transfer", postingLabels: ["自动"], postings: [[3, -12], [5, 12]] };
+  const systemFor = (nodes, name) => nodes.some(el => el.props.src?.endsWith("/system-masks/" + encodeURIComponent(name) + ".png"));
+  const housingShape = "M3 10 12 3l9 7v11H3Z M9 9l3 4 3-4 M9 13h6m-6 3h6m-3-3v6";
+  const otherShape = "M3 5h18v14H3Z M7 8l5 5 5-5 M8 12h8m-8 3h8m-4-3v5";
+  const looksLike = (nodes, color, path) => {
+    const symbol = categorySymbol(nodes);
+    if (symbol?.props.style?.backgroundColor !== color) return symbol?.props.style?.backgroundColor || "no category circle";
+    if (path.includes("/")) return maskFor(descendants(symbol), path) || "wrong mask";
+    if (path === "housing") return descendants(symbol).some(el => el.props.d === housingShape) || "wrong housing glyph";
+    if (path === "salary") return descendants(symbol).some(el => el.props.d === otherShape) || "wrong salary glyph";
+    if (path === "emoji") return descendants(symbol).some(el => el.text === "🧪") || "wrong custom glyph";
+    return true;
+  };
+  const results = [];
+  const expect = (label, result) => { if (result !== true) results.push(`${label}: ${result}`); };
+  try {
+    for (const [label, event, check] of [
+      ["rule-linked subway", activeMetro, n => looksLike(n, "#EF6454", "交通/地铁")],
+      ["historical housing income excluded from stats", historicalHousing, n => {
+        assert.ok(postingBadges(n).includes("不计收支"));
+        return looksLike(n, "#41C46F", "housing");
+      }],
+      ["posted zero-interest electronics", installment, n => {
+        assert.deepEqual(postingBadges(n), ["自动", "分期1/3", "不计收支"]);
+        return looksLike(n, "#EF6454", "数码/大件");
+      }],
+      ["historical subway without rule field", historicMetro, n => looksLike(n, "#EF6454", "交通/地铁")],
+      ["manual subway with ordinary tag named 自动", namedTagOnly, n => looksLike(n, "#f16554", "交通/地铁")],
+      ["explicit category color and icon", customBill, n => looksLike(n, "#7654ab", "emoji")],
+      ["another income category", salary, n => looksLike(n, "#41C46F", "salary")],
+      ["uncategorized purchase installment", uncategorized, n => systemFor(n, "分期本金")],
+      ["bill installment interest", interest, n => systemFor(n, "分期利息")],
+      ["installment creation", creation, n => systemFor(n, "分期创建")],
+      ["manual housing keeps original appearance", manualHousing, n => looksLike(n, "#47b891", "manual") && !n.some(el => el.props.d === housingShape)],
+      ["automatic transfer keeps system icon", transfer, n => systemFor(n, "转账")],
+    ]) {
+      const row = mount(mod.exports.LedgerRow, { event, active: false });
+      try { expect(label, check(row.all())); } finally { row.unmount(); }
+    }
+    // Keep genuinely saved preferences even if they equal the old default.
+    s.settings.categoryCatalog[8].income = { 公积金: housing };
+    const saved = mount(mod.exports.LedgerRow, { event: historicalHousing, active: false });
+    expect("saved old default green", looksLike(saved.all(), "#47b891", "manual"));
+    expect("saved old bank glyph", !saved.all().some(el => el.props.d === housingShape));
+    saved.unmount();
+    mod.exports.systemAppearance.value = { style: "Emoji:透明", icons: { 分期利息: { color: "#135790" } } };
+    const preferred = mount(mod.exports.LedgerRow, { event: interest, active: false });
+    const system = preferred.all().find(el => el.props.class === "system-symbol");
+    assert.equal(system?.props.style?.backgroundColor, "#135790");
+    assert.ok(descendants(system).some(el => el.props.class === "emoji" && el.text));
+    preferred.unmount();
+    assert.equal(s.catalogs[8].expense["交通/地铁"].color, "#f16554", "display never mutates catalog");
+    const file = "ui/CategorySymbol.vue";
+    const style = parse(readFileSync(file, "utf8")).descriptor.styles.find(style => style.scoped);
+    const { code, errors } = compileStyle({ source: style.content, filename: file, id: "data-v-icon-test", scoped: true });
+    assert.equal(errors.length, 0);
+    assert.match(code, /\.category-symbol\[data-v-icon-test\]\s*\{[^}]*width: var\(--symbol-size, 36px\);[^}]*height: var\(--symbol-size, 36px\);[^}]*border-radius: 50%;[^}]*color: white;/);
+    assert.match(code, /\.reference-mask\[data-v-icon-test\]\s*\{[^}]*background: currentColor;/);
+    assert.match(code, /svg\[data-v-icon-test\]\s*\{[^}]*fill: none;[^}]*stroke: currentColor;/);
+  } finally {
+    Object.assign(s, previous);
+    mod.exports.systemAppearance.value = previousAppearance;
+    if (previousOverrides) s.settings.categoryCatalog = previousOverrides;
+    else delete s.settings.categoryCatalog;
+  }
+  assert.deepEqual(results, [], "automatic transaction icon regressions (actual Vue rows)");
+  console.log("Automatic transaction icons: 14 synthetic rows, saved category and system preferences, original catalog and white 36px symbol geometry passed.");
+}
 const tagChips = nodes => nodes.filter(el => el.props.class === "transaction-tag").map(el => el.text);
 const expenseTags = { ...source, tags: ["演示菜系"], postings: [[3, -1234]] };
 for (const mobile of [true, false]) {
@@ -907,10 +1017,15 @@ for(const enabled of [false,true]){
 // Follow the app's rendered ledger detail, copy action, asset list and account detail.
 location.hash = "#books";
 state.accounts.push({ ...account, id: 6, name: "测试日元", currency: "JPY", included: true });
+state.catalogs[8].expense["交通/地铁"] = { name: "地铁", parent: "交通", icon: "mask:交通/地铁", color: "#f16554", hidden: false };
 state.events.push(
   {
     ...source,
     id: 124,
+    category: "地铁",
+    categoryPath: "交通/地铁",
+    rule: 88,
+    postingLabels: ["自动"],
     date: mod.exports.day.value,
     excludeStats: false,
     expense: 120050,
@@ -1197,6 +1312,7 @@ set("minimumDecimals", 5);
   const assertTaggedRow = (where, expectedAmount) => {
     const node = find(ledgerButton(id));
     assert.deepEqual(tagChips(descendants(node)), ["#test"], where);
+    assertSubwayCircle(node, where);
     const amount = descendants(node).find(el => el.props.class === "amount");
     assert.match(contents(amount), expectedAmount);
   };
@@ -1207,6 +1323,7 @@ set("minimumDecimals", 5);
   const receipt = find(el => el.props.class === "day-receipt");
   assert.equal(receipt.open, true);
   assert.ok(tagChips(descendants(receipt)).includes("#test"));
+  assertSubwayCircle(receipt, "tablet ledger receipt");
   receipt.close();
   mod.exports.tablet.value = false;
   await settle();
@@ -1217,6 +1334,7 @@ set("minimumDecimals", 5);
   await nextTick();
   await click(ledgerButton(id));
   const phoneDetail = find(isTransaction);
+  assertSubwayCircle(phoneDetail, "phone transaction detail from calendar");
   assert.deepEqual(tagChips(descendants(phoneDetail)), ["#test"]);
   assert.match(contents(phoneDetail), /日期|时间/);
   await click(el => el.props["aria-label"] === "关闭" && descendants(phoneDetail).includes(el));
@@ -1237,6 +1355,16 @@ set("minimumDecimals", 5);
     assertTaggedRow(range, /-¥1,200\.50000/);
   }
   [globalThis.innerWidth, globalThis.innerHeight] = previousViewport;
+  const search = find(el => el.props.type === "search");
+  search.props["onUpdate:modelValue"]("fraction");
+  await settle();
+  const searchResult = find(ledgerButton(id));
+  assertSubwayCircle(searchResult, "ledger search");
+  await click(ledgerButton(id));
+  assertSubwayCircle(find(isTransaction), "wide transaction detail from search");
+  await click(transactionClose);
+  search.props["onUpdate:modelValue"]("");
+  await settle();
 }
 const input = find((e) => e.props.type === "search");
 assert.deepEqual(tagChips(descendants(find(ledgerButton(124)))), ["#test"], "timeline consumes the saved tags");
@@ -1303,11 +1431,13 @@ for (const [name, expected, rowAmount, exclusions] of [
   );
   const fixture = name === "测试账户" ? {id: 124, note: "fraction"} : {id: 125, note: "whole"};
   const posting = find(isPosting(fixture.id));
-  assertPostingContext(posting, {note: fixture.note, labels: fixture.id === 125 ? ["自动", "不计收支"] : []});
+  const labels = fixture.id === 125 ? ["自动", "不计收支"] : ["自动"];
+  assertPostingContext(posting, {note: fixture.note, labels});
+  if (fixture.id === 124) assertSubwayCircle(posting, "wide account posting");
   const beforeView = writes.length;
   const transaction = await openPosting(posting, fixture.id);
   assert.ok(contents(transaction).includes(fixture.note));
-  assert.deepEqual(postingBadges(descendants(transaction)), fixture.id === 125 ? ["自动", "不计收支"] : []);
+  assert.deepEqual(postingBadges(descendants(transaction)), labels);
   if (fixture.id === 125) {
     assert.equal((contents(transaction).match(/不计(?:入)?收支/g) || []).length, 1);
     assert.ok(contents(transaction).includes("不计入预算"));
@@ -1462,7 +1592,8 @@ assert.equal(exclusionCount(moreInCard.parent.parent), 1, "phone detail shows sa
 assert.ok(contents(moreInCard.parent.parent).includes("-¥1,200.50000"));
 assert.ok(!application.all().some(e => e.type === "button" && e.text === "调整余额"));
 const mobilePosting = find(isPosting(124));
-assertPostingContext(mobilePosting, {note: "fraction"});
+assertSubwayCircle(mobilePosting, "phone account posting");
+assertPostingContext(mobilePosting, {note: "fraction", labels: ["自动"]});
 window.scrollY = 72;
 await openPosting(mobilePosting, 124);
 history.back();
@@ -3182,12 +3313,13 @@ assert.equal(writes.length, beforeSort);
 {
   const previousEvents = s.events;
   const rule = { id: 81, history: [] };
-  const billed = { ...source, rule: rule.id, date: "2025-01-02", postingLabels: ["自动"] };
+  const billed = { ...source, rule: rule.id, date: "2025-01-02", category: "交通/地铁", postingLabels: ["自动"] };
   s.events = [billed];
   portal.props.id = "rule-bills-tools";
   const opened = [];
   const bills = mount(mod.exports.RuleBills, { rule, onDetails: row => opened.push(row.id) });
   const scheduledRow = bills.all().find(ledgerButton(123));
+  assertSubwayCircle(scheduledRow, "recurring rule history");
   assert.deepEqual(tagChips(descendants(scheduledRow)), ["#test"], "recurring history displays tags");
   assert.deepEqual(postingBadges(descendants(scheduledRow)), ["自动", "不计收支"]);
   assert.match(contents(scheduledRow), /2025-01-02.*0\.00\s*CNY/);

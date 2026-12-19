@@ -57,10 +57,9 @@ import BalanceAdjustmentSheet from "./BalanceAdjustmentSheet.vue";
 import { loanAccountOnHome, loanHomeReturn, loanKinds, loanRoute, readLoanRoute, type LoanKind } from "./assetLoans";
 import { randomUUID } from "./uuid";
 import CategoryManager from "./CategoryManager.vue";
-import { paramsCategoryLabel, eventCategoryLabel } from "./categoryCatalog";
+import { paramsCategoryLabel, eventCategoryLabel, categoryOperation } from "./categoryCatalog";
 import CategorySymbol from "./CategorySymbol.vue";
-import {catalog,categoryOperation} from "./categoryCatalog";
-import SystemSymbol from "./SystemSymbol.vue";
+import LedgerEventSymbol from "./LedgerEventSymbol.vue";
 import { eventSystemIcon } from "./eventSystemIcon";
 import LedgerMenu from "./LedgerMenu.vue";
 import { bounds, includesType, monthAnchor, moveDate, type Range, type DataType } from "./ledgerRange";
@@ -2522,7 +2521,7 @@ window.addEventListener("keydown", (e) => {
         <header><h2>记账小票</h2><button @click="receiptDialog?.close()">关闭</button></header>
         <p>{{ s.books.find(b=>b.id===book)?.name }} · {{ day }} · {{ currency }}</p>
         <div v-for="event in list" :key="event.id" class="row">
-          <CategorySymbol v-if="categoryOperation(event.kind)" :row="catalog(event.book,categoryOperation(event.kind))[event.categoryPath ?? event.category]" :path="event.categoryPath ?? event.category ?? ''" />
+          <LedgerEventSymbol v-if="categoryOperation(event.kind)" :event="event" category-only />
           <span class="grow">{{ event.operationLabel || names[event.kind] }}<small>{{ eventCategoryLabel(event) }}</small><TransactionTags :event="event" /></span>
           <span v-for="[id,delta] in event.postings" :key="id">{{ unassignedTransferRoute(event, acct) ?? acct(id) }}<small class="bookkeeping-number" :data-flow="billFlow(event,devicePrefs.bills)">{{ fmt(delta,s.accounts.find(a=>a.id===id)?.currency) }} {{ s.accounts.find(a=>a.id===id)?.currency }}</small></span>
           <span v-if="event.missingTransferSide === 'both'">{{ unassignedTransferRoute(event, acct) }}<small class="bookkeeping-number">{{ fmt(displayPostingAmount(event), event.currency) }} {{ event.currency }}</small></span>
@@ -3150,7 +3149,7 @@ window.addEventListener("keydown", (e) => {
         </div>
         <dl><div><dt>类型</dt><dd>{{ detail.operationLabel || (detail.kind === 'opening' ? detailSystemIcon : '') || names[detail.kind] || detail.kind }}</dd></div></dl>
         <dl>
-          <div v-if="categoryOperation(detail.kind) && eventCategoryLabel(detail)"><dt>分类</dt><dd>{{ eventCategoryLabel(detail) }}</dd></div>
+          <div v-if="categoryOperation(detail.kind) && eventCategoryLabel(detail)"><dt>分类</dt><dd class="bill-detail-category"><LedgerEventSymbol :event="detail" automatic-only />{{ eventCategoryLabel(detail) }}</dd></div>
           <div><dt>时间</dt><dd>{{ detail.date.replace('-', '年').replace('-', '月') }}日 {{ billClock(detail.time) }}</dd></div>
           <template v-for="leg in billLegs">
             <div><dt>金额</dt><dd :data-flow="billFlow(detail,devicePrefs.bills)">{{ leg.unit.symbol }}<span class="bookkeeping-number">{{ detailAmount(leg.amount,leg.unit.code) }}</span></dd></div>
@@ -3169,8 +3168,7 @@ window.addEventListener("keydown", (e) => {
         <button type="button" autofocus @click="dismissTransactionDetail()">关闭</button>
       </header>
       <p>
-        <SystemSymbol v-if="detailSystemIcon" :name="detailSystemIcon" />
-        <CategorySymbol v-else-if="categoryOperation(detail.kind)" :row="catalog(detail.book,categoryOperation(detail.kind))[detail.categoryPath ?? detail.category]" :path="detail.categoryPath ?? detail.category ?? ''" />
+        <LedgerEventSymbol :event="detail" />
         {{ detail.date }} {{ billClock(detail.time) }} {{ billClock(detail.time) ? detail.timezone : "" }} ·
         {{ detail.operationLabel ? detail.operationLabel : [names[detail.kind], eventCategoryLabel(detail)].filter(Boolean).join(" · ") }}
       </p>
@@ -3245,6 +3243,7 @@ window.addEventListener("keydown", (e) => {
 </template>
 
 <style scoped>
+.bill-detail-category:has(> .category-symbol) { display: flex; align-items: center; gap: 8px; overflow-wrap: anywhere; }
 .bill-detail-tags { min-width: 0; }
 .bill-detail-tags :deep(.transaction-tags) { justify-content: end; margin-top: 0; text-align: start; }
 .asset-account-group .asset-row-balance { min-width: 0; overflow-wrap: anywhere; text-align: end; font-variant-numeric: tabular-nums; }

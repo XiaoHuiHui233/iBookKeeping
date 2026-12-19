@@ -1,17 +1,13 @@
 <script setup lang="ts">
 import { computed } from "vue";
-import { eventSystemIcon } from "./eventSystemIcon";
 import { names, type Row } from "./store";
-import { catalog, eventCategoryLabel, categoryOperation } from "./categoryCatalog";
-import CategorySymbol from "./CategorySymbol.vue";
-import SystemSymbol from "./SystemSymbol.vue";
-import Icon from "./Icon.vue";
+import { eventCategoryLabel, categoryOperation } from "./categoryCatalog";
+import LedgerEventSymbol from "./LedgerEventSymbol.vue";
 const props = defineProps<{ event: Row; noteFirst?:boolean; systemIcon?:string }>();
 const operation = computed(() => categoryOperation(props.event.kind));
 const path = computed(
   () => props.event.categoryPath ?? props.event.category ?? "",
 );
-const rows = computed(() => catalog(props.event.book, operation.value));
 const title = computed(() => {
   if (props.event.isReimbursementReceipt) return "报销入账";
   if (props.event.operationLabel) return props.event.operationLabel;
@@ -23,16 +19,8 @@ const title = computed(() => {
     ? eventCategoryLabel(props.event) + " · " + kind
     : kind;
 });
-const flowIcon = computed(() => props.systemIcon ?? eventSystemIcon(props.event));
 </script>
 <template>
-  <SystemSymbol v-if="flowIcon" :name="flowIcon" />
-  <CategorySymbol v-else-if="operation" :row="rows[path]" :path="path" />
-  <span v-else class="badge"
-    ><Icon
-      :name="
-        ['transfer', 'repayment'].includes(event.kind) ? 'transfer' : 'receipt'
-      "
-  /></span>
+  <LedgerEventSymbol :event="event" :system-icon="systemIcon" fallback />
   <span class="grow">{{ noteFirst ? event.note : title }}<slot :title="title" /></span>
 </template>
