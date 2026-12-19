@@ -395,4 +395,49 @@ for (const Component of [Visible, Hidden]) {
   app.unmount();
 }
 s.historicalLoanPlans = [];
+{
+  // Bare imported cards have no native limit or accountDisplay; resolved
+  // evidence must appear in the real row without altering the account.
+  const card = {...account(70, '贷记卡  6789', 'USD'), kind:'借入', subtype:'贷记卡',
+    importedBadge:{type:'bank', label:'中国民生银行'}};
+  const liability = {...account(71, '迁入在贷'), kind:'房贷', balance:-90000};
+  const props = reactive({asOf:'2026-12-31', credit:{70:{available:null}}, masked:false});
+  const money = (n, c) => `${n < 0 ? '-' : ''}${c === 'USD' ? '$' : '¥'}${(Math.abs(n)/100).toFixed(2)}`;
+  for (const Component of [Visible, Hidden]) {
+    const root = new ElementNode('root');
+    const rows = [card, liability];
+    const app = renderer.createApp({render: () => h(Component, {...props, money, balance: ([a]) => money(a.balance ?? -2500, a.currency),
+      typeFor:accountType, subtotal: () => '欠款: ¥1100.00',
+      ...(Component === Visible ? {names:['信用账户'], rows:new Map([['信用账户', makeRows(rows.map(a => [a]))]])}
+        : {accounts:rows, groups:[], order:['信用账户'], groupFor:accountGroup, creditSubtotal: () => '欠款: ¥1100.00'})})});
+    app.mount(root);
+    const row = flatten(root).find(el => el.props['data-asset-row'] === card.id);
+    assert.doesNotMatch(text(row), /可用额度|出账|还款/);
+    assert.equal(row.querySelector('.account-badge').props['data-logo'], 'bank-cmbc', 'canonical catalog asset from imported issuer');
+    props.credit = {70:{available:null, assetDisplay:{asOf:props.asOf, book:71, currency:'USD', available:4500,
+      schedule:{statementMode:'monthEnd', repaymentMode:'afterStatement', repaymentOffsetDays:2}}}};
+    s.historicalLoanPlans = [{book:71, account:liability.id, currency:'CNY', installments:[{status:'remaining', date:'2027-01-29'}],
+      totals:{remainingPrincipal:90000, remainingInterest:10000, total:123000}}];
+    await nextTick();
+    assert.match(text(row), /\[信用卡\]今日出账-\$25\.00可用额度: \$45\.00/);
+    const loanRow = flatten(root).find(el => el.props['data-asset-row'] === liability.id);
+    assert.match(text(loanRow), /\[贷款\]29天后还款-¥900\.00总贷款: ¥1230\.00/);
+    props.credit = {70:{...props.credit[70], assetDisplay:{...props.credit[70].assetDisplay, due:'2026-12-31'}}};
+    await nextTick();
+    assert.match(text(row), /今日还款/);
+    props.asOf = '2027-01-01';
+    await nextTick();
+    assert.doesNotMatch(text(row), /出账|还款|可用额度/);
+    s.historicalLoanPlans = [];
+    await nextTick();
+    assert.match(text(loanRow), /-¥900\.00总贷款: 待核对/);
+    props.masked = true;
+    await nextTick();
+    assert.doesNotMatch(text(root), /欠款:|总贷款:|可用额度:|[¥$]/);
+    app.unmount();
+    props.asOf = '2026-12-31';
+    props.credit = {70:{available:null}};
+    props.masked = false;
+  }
+}
 console.log('Visible and hidden asset rows: badges, reference dates, native amounts, masking, swipe, tap, scroll, long press and grouped ordering passed.');

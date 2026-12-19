@@ -4,6 +4,8 @@ defineProps<{
   currency: string;
   money: (amount: number, currency: string) => string;
   available?: number | null;
+  availableTitle?: string;
+  availableObserved?: boolean;
   loan?: boolean;
   loanTotal?: number;
   masked?: boolean;
@@ -12,10 +14,12 @@ defineProps<{
 
 <template>
   <span class="asset-amount-lines">
-    <span v-if="balance !== undefined" class="asset-row-balance">{{ balance }}</span>
+    <span v-if="balance !== undefined" class="asset-row-balance">{{ masked ? '••••' : balance }}</span>
     <span v-if="!masked && loan" class="asset-row-secondary"
       :title="loanTotal == null ? '暂无已核实本息资料' : undefined">总贷款: {{ loanTotal == null ? '待核对' : money(loanTotal, currency) }}</span>
-    <span v-else-if="!masked && available != null" class="asset-row-secondary">可用额度: {{ money(available, currency) }}</span>
+    <span v-else-if="!masked && available != null" class="asset-row-secondary" :title="availableTitle">{{
+      `可用额度: ${money(available, currency)}${availableObserved ? '（核对值）' : ''}`
+    }}</span>
   </span>
 </template>
 

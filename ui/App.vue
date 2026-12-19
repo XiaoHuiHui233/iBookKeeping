@@ -321,6 +321,7 @@ function setAvatar(present: boolean) {
   hasAvatar.value = present;
   avatarRevision.value++;
 }
+const assetDisplayDay = ref(today());
 function setAccount(data: Row) {
   systemAppearance.value = data.systemAppearance ?? defaultAppearance();
   profileId.value = data.profileId;
@@ -329,6 +330,7 @@ function setAccount(data: Row) {
 }
 async function refreshVisible() {
   if (!user.value || document.visibilityState !== "visible") return;
+  assetDisplayDay.value = today();
   const owner = profileId.value;
   const priorAppearance = systemAppearance.value;
   try {
@@ -691,7 +693,7 @@ const credit = ref<Row>({}),
   valuation = ref<Row>(),
   valuationFailed = ref(false);
 const assetSummaryRoute = computed(() => assetHomeRoute.value ? "assets" : route.value === "books" ? "books" : "");
-watch([() => s.events, month, assetSummaryRoute, currency, user, profileId, book, hasActiveBookState], async (_, __, onCleanup) => {
+watch([() => s.events, month, assetDisplayDay, assetSummaryRoute, currency, user, profileId, book, hasActiveBookState], async (_, __, onCleanup) => {
   let current = true;
   onCleanup(() => { current = false; });
   valuation.value = undefined;
@@ -704,7 +706,7 @@ watch([() => s.events, month, assetSummaryRoute, currency, user, profileId, book
   try {
     const [result, limits] = await Promise.all([
       api("assetSummary", { currency: currency.value, book:book.value,owner:profileId.value }),
-      api("credit", { month: month.value, book: book.value, owner: profileId.value, asOf: today() }),
+      api("credit", { month: month.value, book: book.value, owner: profileId.value, asOf: assetDisplayDay.value }),
     ]);
     if (!current) return;
     valuation.value = result;
@@ -1695,13 +1697,23 @@ const yuanSymbol = computed(() => describe("CNY").symbol);
 function nativeAssetBalance(member: Row) {
   return valuation.value?.balances?.[member.id] ?? hiddenAssetNativeBalances.value.get(member.id) ?? 0;
 }
-function cnyAssetBalance(members: Row[], debtsOnly = false) {
+function assetLoanAmount(member: Row) {
+  if (valuation.value?.date === assetDisplayDay.value) return valuation.value?.loanDisplay?.[member.id];
+}
+function nativeCreditAssetBalance(member: Row) {
+  return assetLoanAmount(member)?.balance ?? nativeAssetBalance(member);
+}
+function cnyAssetBalance(members: Row[], debtsOnly = false, creditDisplay = debtsOnly) {
   if (hidden.value) return "••••";
   if (!valuation.value || !hasActiveBookState.value) return valuationFailed.value ? "不可用" : "读取中";
   let cents = 0n;
+  const seen = new Set<number>();
   for (const member of members) {
-    if (debtsOnly && nativeAssetBalance(member) >= 0) continue;
-    const value = valuation.value.balancesCny?.[member.id];
+    if (seen.has(member.id)) continue;
+    seen.add(member.id);
+    if (debtsOnly && nativeCreditAssetBalance(member) >= 0) continue;
+    const projected = creditDisplay ? assetLoanAmount(member) : undefined;
+    const value = projected ? projected.cny : valuation.value.balancesCny?.[member.id];
     if (value === null) return "缺少汇率";
     if (typeof value !== "string" || !/^-?\d+$/.test(value)) return "不可用";
     const amount = BigInt(value);
@@ -1730,10 +1742,10 @@ function assetRowBalance(members: Row[]) {
   // A row only needs FX if its confirmed presentation group contains
   // different currencies. Native balances must remain usable without FX.
   if (members.every(member => member.currency === first.currency)) {
-    if (creditRow) return creditAssetMoney(members.reduce((sum, member) => sum + nativeAssetBalance(member), 0), first.currency);
+    if (creditRow) return creditAssetMoney(members.reduce((sum, member) => sum + nativeCreditAssetBalance(member), 0), first.currency);
     return assetMoney(members.reduce((sum, member) => sum + member.balance, 0), first.currency);
   }
-  const balance = cnyAssetBalance(members);
+  const balance = cnyAssetBalance(members, false, creditRow);
   if (typeof balance !== "bigint") return balance === "不可用" ? "余额不可用" : balance;
   const formatted = formatCnyCents(balance);
   if (!creditRow) return `${yuanSymbol.value} ${formatted}`;
@@ -2831,7 +2843,7 @@ window.addEventListener("keydown", (e) => {
         <p v-if="phoneAssetHome && assetOrderError?.view === 'visible' && assetOrderError.scope === hiddenScope" role="alert" class="asset-order-error">排序未保存：{{ assetOrderError.message }}</p>
         <MobileAssetGroups v-if="phoneAssetHome" :key="profileId+'/'+book" v-model:collapsed="mobileAssetCollapsed"
           :names="orderedGroups.filter(name => phoneAssetRows.has(name))" :rows="phoneAssetRows" :subtotal="sectionSubtotal" :money="creditAssetMoney" :balance="assetRowBalance"
-          :credit="credit" :as-of="today()" :type-for="accountType" :row-orders="assetRowOrders.visible" :masked="hidden"
+          :credit="credit" :as-of="assetDisplayDay" :type-for="accountType" :row-orders="assetRowOrders.visible" :masked="hidden"
           :inactive="!!visibleAssetAction || hiddenAssetsOpen || assetOrderPending || !!editor" @open="openPhoneAssetDetail"
           @action="quickVisibleAssetAction" @reorder="(group, ids) => saveAssetRowOrder('visible', group, ids)" />
         <template v-else><section
@@ -2856,7 +2868,7 @@ window.addEventListener("keydown", (e) => {
           <AssetRowContent layout="wide"
             v-show="(k !== fundsSection || !wideFundsCollapsed) && (k !== creditSection || !wideCreditCollapsed)"
             v-for="{ first: a, members } in shownAssetRows.get(k)" :key="a.id"
-            :members="members" :type-for="accountType" :as-of="today()" :credit="credit"
+            :members="members" :type-for="accountType" :as-of="assetDisplayDay" :credit="credit"
             :pressed="accountId === a.id" :currency-prompt="wideAssetCurrencyPrompt === a.id"
             @open="members.length > 1 ? wideAssetCurrencyPrompt = a.id : selectWideAsset(a)"
           >
@@ -2979,7 +2991,7 @@ window.addEventListener("keydown", (e) => {
           <HiddenAssetsList v-if="hiddenAssetsOpen" v-show="hiddenAssetId === undefined"
             :key="profileId+'/'+book" :accounts="hiddenAssetAccounts" :groups="s.accountPresentationGroups ?? []"
             :order="prefs.enabled ? prefs.groups : assetGroups" :group-for="groupFor" :type-for="accountType" :subtotal="hiddenAssetSubtotal"
-            :credit-subtotal="creditGroupSubtotal" :balance="hiddenAssetBalance" :money="creditAssetMoney" :credit="credit" :as-of="today()" :masked="hidden"
+            :credit-subtotal="creditGroupSubtotal" :balance="hiddenAssetBalance" :money="creditAssetMoney" :credit="credit" :as-of="assetDisplayDay" :masked="hidden"
             :row-orders="assetRowOrders.hidden"
             :inactive="!!hiddenQuick || hiddenAssetId !== undefined || assetOrderPending"
             :inert="!!hiddenQuick" @open="openHiddenAccount" @action="quickHiddenAction"

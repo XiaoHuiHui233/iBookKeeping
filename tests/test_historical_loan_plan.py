@@ -165,6 +165,37 @@ class Fixture(unittest.TestCase):
         self.assertEqual(self.operate()["status"], "stale")
         self.assertEqual(self.call("state")[1]["historicalLoanPlans"], [])
 
+    def test_active_plan_projects_remaining_interest_without_changing_net_or_replaying_payments(self):
+        from ledger.asset_preferences import summary
+        from ledger.credit_accounts import iso_date
+        # Remove the fixture payoff before binding a still-running schedule.
+        for key in ("principalEvent", "interestEvent"):
+            apply(self.user, "deleteEntry", {"id": self.payload["payments"][1][key], "owner": self.user.pk,
+                                             "version": 1, "book": 1}, "remove-" + key)
+        self.ledger.refresh_from_db()
+        state = self.ledger.state
+        for account in state["accounts"]:
+            account["included"] = True
+        self.ledger.save(update_fields=["state"])
+        today = iso_date("2024-01-25")
+        with patch("django.utils.timezone.localdate", return_value=today):
+            before = summary(state, 1, "CNY")
+        active = {**self.payload, "settledOn":None, "payments":self.payload["payments"][:1], "adjustments":[], "installments":[
+            self.payload["installments"][0],
+            dict(period=2, date="2024-02-10", status="remaining", principal=3000, interest=500, rate=None),
+            dict(period=3, date="2024-03-10", status="remaining", principal=4000, interest=400, rate=None)]}
+        self.operate("--apply", active)
+        self.ledger.refresh_from_db()
+        after = self.ledger.state
+        with patch("django.utils.timezone.localdate", return_value=today):
+            asset = summary(after, 1, "CNY")
+            self.assertEqual(asset["loanDisplay"], {2:{"balance":-7900, "cny":"-7900"}})
+            self.assertEqual(summary(after, 5, "CNY").get("loanDisplay"), None)
+            self.assertEqual({k: v for k, v in asset.items() if k != "loanDisplay"}, before)
+        projected = self.call("state")[1]["historicalLoanPlans"][0]["totals"]
+        self.assertEqual((projected["remainingPrincipal"], projected["remainingInterest"], projected["total"]), (7000,900,11400))
+        self.assertEqual(after["events"], state["events"])
+
 
 if __name__ == "__main__":
     unittest.main()

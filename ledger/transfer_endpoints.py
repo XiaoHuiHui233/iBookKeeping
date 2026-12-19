@@ -121,7 +121,7 @@ def reject_references(state, targets):
     asset = state["settings"].get("assetBooks", {})
     require(not any(contains(prefs.get(key)) for prefs in asset.values() for key in ("expense", "income")),
             "替代账户仍为默认记账账户")
-    collections = initial().keys() | {"accountPresentationGroups", "historicalInstallments", "historicalLoanPlans",
+    collections = initial().keys() | {"accountPresentationGroups", "creditDisplayEvidence", "historicalInstallments", "historicalLoanPlans",
                                       "reimbursementReceiptInventory", "tagBooks", "transactionTemplates"}
     require(not any(contains(state[key]) for key in state.keys() - collections), "替代账户仍有未知集合引用")
     scan(state, root=True)

@@ -5,6 +5,13 @@ import presets from "./presetLogoSources.json";
 import { accountGroups } from "./accountTemplates";
 import { accountSymbols } from "./accountSymbols";
 const logos = new Map(sources.map((source) => [source.label, source]));
+const sourceNames = new Map<string, string>();
+for (const {label, basis} of sources) {
+  if (basis?.sourceLabel && !logos.has(basis.sourceLabel)) {
+    const prior = sourceNames.get(basis.sourceLabel);
+    sourceNames.set(basis.sourceLabel, prior === undefined || prior === label ? label : "");
+  }
+}
 const kinds = new Map(
   accountGroups.flatMap((group) =>
     group.items.map((item) => [item.name, item.kind] as const),
@@ -25,14 +32,15 @@ const cropIds = new Set(allCrops.map(item => item.id));
 <script setup lang="ts">
 import { computed } from "vue";
 import { appBase } from "./appBase";
-import { accountCreditProfile, accountType } from "./assetPreferences";
+import { accountCreditRowType } from "./assetPreferences";
 import { glyphs } from "./iconTokens";
 import Icon from "./Icon.vue";
 import type { Row } from "./store";
 
 const props = defineProps<{ bank?: string; account?: Row; members?: Row[]; creditRowType?: string }>();
-const creditBankName = (a?: Row): string | undefined => a?.accountDisplay?.bank ||
-  (a?.importedBadge?.type === "bank" ? a.importedBadge.label : undefined);
+const canonicalBank = (name?: string) => name && (sourceNames.get(name) || name);
+const creditBankName = (a?: Row): string | undefined => canonicalBank(a?.accountDisplay?.bank ||
+  (a?.importedBadge?.type === "bank" ? a.importedBadge.label : undefined));
 const selectedSubtype = computed(() => {
   const a = props.account;
   if (a && kinds.has(a.subtype) && kinds.get(a.subtype) === a.kind)
@@ -41,13 +49,9 @@ const selectedSubtype = computed(() => {
 const bankName = computed(() => {
   const a = props.account;
   if (props.bank !== undefined) return props.bank;
+  if (creditSubtype.value) return creditSubtype.value === "信用卡" ? creditBankName(a) : undefined;
   if (a?.importedBadge && a.accountDisplay?.bank) return a.accountDisplay.bank;
-  if (props.creditRowType === "信用卡") return creditBankName(a);
-  if (
-    (a?.kind === "银行" && a.subtype === "储蓄卡") ||
-    (a?.kind === "信贷" && a.subtype === "信用卡")
-  )
-    return a.accountDisplay?.bank;
+  if (a?.kind === "银行" && a.subtype === "储蓄卡") return a.accountDisplay?.bank;
   if (!selectedSubtype.value && a?.importedBadge?.type === "bank")
     return a.importedBadge.label;
 });
@@ -60,10 +64,7 @@ const chosen = computed(() => {
 const creditSubtype = computed(() => {
   const a = props.account;
   if (!a || props.bank !== undefined) return;
-  if (props.creditRowType) return props.creditRowType;
-  const profile = accountCreditProfile(a);
-  if (profile === "loan" || profile === "mortgage") return "贷款";
-  if (profile === "revolving") return accountType(a);
+  return props.creditRowType ?? accountCreditRowType(a);
 });
 const subtype = computed(() => {
   const a = props.account;
@@ -73,8 +74,24 @@ const subtype = computed(() => {
     return a.importedBadge.label as string;
 });
 const bankLogo = computed(() => bankName.value && logos.get(bankName.value));
+const groupCard = computed(() => creditSubtype.value === "信用卡" && !!props.members?.length);
+// A group badge represents all its currencies, not whichever member happens
+// to be first. Use a shared issuer only if the strongest evidence is unique.
+const groupCardLogo = computed(() => {
+  if (!groupCard.value) return;
+  const unique = (values: unknown[]) => [...new Set(values.filter((id): id is string => typeof id === "string" && logoById.has(id)))];
+  const members = props.members ?? [];
+  const explicit = unique(members.map(member => member.presentationLogo));
+  if (explicit.length) return explicit.length === 1 ? logoById.get(explicit[0]) : undefined;
+  const known = unique(members.map(member => {
+    const bank = creditBankName(member);
+    return bank && (logos.get(bank) || bankCrops.get(bank))?.id;
+  }));
+  if (known.length === 1) return logoById.get(known[0]);
+});
 const presentationLogo = computed(() => {
   if (props.bank !== undefined) return;
+  if (groupCard.value) return groupCardLogo.value;
   const explicit = logoById.get(props.account?.presentationLogo);
   if (explicit) return explicit;
   if (bankName.value && (bankLogo.value || bankCrops.has(bankName.value))) return;
@@ -83,9 +100,7 @@ const presentationLogo = computed(() => {
   const ids = new Set(props.members?.flatMap(member => {
     const id = member.presentationLogo;
     if (logoById.has(id)) return [id];
-    const bank = props.creditRowType === "信用卡" ? creditBankName(member) : undefined;
-    const brand = bank && (logos.get(bank) || bankCrops.get(bank));
-    return brand ? [brand.id] : [];
+    return [];
   }));
   if (ids.size === 1) return logoById.get([...ids][0]);
 });
@@ -97,15 +112,15 @@ const crop = computed(() =>
 const logo = computed(
   () =>
     !chosen.value &&
-    (presentationLogo.value || (bankName.value
+    (presentationLogo.value || (!groupCard.value && bankName.value
       ? bankLogo.value || crop.value
-      : presetArt.get(subtype.value || "") || crop.value)),
+      : presetArt.get(subtype.value || "") || (!groupCard.value && crop.value))),
 );
 const symbolName = computed(() => {
   if (chosen.value || presentationLogo.value || (creditSubtype.value && logo.value)) return;
-  if (bankName.value === "其他银行") return bankName.value;
   if (creditSubtype.value)
     return Object.hasOwn(accountSymbols, creditSubtype.value) ? creditSubtype.value : "其他信用";
+  if (bankName.value === "其他银行") return bankName.value;
   if (!bankName.value) return subtype.value;
 });
 const symbol = computed(() => accountSymbols[symbolName.value || ""]);

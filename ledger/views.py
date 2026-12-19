@@ -68,7 +68,7 @@ def api(request, path):
                 catalog_books = [{"id": selected}]
                 category_catalogs = {str(selected): category_catalogs[str(selected)]}
             return JsonResponse({
-                **state,
+                **{k: v for k, v in state.items() if k != "creditDisplayEvidence"},
                 "transactionTemplates": state.get("transactionTemplates", []),
                 "historicalLoanPlans": historical_loan_plans(full, selected),
                 "historicalAccountOpenings": historical_openings(full, selected),
@@ -112,7 +112,7 @@ def api(request, path):
                 value_accounts(snapshot(user), p["currency"], p["date"])
             )
         if path == "credit":
-            from .credit import summary
+            from .credit import asset_display, at_date, summary
             from .credit_accounts import credit_profile, iso_date
 
             as_of = p.get("asOf")
@@ -124,13 +124,18 @@ def api(request, path):
             if "book" in p:
                 from .asset_preferences import book_state
                 state = book_state(state, p["book"])
-            return JsonResponse(
-                {
-                    str(a["id"]): summary(state, a["id"], p["month"], as_of=as_of)
-                    for a in state["accounts"]
-                    if a["kind"] == "信贷" or credit_profile(a, state.get("mortgages", ())) == "revolving"
-                }
-            )
+            dated = at_date(state, as_of) if "book" in p and as_of else None
+            result = {}
+            for account in state["accounts"]:
+                profile = credit_profile(account, state.get("mortgages", ()))
+                if account["kind"] != "信贷" and profile != "revolving":
+                    continue
+                ident = account["id"]
+                row = summary(state, ident, p["month"], as_of=as_of)
+                if dated is not None and profile == "revolving":
+                    row["assetDisplay"] = asset_display(dated, ident, p["book"], as_of)
+                result[str(ident)] = row
+            return JsonResponse(result)
         if path == "report":
             return JsonResponse(report(snapshot(user), p))
         if path in ("category-file-export", "category-file-preview"):

@@ -6,7 +6,7 @@ from .credit_accounts import billing_cycle, credit_profile
 from .service import lookup
 
 
-def _activity(state, ident, *, cycle_details=False):
+def _activity(state, ident, *, cycle_details=False, held=()):
     account = lookup(state["accounts"], ident)
     deferred = 0
     unrecognized_bill_principal = 0
@@ -29,6 +29,10 @@ def _activity(state, ident, *, cycle_details=False):
                 originals.update(r["posted"] for r in plan["rows"] if r["posted"])
             if not plan.get("continuationVersion") or plan.get("generation"):
                 deferred += quota_adjustment(plan)
+            elif plan["id"] in held:
+                # Confirmed migrated purchase: only unposted principal. Once a
+                # term posts, its debit already occupies the same credit line.
+                deferred += sum(r["principal"] for r in plan["rows"] if not r["posted"] and not r.get("skipped"))
             if p["mode"] == "bill" and not p["upfront"]:
                 unrecognized_bill_principal += sum(
                     r["principal"] for r in plan["rows"] if not r["posted"] and not r["skipped"]
@@ -64,6 +68,66 @@ def _activity(state, ident, *, cycle_details=False):
 def totals(state, ident):
     balance, days, _, _ = _activity(state, ident)
     return balance, days
+
+
+def at_date(state, as_of):
+    """Dated view only; never drop or regenerate original journal rows."""
+    events = [e for e in state["events"] if e["date"] <= as_of]
+    future = {e["id"] for e in state["events"] if e["date"] > as_of}
+    balances = defaultdict(int)
+    for e in events:
+        for ident, amount in e["postings"]:
+            balances[ident] += amount
+    return {**state, "events": events,
+            "accounts": [{**a, "balance": balances[a["id"]]} for a in state["accounts"]],
+            "installments": [{**p, "rows": [{**r, "posted": None} if r["posted"] in future else r for r in p["rows"]]}
+                             for p in state["installments"]]}
+
+
+def asset_display(state, ident, book, as_of):
+    from .credit_display import SCHEDULE_FIELDS, active, historical_purchase, hold_matches
+    from .revolving_statements import statements
+
+    account = lookup(state["accounts"], ident)
+    profile = active(state, book, account, as_of) or {}
+    currency = account["currency"]
+    schedule = {key: value for key, value in account.get("accountDisplay", {}).items() if key in SCHEDULE_FIELDS}
+    # Do not stitch together incompatible native and imported cycle modes.
+    native_schedule = bool({"statementDay", "repaymentDay", "repaymentMode", "statementMode"} & schedule.keys())
+    if not native_schedule:
+        schedule = {**profile.get("schedule", {}), **schedule}
+    cycle = billing_cycle(schedule, as_of)
+    holds = {h["plan"]: h for h in profile.get("holds", ())}
+    held = set()
+    unknown = False
+    for plan in state["installments"]:
+        params = plan["params"]
+        if (params["account"] != ident or not historical_purchase(plan) or
+                not any(not r["posted"] and not r.get("skipped") and r["principal"] for r in plan["rows"])):
+            continue
+        hold = holds.get(plan["id"])
+        if not hold or not hold_matches(state, plan, hold, ident, book, currency):
+            unknown = True
+        elif hold["occupies"]:
+            held.add(plan["id"])
+    balance, days, transfers, posting_dates = _activity(state, ident, cycle_details=cycle is not None, held=held)
+    limit = account.get("limit", profile.get("limit"))
+    row = dict(asOf=as_of, book=book, currency=currency, schedule=schedule,
+               reserved=None if unknown else balance["reserved"],
+               available=None if unknown or limit is None else limit + account["balance"] - balance["reserved"])
+    observation = profile.get("observation")
+    if observation and observation["date"] == as_of and observation["balance"] == account["balance"] and "limit" not in account:
+        row.update(available=observation["available"], observed=True)
+    if cycle:
+        issues = statements(schedule, cycle, days, transfers, posting_dates, as_of)
+        issued = [i for i in issues.values() if i["hasCharges"] and i["statementDate"] <= as_of and i["repaymentDate"]
+                  and (native_schedule or i["start"] >= profile.get("validFrom", as_of))]
+        due = [i["repaymentDate"] for i in issued if i["remaining"]]
+        if due:
+            row["due"] = min(due)
+        elif any(i["repaymentDate"] >= as_of for i in issued):
+            row["settledCycle"] = True
+    return row
 
 
 def summary(state, ident, month, *, as_of=None):

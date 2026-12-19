@@ -7318,6 +7318,8 @@
 !ui/RevolvingCreditCards.vue
 !ui/revolvingCredit.ts
 !ledger/historical_loan_plan.py
+!ledger/credit_display.py
+!ledger/management/commands/historical_credit_display.py
 !ledger/historical_opening.py
 !ledger/historical_recurring_stats.py
 !ledger/management/commands/historical_loan_plan.py
@@ -7330,6 +7332,6 @@
 !ledger/transfer_endpoints.py
 !dist/assets/BillMap-B_2XlUEk.css
 !ui/transferProjection.ts
-!dist/assets/BillMap-DCN8GcfP.js
-!dist/assets/index-B16XopEG.js
-!dist/assets/index-Kn1Ahtje.css
+!dist/assets/BillMap-9CYM45vV.js
+!dist/assets/index-2rKKqoeY.js
+!dist/assets/index-8FLLbPuN.css

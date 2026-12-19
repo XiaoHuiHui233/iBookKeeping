@@ -1,6 +1,6 @@
 import { computed } from "vue";
 import { accountClassification, accountGroups, creditProfile, creditRowType, isPersonalLoanType } from "./accountTemplates";
-import { monthlyDayCountdown, nextCreditDates } from "./creditSchedule";
+import { calendarDaysBetween, monthlyDayCountdown, nextCreditDates } from "./creditSchedule";
 import { iconForAccount } from "./iconTokens";
 import { book, s, type Row } from "./store";
 import { loanCalendarDay, loanView, nativeMortgageTotal } from "./loanPlan";
@@ -60,9 +60,13 @@ export function assetLoanView(account: Row) {
 
 // List/reference data only: the original recurring calendar day remains useful
 // independently of actual payment status and never feeds posting or scheduling.
-export function loanAssetSummary(account: Row): { total?: number; monthlyDay?: number; settled: boolean } | undefined {
-  const native = s.mortgages?.filter(m => m.book === book.value && m.liability === account.id && m.currency === account.currency)
+function nativeAssetMortgage(account: Row) {
+  return s.mortgages?.filter(m => m.book === book.value && m.liability === account.id && m.currency === account.currency)
     .sort((a, b) => Number(b.remaining > 0) - Number(a.remaining > 0) || b.id - a.id)[0];
+}
+
+export function loanAssetSummary(account: Row): { total?: number; monthlyDay?: number; settled: boolean } | undefined {
+  const native = nativeAssetMortgage(account);
   if (native) return { total: nativeMortgageTotal(native), monthlyDay: loanCalendarDay(native.firstDue),
     settled: native.remaining === 0 && Array.isArray(native.rows) && !native.rows.length };
   const loan = assetLoanView(account);
@@ -72,17 +76,36 @@ export function loanAssetSummary(account: Row): { total?: number; monthlyDay?: n
 }
 
 const relativeDay = (days: number) => days === 0 ? "今日" : `${days}天后`;
+const repaymentHint = (days: number) => days < 0 ? "还款已逾期" : relativeDay(days) + "还款";
+
+export function currentCreditRow(account: Row, asOf: string, summary?: Row) {
+  const row = summary?.assetDisplay;
+  if (!row || row.asOf !== asOf || row.book !== book.value || row.currency !== account.currency) return;
+  return row;
+}
 // The monthly loan calendar is separate from the actual due dates in loanPlan.
-export function assetRowSchedule(account: Row, asOf: string) {
+export function assetRowSchedule(account: Row, asOf: string, summary?: Row) {
   const profile = accountCreditProfile(account);
   if (profile === "loan" || profile === "mortgage") {
     const facts = loanAssetSummary(account);
+    const plan = profile === "loan" ? assetLoanView(account)?.plan : undefined;
+    const due = profile === "mortgage" ? nativeAssetMortgage(account)?.rows?.[0]?.date
+      : plan?.installments?.find(row => row.status === "remaining")?.date;
+    const actual = facts?.settled ? undefined : calendarDaysBetween(asOf, due);
+    if (actual !== undefined)
+      return {loan:true, total:facts?.total, hint:repaymentHint(actual), settled:false,
+        title:"按已核对的贷款期表，未确认银行实时扣款"};
     const days = monthlyDayCountdown(asOf, facts?.monthlyDay);
-    return {loan:true, total:facts?.total, hint:days === undefined ? "" : relativeDay(days) + "还款", settled: facts?.settled};
+    return {loan:true, total:facts?.total, hint:days === undefined ? "" : relativeDay(days) + "还款", settled:facts?.settled,
+      title:days === undefined ? undefined : `${facts?.settled ? "已结清；" : ""}每月约定还款日，仅作日历参考，不是实际待还`};
   }
   if (profile !== "revolving") return {loan:false, hint:""};
-  const dates = nextCreditDates(account.accountDisplay ?? {}, asOf, "revolving");
-  const statement = dates.statement ?? Infinity, repayment = dates.repayment ?? Infinity;
+  const row = currentCreditRow(account, asOf, summary);
+  const due = calendarDaysBetween(asOf, row?.due);
+  if (due !== undefined) return {loan:false, hint:repaymentHint(due), title:"按账本已出账的未清记录估算"};
+  const dates = nextCreditDates(row?.schedule ?? account.accountDisplay ?? {}, asOf, "revolving");
+  const statement = dates.statement ?? Infinity;
+  const repayment = row?.settledCycle ? Infinity : dates.repayment ?? Infinity;
   const nearest = Math.min(statement, repayment);
   if (!Number.isFinite(nearest)) return {loan:false, hint:""};
   const label = statement === repayment ? "出账／还款" : nearest === statement ? "出账" : "还款";

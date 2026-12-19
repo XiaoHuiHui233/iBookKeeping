@@ -572,7 +572,7 @@ def load_books(user):
 
 
 def amendment_handlers():
-    from . import (account_presentation, historical_loan_plan, historical_opening, historical_recurring_stats,
+    from . import (account_presentation, credit_display, historical_loan_plan, historical_opening, historical_recurring_stats,
                    import_note_amendment, manual_root_amendment, root_amendment, transfer_endpoints)
     return {account_presentation.CREDIT_ACTION: account_presentation.record,
             account_presentation.LOGO_ACTION: account_presentation.record,
@@ -580,7 +580,7 @@ def amendment_handlers():
             historical_opening.ACTION: historical_opening.replay,
             historical_recurring_stats.ACTION: historical_recurring_stats.replay,
             **{module.ACTION: module.record for module in
-               (account_presentation, historical_loan_plan, import_note_amendment, manual_root_amendment, root_amendment)}}
+               (account_presentation, credit_display, historical_loan_plan, import_note_amendment, manual_root_amendment, root_amendment)}}
 
 
 @transaction.atomic
@@ -614,11 +614,12 @@ def apply(user, action, p, key, *, executed_at=None, replay=False, calendar_vers
     require(action != historical_installments_action and key != historical_installments_action,
             "历史分期仅限内部导入")
     reserved = amendment_handlers()
+    from .credit_display import KEY_PREFIX as credit_display_prefix
     from .historical_loan_plan import KEY_PREFIX as loan_plan_prefix
     from .historical_opening import KEY_PREFIX as opening_prefix
     from .historical_recurring_stats import KEY_PREFIX as recurring_stats_prefix
     require(action not in reserved and key not in reserved and
-            not (isinstance(key, str) and key.startswith((LOGO_KEY_PREFIX, loan_plan_prefix, opening_prefix, recurring_stats_prefix))),
+            not (isinstance(key, str) and key.startswith((LOGO_KEY_PREFIX, credit_display_prefix, loan_plan_prefix, opening_prefix, recurring_stats_prefix))),
             "Reserved amendment command")
     require(isinstance(key, str) and 0 < len(key) <= 128, "缺少请求编号")
     ledger = locked_ledger(user)

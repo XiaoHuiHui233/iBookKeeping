@@ -149,6 +149,7 @@ const sections = computed(() => {
   border-radius: 24px;
   overflow: hidden;
 }
+.hidden-asset-list:has(.asset-row-credit-account) { background: light-dark(var(--card), #212121); }
 .hidden-asset-row {
   position: relative;
   display: grid;

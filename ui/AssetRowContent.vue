@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, useId } from "vue";
 import AccountBadge from "./AccountBadge.vue";
-import { accountCreditRowType, assetRowExclusion, assetRowSchedule } from "./assetPreferences";
+import { accountCreditRowType, assetRowExclusion, assetRowSchedule, currentCreditRow } from "./assetPreferences";
 import type { Row } from "./store";
 
 const props = defineProps<{
@@ -39,7 +39,7 @@ const description = computed(() => label.value ? exclusionId : undefined);
 const detailLabel = computed(() => `${first.value.name}${grouped.value ? ' 账户组' : ''}详情`);
 const presentations = computed(() => {
   const asOf = props.asOf;
-  return new Map(!archived.value && asOf ? props.members.map(member => [member.id, assetRowSchedule(member, asOf)]) : []);
+  return new Map(!archived.value && asOf ? props.members.map(member => [member.id, assetRowSchedule(member, asOf, props.credit?.[member.id])]) : []);
 });
 const firstPresentation = computed(() => presentations.value.get(first.value.id));
 const creditType = computed(() => archived.value ? undefined : accountCreditRowType(first.value));
@@ -50,14 +50,15 @@ const scheduleFor = (member: Row) => {
   const presentation = presentations.value.get(member.id);
   return presentation?.hint || (presentation?.settled ? "已结清" : "");
 };
-const scheduleTitle = (member: Row) => {
-  const presentation = presentations.value.get(member.id);
-  if (presentation?.loan && presentation.hint) return `${presentation.settled ? "已结清；" : ""}每月约定还款日，仅作日历参考，不是实际待还`;
-};
+const scheduleTitle = (member: Row) => presentations.value.get(member.id)?.title;
 const amountsFor = (member: Row) => {
   const presentation = presentations.value.get(member.id);
+  const summary = props.credit?.[member.id];
+  const row = props.asOf ? currentCreditRow(member, props.asOf, summary) : undefined;
   return presentation?.loan ? { loan:true, loanTotal:presentation.total }
-    : { available:props.credit?.[member.id]?.available };
+    : { available:summary?.assetDisplay ? row?.available : summary?.available,
+        availableObserved:row?.observed === true,
+        availableTitle:row?.observed ? `${row.asOf} 的核对值，非银行实时额度` : '按账本已知余额及占额计算' };
 };
 const hasSecondary = (member: Row) => {
   const amounts = amountsFor(member);
@@ -199,6 +200,7 @@ const describeMember = (member: Row) => member.included === false ? description.
 
 .asset-row-credit-account { --asset-badge-size: 38px; }
 .asset-row-credit-account .account-badge { border-width: 1px; }
+.asset-row-credit-account .asset-list-name { color: light-dark(var(--text), white); white-space: normal; overflow-wrap: anywhere; }
 .asset-row-credit-account .asset-row-meta, .asset-row-credit-account :deep(.asset-row-hint) {
   color: light-dark(var(--muted), #929292);
 }

@@ -567,7 +567,7 @@ async function mountHiddenAssets(extraAccounts = [], loanFixture = {}) {
       state:{books:[{id:7,name:'样本账本'},{id:8,name:'其他账本'}],accounts,events, historicalLoanPlans:loanFixture.plans,
         catalogs:{7:{expense:{其他:{name:'其他',parent:'',hidden:false}}}},
         accountPresentationGroups:[[101,102,103]],currencyPrefs:fixture.currencyPrefs,settings:{multiBookEnabled:true,assetBooks:{7:saved}}},
-      assetSummary:{balances:{101:700,102:250,103:100},balancesCny:{101:'700',102:'1800',103:'90'}},credit:{},
+      assetSummary:{balances:{101:700,102:250,103:100},balancesCny:{101:'700',102:'1800',103:'90'},...loanFixture.assetSummary},credit:loanFixture.credit ?? {},
       'fx-quotes':{rows:[]},
     };
     assert.ok(endpoint in responses, `unexpected request: ${options.method} ${url}`);
@@ -595,6 +595,41 @@ async function mountHiddenAssets(extraAccounts = [], loanFixture = {}) {
   };
   return Object.assign(fixture,{all,root,app,settle,eye,open,dialog,inside,find,click});
 }
+
+test('credit header and phone, hidden and wide rows display remaining loan principal plus interest once', async () => {
+  const date = new Intl.DateTimeFormat('sv-SE', {timeZone:'Asia/Shanghai'}).format(new Date());
+  const accounts = [a(201,'房贷','在贷合成甲',{included:true}), a(202,'房贷','在贷合成乙',{visible:false,included:false}),
+    a(205,'信贷','合成双币',{subtype:'贷记卡',included:true}), a(206,'信贷','合成双币',{subtype:'贷记卡',currency:'USD',included:true})];
+  const past = '2020-01-01';
+  const plans = accounts.slice(0,2).map(account => ({book:7, account:account.id, currency:'CNY',
+    installments:[{status:'remaining',date:'2099-01-10'}], totals:{remainingPrincipal:9000,remainingInterest:1000,total:17500}}));
+  const events = [201,202,205,206].map((id,i) => ({id:id+100,book:7,date:past,kind:'opening',time:'00:00', tags:[],
+    currency:id===206 ? 'USD' : 'CNY', expense:0, income:0, postings:[[id,i<2 ? -9000 : -1000]]}));
+  const v = await mountHiddenAssets(accounts,{events,plans,assetSummary:{date,
+    balances:{201:-9000,202:-9000,205:-1000,206:-1000}, balancesCny:{201:'-9000',202:'-9000',205:'-1000',206:'-7000'},
+    loanDisplay:{201:{balance:-10000,cny:'-10000'},202:{balance:-10000,cny:'-10000'}}}});
+  const classes = (key, scope=v.all()) => scope.filter(el => String(el.props.class).split(' ').includes(key));
+  const row = name => classes('asset-row-content').find(el => text(el).includes(name));
+  const header = () => classes('asset-group-toggle').find(el => /^信用账户/.test(text(el)));
+  try {
+    s.accountPresentationGroups = [...s.accountPresentationGroups,[205,206]];
+    await v.settle();
+    assert.match(text(header()), /信用账户\s*\(2\).*欠款: ¥180(?:\.00)?$/);
+    assert.match(text(row('在贷合成甲')), /-¥100(?:\.00)?总贷款: ¥175(?:\.00)?/);
+    assert.match(text(row('合成双币')), /-¥80(?:\.00)?.*-\$10(?:\.00)?/);
+    await v.open();
+    const hiddenHeader = classes('asset-group-toggle', v.inside()).find(el => /^信用账户/.test(text(el)));
+    assert.match(text(hiddenHeader), /信用账户\s*\(2\).*欠款: ¥100(?:\.00)?$/);
+    assert.match(text(row('在贷合成乙')), /-¥100(?:\.00)?总贷款: ¥175(?:\.00)?/);
+    history.back();
+    await v.settle();
+    phone.value = false;
+    await v.settle();
+    assert.match(text(row('在贷合成甲')), /-¥100(?:\.00)?总贷款: ¥175(?:\.00)?/);
+    assert.match(text(header()), /欠款: ¥180(?:\.00)?$/);
+    assert.equal(v.writes.length, 0);
+  } finally { v.app.unmount(); phone.value = true; }
+});
 
 test('loan row contract preserves the nominal due day and the documented full amount after settlement', () => {
   const {loanAssetSummary} = bundle.exports;

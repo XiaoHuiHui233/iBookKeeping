@@ -7,6 +7,11 @@ function dateOnly(value: unknown) {
   if (Number.isFinite(+date) && date.toISOString().slice(0, 10) === value) return date;
 }
 
+export function calendarDaysBetween(from: string, to: unknown) {
+  const start = dateOnly(from), end = dateOnly(to);
+  if (start && end) return (+end - +start) / DAY;
+}
+
 function monthDay(anchor: Date, offset: number, day: number) {
   const date = new Date(+anchor);
   date.setUTCDate(1);

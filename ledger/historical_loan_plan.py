@@ -208,6 +208,36 @@ def projection(state, book=None):
     return result
 
 
+def asset_balances(state, book, balances):
+    """Signed remaining principal and interest for the asset list, not the journal."""
+    result = {}
+
+    def include(ident, principal, interest):
+        if (type(principal) is int and principal >= 0 and type(interest) is int and interest >= 0
+                and principal + interest <= MAX_AMOUNT and balances.get(ident) == -principal):
+            result[ident] = -(principal + interest)
+
+    for plan in projection(state, book):
+        totals = plan["totals"]
+        include(plan["account"], totals["remainingPrincipal"], totals["remainingInterest"])
+
+    scope = {a["id"]: a["currency"] for a in state["accounts"] if a["id"] in balances}
+    native = {}
+    for plan in state.get("mortgages", ()):
+        ident = plan["liability"]
+        if plan["book"] == book and plan["currency"] == scope.get(ident) and plan["remaining"] > 0:
+            native.setdefault(ident, []).append(plan)
+    for ident, plans in native.items():
+        if len(plans) != 1:
+            continue
+        plan = plans[0]
+        rows = plan["rows"]
+        if (rows and all(type(r.get(field)) is int and r[field] >= 0 for r in rows for field in ("principal", "interest"))
+                and sum(r["principal"] for r in rows) == plan["remaining"]):
+            include(ident, plan["remaining"], sum(r["interest"] for r in rows))
+    return result
+
+
 def canonical(value):
     return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=True, allow_nan=False)
 

@@ -92,6 +92,7 @@ function toggle(name: string) {
   background: var(--card);
   overflow: hidden;
 }
+.asset-row-list:has(.asset-row-credit-account) { background: light-dark(var(--card), #212121); }
 .asset-account-group.asset-phone-group .asset-row-list .row {
   position: relative;
   align-items: stretch;
