@@ -152,7 +152,7 @@ def asset_display(state, ident, book, as_of):
     balance, days, transfers, posting_dates = _activity(state, ident, cycle_details=cycle is not None, held=held,
                                                        bonus_ids={row["bonus"] for row in benefits.values()})
     limit = account.get("limit", profile.get("limit"))
-    row = dict(asOf=as_of, book=book, currency=currency, schedule=schedule, nextIssue=next_issue,
+    row = dict(asOf=as_of, book=book, currency=currency, schedule=schedule, limit=limit, nextIssue=next_issue,
                debt=balance["debt"], billingCycle=cycle, statements={}, repaymentBenefits=benefits,
                pendingInstallments=pending.get(ident), installmentProgress=progress,
                reserved=None if unknown else balance["reserved"],
@@ -176,6 +176,8 @@ def asset_display(state, ident, book, as_of):
 def add_group_quotas(state, book, as_of, rows):
     """Project signed group evidence on its carrier; leave each native row unchanged."""
     from .credit_display import COLLECTION, group_quota_accounts
+    from .asset_preferences import archived_account_ids
+    from .credit_groups import CONFIGURATIONS, members_in_scope
     from .valuation import converted_balances
 
     for profile in state.get(COLLECTION, ()):
@@ -216,6 +218,40 @@ def add_group_quotas(state, book, as_of, rows):
             display["missingRate"] = True
         else:
             display["availableCny"] = str(total + direction * sum(converted.values()))
+
+    archived = set(archived_account_ids(state, book))
+    by_id = {a["id"]: a for a in state["accounts"]}
+    for config in state.get(CONFIGURATIONS, {}).values():
+        if config["book"] != book:
+            continue
+        ids = config["members"]
+        anchor = ids[0]  # projection address only; no leg owns the configuration
+        surface = "archive" if anchor in archived else "visible" if by_id.get(anchor, {}).get("visible") else "hidden"
+        try:
+            accounts = members_in_scope(state, book, ids, surface)
+        except ValueError:
+            continue
+        native = {ident: rows.get(str(ident), {}).get("assetDisplay") for ident in accounts}
+        if not all(native.values()):
+            continue
+        display = native[anchor].setdefault("groupQuota", dict(members=ids, availableCny=None))
+        if "name" in config:
+            display["name"] = config["name"]
+        if "schedule" in config:
+            display["schedule"] = config["schedule"]
+        if "limitCny" not in config:
+            continue  # editing other fields does not discard signed evidence
+        display.update(availableCny=None)
+        for field in ("observed", "missingRate"):
+            display.pop(field, None)
+        if config["limitCny"] is None or any(row["reserved"] is None for row in native.values()):
+            continue
+        amounts = {ident: max(0, native[ident]["reserved"] - a["balance"]) for ident, a in accounts.items()}
+        converted = converted_balances(state, accounts.values(), amounts, "CNY", as_of)
+        if None in converted.values():
+            display["missingRate"] = True
+        else:
+            display["availableCny"] = str(int(config["limitCny"]) - sum(converted.values()))
 
 
 def summary(state, ident, month, *, as_of=None):

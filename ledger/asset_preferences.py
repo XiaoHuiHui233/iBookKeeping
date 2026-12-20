@@ -264,6 +264,7 @@ def edit_assignment(s, account, p):
 
 def scoped_bootstrap(s, book):
     projected = book_state(s, book)
+    projected.pop("creditGroupConfigurations", None)  # read via the exact-group projection
     if "historicalInstallments" in projected and projected["historicalInstallments"]["book"] != book:
         del projected["historicalInstallments"]
     if "accountPresentationGroups" in s:

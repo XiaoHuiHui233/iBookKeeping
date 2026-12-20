@@ -21,6 +21,7 @@ const props = defineProps<{
 }>();
 const emit = defineEmits<{
   back: []; transaction: [id: number, button: HTMLButtonElement];
+  edit: [button: HTMLButtonElement];
   entry: [kind: "entry" | "repayment", currency: string, button?: HTMLButtonElement];
   adjust: [currency: string, button?: HTMLButtonElement];
   manageArchive: [currency: string, button?: HTMLButtonElement];
@@ -59,7 +60,12 @@ function back() {
   else if (moreOpen.value) { moreOpen.value = false; more.value?.focus({preventScroll:true}); }
   else emit("back");
 }
-defineExpose({focusBack, back});
+function editAccount() {
+  if (!more.value || props.archived || !props.projection?.configuration) return;
+  moreOpen.value = false;
+  emit("edit", more.value);
+}
+defineExpose({focusBack, back, editAccount});
 const availability = computed(() => assetGroupQuotaAmounts(props.quota, props.asOf, props.cnyMoney));
 const decorations = computed(() => creditRowDecorations(props.projection, new Set(props.rows.map(row => row.event.id))));
 function cny(cents: CreditMinor | bigint | undefined) {
@@ -106,7 +112,7 @@ const titles: Record<Action, string> = {entry:"选择金额币种", repayment:"�
       <button v-for="code in choices[action]" :key="code" type="button" @click="confirmChoice(code)">{{ code }}</button>
       <button type="button" @click="closeChoice()">取消</button>
     </section>
-    <RevolvingCreditCards :account="members[0]" :members="members" :view="projection" :as-of="asOf" currency="CNY"
+    <RevolvingCreditCards :account="{ ...members[0], name: projection?.configuration?.name ?? quota?.name ?? members[0].name }" :members="members" :view="projection" :as-of="asOf" currency="CNY"
       :debt="projection?.debt === undefined ? (loadFailed ? cny(undefined) : debt) : cny(projection.debt)" :available="masked ? '••••' : availability.availableText"
       :available-title="availability.availableTitle" :hint="fallbackHint" :money="cny" :repay="!!choices.repayment.length"
       :blocked="archived" :adjust-blocked="!choices.adjust.length" :archived="archived" :masked="masked" @adjust="adjust" @repayment="repay">
@@ -119,6 +125,7 @@ const titles: Record<Action, string> = {entry:"选择金额币种", repayment:"�
     </RevolvingCreditCards>
     <section v-if="moreOpen" class="credit-group-entry" aria-label="账户操作">
       <button type="button" :disabled="!choices.adjust.length" @click="more && choose('adjust', more)">调整原币余额</button>
+      <button type="button" aria-label="修改账户" :disabled="!projection?.configuration" @click="editAccount">修改账户</button>
     </section>
     <p v-if="loadFailed" role="status">暂无法读取整卡账单；下方仍显示原币流水。</p>
     <p v-else-if="!projection" role="status">正在读取整卡账单…</p>

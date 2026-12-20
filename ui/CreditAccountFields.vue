@@ -30,6 +30,13 @@ const statementCaption = computed(() => props.fields.statementMode === "monthEnd
 const repaymentCaption = computed(() => props.fields.repaymentMode === "afterStatement"
   ? props.fields.repaymentOffsetDays != null ? `账单日后${props.fields.repaymentOffsetDays}天` : "账单日后"
   : props.fields.repaymentDay ? `每月${props.fields.repaymentDay}日` : "未设置");
+const reminderModes = {off:"关闭", threeAndDue:"提前三天＋当天提醒", sevenAndDue:"提前七天＋当天提醒"} as const;
+const reminderMode = computed(() => props.fields.repaymentReminderMode === null ? "" :
+  (props.fields.repaymentReminderMode ?? (props.fields.repaymentReminder === true ? "threeAndDue" : "off")) as keyof typeof reminderModes);
+function changeReminder(event: Event) {
+  props.fields.repaymentReminderMode = value(event);
+  delete props.fields.repaymentReminder;
+}
 </script>
 
 <template>
@@ -80,9 +87,11 @@ const repaymentCaption = computed(() => props.fields.repaymentMode === "afterSta
   </section>
   <section aria-label="还款提醒设置">
     <details class="schedule-choice">
-      <summary><span>还款提醒<small class="reminder-note">仅保存设置，不发送通知</small></span><span class="tail arrow">{{ fields.repaymentReminder ? '提前三天＋当天提醒' : '关闭提醒' }}</span></summary>
-      <label>提前三天及当天<input type="checkbox" role="switch" aria-label="还款提醒" :checked="fields.repaymentReminder === true"
-        @change="fields.repaymentReminder = ($event.target as HTMLInputElement).checked"></label>
+      <summary><span>还款提醒<small class="reminder-note">仅保存设置，不发送通知</small></span><span class="tail arrow">{{ reminderMode ? reminderModes[reminderMode] : '尚未统一' }}</span></summary>
+      <label>提醒模式<select aria-label="还款提醒" :value="reminderMode" @change="changeReminder">
+        <option v-if="!reminderMode" value="" disabled>尚未统一</option>
+        <option v-for="(label, mode) in reminderModes" :key="mode" :value="mode">{{ label }}</option>
+      </select></label>
     </details>
     <label class="with-unit">提醒时间<input type="time" aria-label="提醒时间" v-model="fields.reminderTime"><span class="arrow"></span></label>
   </section>

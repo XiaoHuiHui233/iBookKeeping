@@ -1,5 +1,6 @@
 """Synthetic native API/replay for billing-period and repayment projections."""
 import json
+from datetime import date, timedelta
 from pathlib import Path
 import sys
 from unittest import TestCase, main
@@ -62,6 +63,50 @@ class BillingPeriods(TestCase):
         response = api(request, "credit")
         self.assertEqual(response.status_code, 200)
         return json.loads(response.content)
+
+    def test_native_account_configurations_round_trip_without_changing_postings(self):
+        configurations = [
+            ("贷记卡", 28, False, {"repaymentDay": 15}, "sevenAndDue", "2026-09-28", "2026-10-15"),
+            ("贷记卡", 28, False, {"repaymentDay": 15}, "sevenAndDue", "2026-09-28", "2026-10-15"),
+            ("信用卡", 2, True, {"repaymentMode": "afterStatement", "repaymentOffsetDays": 20}, "sevenAndDue", "2026-09-02", "2026-09-22"),
+            ("信用卡", 20, True, {"repaymentDay": 14}, "sevenAndDue", "2026-09-20", "2026-10-14"),
+            ("其他信用", 12, False, {"repaymentDay": 21}, "sevenAndDue", "2026-09-12", "2026-09-21"),
+            ("蚂蚁花呗", 10, False, {"repaymentMode": "afterStatement", "repaymentOffsetDays": 5}, "threeAndDue", "2026-09-10", "2026-09-15"),
+        ]
+        records: list[dict] = []
+        for index, (kind, day, includes, repayment, mode, posting, due) in enumerate(configurations):
+            bank = {"bank": "合成机构"} if kind in ("贷记卡", "信用卡") else {}
+            account = self.write("account", date="2026-08-01", kind="信贷", subtype=kind,
+                                 name=f"合成账户 {index}", currency="CNY", visible=True, included=True,
+                                 limit="100.01", accountDisplay=dict(version=1, repaymentReminder=True, **bank))
+            ident = account["id"]
+            self.write("expense", account=ident, date=posting, amount="9.22")
+            before = snapshot(self.user)["events"]
+            fields = dict(version=1, selectable=False, statementDay=day, statementIncludesDay=includes,
+                          repaymentReminderMode=mode, reminderTime="08:00", **repayment, **bank)
+            edit = dict(editVersion=1, id=ident, name=f"合成账户 {index}", note="合成备注", included=True,
+                        limit=f"{120 + index}.55", accountDisplay=fields)
+            with self.subTest(account=index):
+                self.write("editAccount", **edit)
+                self.assertEqual(snapshot(self.user)["events"], before)
+                actual = self.read(posting)[str(ident)]
+                cutoff = posting if includes else (date.fromisoformat(posting) - timedelta(days=1)).isoformat()
+                issued = self.read(cutoff)[str(ident)]["statements"][posting]
+                self.assertEqual((issued["repaymentDate"], issued["end"], issued["total"]), (due, cutoff, 922 if includes else 0))
+                if not includes:
+                    self.assertEqual(actual["statements"][f"2026-10-{day:02d}"]["total"], 922)
+                self.assertEqual(actual["assetDisplay"]["limit"], (120 + index) * 100 + 55)
+                records.append(edit)
+        first = records[0]
+        fields = {**first["accountDisplay"], "repaymentReminderMode": "off"}
+        self.write("editAccount", **(first | {"accountDisplay": fields}))
+        state = snapshot(self.user)
+        self.assertEqual(next(a for a in state["accounts"] if a["id"] == first["id"])["accountDisplay"], fields)
+        second = records[1]
+        self.assertEqual(next(a for a in state["accounts"] if a["id"] == second["id"])["accountDisplay"], second["accountDisplay"])
+        target = get_user_model().objects.create(username="synthetic-credit-config-restore")
+        restore(target, json.loads(json.dumps(backup(self.user))))
+        self.assertEqual(snapshot(target), state)
 
     def test_payment_settles_prior_cycle_without_erasing_new_charges(self):
         card, wallet = self.accounts(statementMode="monthEnd", statementIncludesDay=False,

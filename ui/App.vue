@@ -6,7 +6,7 @@ import { fmt as currencyAmount } from "./store";
 import { archiveCards, archiveKinds, archivePeriods, chineseDate, type ArchiveCard } from "./savingTitles";
 import { describe } from "./currencyCatalog";
 import {
-  accountCreditProfile, accountGroup, accountType, assetCreditGroup, assetCreditGroupKey,
+  accountCreditProfile, accountCreditRowType, accountGroup, accountType, assetCreditGroup, assetCreditGroupKey, currentCreditRow,
   assetLoanView, groupAssetRows, isMultiCurrencyCreditGroup,
   bookAccounts, canPostToAccount, preferences, groups as assetGroups, billVisible, isPersonalLoan,
 } from "./assetPreferences";
@@ -418,6 +418,10 @@ watch(book, (_, previous) => {
   }
 });
 function open(k: string, data: Row = {}) {
+  if (k === "editAccount" && accountCreditProfile(data) === "revolving") {
+    const facts = currentCreditRow(data, assetDisplayDay.value, credit.value?.[data.id]);
+    if (facts) data = {...data, readCreditSchedule:facts.schedule, readCreditLimit:facts.limit};
+  }
   editorGeneration.value++;
   editor.value = k;
   seed.value = data;
@@ -453,7 +457,7 @@ async function confirmDeletion() {
 }
 watch([book,profileId,user],()=>{
   detail.value=undefined;
-  if(seed.value.copied || ["account","editAccount"].includes(editor.value)){editor.value="";seed.value={};editorGeneration.value++}
+  if(seed.value.copied || ["account","editAccount","editCreditGroup"].includes(editor.value)){editor.value="";seed.value={};editorGeneration.value++}
 },{flush:"sync"});
 function draftFor(row:Row){
   if (!user.value || !profileId.value || !visibleReceipt(row) || (row.owner != null && row.owner !== profileId.value)) return;
@@ -970,6 +974,10 @@ function quickHiddenAction(operation: HiddenQuickOperation, accounts: Row[], tri
   const dialog = hiddenAssetsDialog.value;
   if (!dialog?.open || hiddenAssetsReturning || hiddenAssetId.value !== undefined || hiddenQuick.value ||
       assetActionBusy.value || !hiddenScope.value || hiddenAssetsOwner !== hiddenScope.value) return;
+  if (operation === "edit" && isMultiCurrencyCreditGroup(accounts)) {
+    openAssetCreditGroup(accounts, trigger ?? null, "hidden", true);
+    return;
+  }
   const ids = accounts.map(a => a.id).filter(id => hiddenAssetAccounts.value.some(a => a.id === id));
   if (!ids.length) return;
   hiddenQuick.value = {operation, ids, trigger, scroll:dialog.scrollTop};
@@ -1585,12 +1593,13 @@ const phoneAssetRows = computed(() => new Map([...shownAssetRows.value].flatMap(
 })));
 const hiddenCreditRows = computed(() => groupAssetRows(hiddenAssetAccounts.value, s.accountPresentationGroups ?? [], groupFor, groupScope));
 type CreditGroupEntrance = "phone" | "hidden" | "wide" | "archive";
-type GroupSelection = {key:string; token:string; scope:string; surface:CreditGroupEntrance; readSurface:CreditGroupSurface; trigger?:HTMLElement; scroll:number};
+type GroupSelection = {key:string; token:string; scope:string; surface:CreditGroupEntrance; readSurface:CreditGroupSurface; trigger?:HTMLElement; scroll:number; editOnOpen:boolean};
 const creditGroupDialog = ref<HTMLDialogElement>();
 const creditGroupDetail = ref<InstanceType<typeof AssetCreditGroupDetail>>();
 const activeAssetCreditGroup = shallowRef<GroupSelection>();
 const groupProjection = shallowRef<CreditGroupProjection>();
 const groupProjectionFailed = ref(false);
+const groupConfigurationRevision = ref(0);
 let groupReturning = false;
 let groupWriteTrigger: HTMLElement | undefined;
 let hiddenGroupSuspended = false;
@@ -1611,7 +1620,7 @@ const creditGroup = computed(() => creditGroupMembers.value && assetCreditGroup(
 function serviceGroupSurface(surface: CreditGroupEntrance, members: Row[]): CreditGroupSurface {
   return surface === "archive" ? "archive" : members[0].visible ? "visible" : "hidden";
 }
-watch([() => creditGroupMembers.value ? activeAssetCreditGroup.value : undefined, assetDisplayDay, () => s.events, () => s.settings], async ([group, asOf], _, onCleanup) => {
+watch([() => creditGroupMembers.value ? activeAssetCreditGroup.value : undefined, assetDisplayDay, () => s.events, () => s.settings, groupConfigurationRevision], async ([group, asOf], _, onCleanup) => {
   groupProjection.value = undefined;
   groupProjectionFailed.value = false;
   const members = creditGroupMembers.value, model = creditGroup.value;
@@ -1626,6 +1635,11 @@ watch([() => creditGroupMembers.value ? activeAssetCreditGroup.value : undefined
         !Array.isArray(data.members) || data.members.length !== requested.members.length ||
         !requested.members.every((id, i) => data.members[i] === id)) throw Error("整卡账单范围不符");
     groupProjection.value = data;
+    if (group.editOnOpen) {
+      group.editOnOpen = false;
+      await nextTick();
+      if (valid && activeAssetCreditGroup.value === group) creditGroupDetail.value?.editAccount();
+    }
   } catch {
     if (valid) groupProjectionFailed.value = true;
   }
@@ -1671,11 +1685,11 @@ async function showCreditGroup(restore = false) {
   else creditGroupDetail.value?.focusBack();
   groupWriteTrigger = undefined;
 }
-function openAssetCreditGroup(members: Row[], trigger: EventTarget | null, surface: CreditGroupEntrance) {
+function openAssetCreditGroup(members: Row[], trigger: EventTarget | null, surface: CreditGroupEntrance, editOnOpen = false) {
   const scope = hiddenScope.value;
   if (!scope || activeAssetCreditGroup.value || editor.value || detail.value || balanceAdjustment.value ||
       assetAction.value || visibleAssetAction.value || archiveAccountAction.value || !isMultiCurrencyCreditGroup(members)) return;
-  const selection = {key:assetCreditGroupKey(members), token:randomUUID(), scope, surface, readSurface:serviceGroupSurface(surface, members),
+  const selection = {key:assetCreditGroupKey(members), token:randomUUID(), scope, surface, readSurface:serviceGroupSurface(surface, members), editOnOpen,
     trigger:trigger instanceof HTMLElement ? trigger : undefined,
     scroll:surface === "hidden" ? hiddenAssetsDialog.value?.scrollTop ?? 0 : window.scrollY};
   activeAssetCreditGroup.value = selection;
@@ -1695,7 +1709,7 @@ async function finishCreditGroup(restore: boolean) {
     const {assetCreditGroup: _marker, ...other} = history.state;
     history.replaceState(other, "");
   }
-  if (editor.value === 'entry' && seed.value.assetGroupEntry) closeEditor();
+  if ((editor.value === 'entry' && seed.value.assetGroupEntry) || editor.value === 'editCreditGroup') closeEditor();
   const resumeHidden = hiddenGroupSuspended;
   hiddenGroupSuspended = false;
   await nextTick();
@@ -1751,6 +1765,21 @@ function adjustCreditGroupMember(code: string, trigger?: HTMLElement) {
   if (!creditGroupDialog.value?.open || !creditGroupChoices.value.adjust.includes(code)) return;
   const account = creditGroupMembers.value?.find(a => a.currency === code);
   if (account) openBalanceAdjustment("creditGroup", account, trigger ?? null);
+}
+function openCreditGroupEditor(trigger: HTMLButtonElement) {
+  const group = activeAssetCreditGroup.value, members = creditGroupMembers.value;
+  const projection = groupProjection.value;
+  const config = projection?.configuration;
+  if (!group || !members || !config || group.readSurface === "archive" || !creditGroupDialog.value?.open || editor.value || detail.value) return;
+  if (assetCreditGroupKey(members) !== `${config.book}/${config.members.join(',')}` || config.currency !== "CNY") return;
+  const types = new Set(members.map(accountCreditRowType));
+  const groupType = types.size === 1 ? [...types][0] : undefined;
+  const debt = projection?.debt === undefined ? creditGroupDebt.value :
+    projection.debt === null ? "缺少汇率" : formatCnyMoney(BigInt(projection.debt));
+  groupWriteTrigger = trigger;
+  open("editCreditGroup", {book:config.book, currency:config.currency, kind:"信贷", subtype:groupType ?? "其他信用",
+    name:config.name, note:config.note, groupConfig:config, groupSurface:group.readSurface, groupMembers:members,
+    groupType:groupType ?? "信用账户", groupDebt:hidden.value ? "••••" : debt});
 }
 function openCreditGroupEntry(kind: "entry" | "repayment", code: string, trigger?: HTMLElement) {
   const group = activeAssetCreditGroup.value, members = creditGroupMembers.value;
@@ -1828,6 +1857,10 @@ async function quickVisibleAssetAction(operation: AssetRowOperation, members: Ro
   const scope = hiddenScope.value;
   if (operation === "unhide" || !scope || !phoneAssetHome.value || phoneAssetDetail.value || hiddenAssetsOpen.value ||
       visibleAssetAction.value || visibleActionBusy.value || assetOrderPending.value || editor.value) return;
+  if (operation === "edit" && isMultiCurrencyCreditGroup(members)) {
+    openAssetCreditGroup(members, trigger ?? null, "phone", true);
+    return;
+  }
   visibleAssetAction.value = {operation, ids:members.map(a => a.id), scope, key:randomUUID(), trigger};
   const action = visibleAssetAction.value;
   if (!visibleMembers.value.length) { closeVisibleAssetAction(); return; }
@@ -3483,7 +3516,7 @@ window.addEventListener("keydown", (e) => {
       :debt="creditGroupDebt" :quota="creditGroup.quota" :fallback-hint="creditGroup.schedule?.hint"
       :choices="creditGroupChoices" :account-name="id => creditGroupNames.get(id)" :native-money="creditAssetMoney" :cny-money="formatCnyMoney"
       :transaction-error="accountTransactionError" @back="closeAssetCreditGroup" @transaction="openCreditGroupTransaction"
-      @entry="openCreditGroupEntry" @adjust="adjustCreditGroupMember" @manage-archive="manageArchivedGroupMember" />
+      @entry="openCreditGroupEntry" @adjust="adjustCreditGroupMember" @manage-archive="manageArchivedGroupMember" @edit="openCreditGroupEditor" />
   </dialog>
   <dialog v-if="deletion" ref="deleteDialog" class="delete-dialog" :class="{'receipt-delete':deletingReceipt}" role="alertdialog" aria-modal="true"
     aria-labelledby="delete-title" @cancel="deleting && $event.preventDefault()" @close="deletion = undefined">
@@ -3494,7 +3527,7 @@ window.addEventListener("keydown", (e) => {
       <button :disabled="deleting" @click="confirmDeletion">确定删除</button></div>
   </dialog>
   <RuleEditor v-if="['rule','editRule'].includes(editor)" :rule="editor==='editRule'?seed:undefined" :owner="profileId" @close="editor=''" />
-  <Editor v-else-if="editor" :key="profileId + '/' + editorGeneration" @template-saved="editor=''; if ($event && s.settings.templateReturnHome) nav('books')" @fresh="open('entry')" :owner="profileId" :action="editor" :seed="seed" :scoped-asset="!!hiddenEditor || !!activeAssetCreditGroup" @close="closeEditor" />
+  <Editor v-else-if="editor" :key="profileId + '/' + editorGeneration" @template-saved="editor=''; if ($event && s.settings.templateReturnHome) nav('books')" @fresh="open('entry')" :owner="profileId" :action="editor" :seed="seed" :scoped-asset="!!hiddenEditor || !!activeAssetCreditGroup" @credit-group-saved="groupConfigurationRevision++" @close="closeEditor" />
   <Editor v-if="archiveAccountAction === 'edit' && archiveAccount" :key="`${hiddenScope}:${archiveAccount.id}:archive-editor`"
     :owner="profileId" action="editAccount" :seed="{...archiveAccount, book}" scoped-asset archived-asset @close="dismissArchiveAction" />
   <BalanceAdjustmentSheet v-if="balanceAdjustment && selectedAdjustmentAccount" :book="balanceAdjustment.book"

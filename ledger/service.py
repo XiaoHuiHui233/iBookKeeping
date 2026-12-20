@@ -332,7 +332,7 @@ def apply_account_display(account, p, mortgages=()):
     if account.get("subtype") == "贷款" or profile == "loan":
         allowed.update(("loanRate", "repaymentMethod", "loanTerm"))
     if profile in ("revolving", "loan"):
-        allowed.update(("repaymentReminder", "reminderTime"))
+        allowed.update(("repaymentReminder", "repaymentReminderMode", "reminderTime"))
     if profile == "revolving":
         allowed.update(("statementMode", "statementDay", "repaymentMode", "repaymentDay",
                         "repaymentOffsetDays", "statementIncludesDay"))
@@ -356,6 +356,8 @@ def apply_account_display(account, p, mortgages=()):
             continue  # checked together above
         elif key in ("statementIncludesDay", "repaymentReminder"):
             require(type(item) is bool, "开关值无效")
+        elif key == "repaymentReminderMode":
+            require(item in ("off", "threeAndDue", "sevenAndDue"), "还款提醒模式无效")
         elif key == "repaymentOffsetDays":
             require(type(item) is int and 0 <= item <= 366, "账单后间隔须在 0 至 366 天之间")
         elif key == "loanPrincipal":
@@ -494,6 +496,9 @@ def mutate(s, action, p, *, protected=(), native_opening=None, stamp=None, manua
         from .entries import correct, refund
 
         return (correct if action == "correct" else refund)(s, p)
+    if action == "editCreditGroup":
+        from .credit_groups import edit_configuration
+        return edit_configuration(s, p)
     if action == "editAccount":
         a = lookup(s["accounts"], p["id"])
         from .asset_preferences import archived_account_ids, edit_assignment
@@ -626,6 +631,8 @@ def apply(user, action, p, key, *, executed_at=None, replay=False, calendar_vers
     if action == "editAccount" and "editVersion" in p:
         validate_account_edit(p)
         require(replay or p["owner"] == user.pk, "登录账户已切换")
+    if action == "editCreditGroup":
+        require(type(p.get("owner")) is int and (replay or p["owner"] == user.pk), "登录账户已切换")
     if action == "importArchivedSavings":
         require(internal_archived_savings is True or replay is True, "历史存钱计划仅限内部导入")
     if action in ("account", "editAccount") and "accountDisplay" in p and not replay:
@@ -709,7 +716,7 @@ def apply(user, action, p, key, *, executed_at=None, replay=False, calendar_vers
         expected = proof(user, s, key, p)
         if replay and not (isinstance(history_proof, str) and constant_time_compare(expected, history_proof)):
             require(approved_replay(ledger, s, key, p), "历史报销签名或批准批次不符")
-    if prior and (action in ("assetPreferences", "editArchivedSaving", "importArchivedSavings", RESUME) or action in installment_actions):
+    if prior and (action in ("assetPreferences", "editArchivedSaving", "importArchivedSavings", "editCreditGroup", RESUME) or action in installment_actions):
         import json
         require(prior.action == action and json.dumps(prior.payload, sort_keys=True) == json.dumps(p, sort_keys=True),
                 "请求编号已用于不同操作")
@@ -788,6 +795,8 @@ def apply(user, action, p, key, *, executed_at=None, replay=False, calendar_vers
         replaying.reset(token)
         legacy_month_days.reset(calendar_token)
     result = {"id": obj.get("id", 0)}
+    if action == "editCreditGroup":
+        result["revision"] = obj["revision"]
     if tag_color_version is not None or not replay and uses_color_version(action, data):
         result["tagColorVersion"] = COLOR_VERSION
     if action == "importArchivedSavings":

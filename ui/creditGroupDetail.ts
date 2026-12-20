@@ -4,7 +4,13 @@ import type { Row } from "./store";
 type Period = { statementDate: string; repaymentDate: string | null; start: string; end: string };
 export type CreditGroupProjection = RevolvingView<string | null> & {
   book: number; members: number[]; asOf: string; currency: "CNY"; schedule: Row;
+  configuration: CreditGroupConfiguration;
   billingCycle: Period | null; statements: Record<string, RevolvingStatement<string | null>>; flowsCny: Record<number, string | null>;
+};
+export type CreditGroupConfiguration = {
+  book: number; members: number[]; currency: "CNY"; revision: number; name: string; note: string;
+  included: boolean | null; limitCny: string | null; schedule: Row;
+  repaymentReminderMode: "off" | "threeAndDue" | "sevenAndDue" | null; reminderTime: string | null;
 };
 export type CreditGroupPosting = { event: Row; legs: {account: Row; amount: number; balance: number}[] };
 export type CreditGroupSurface = "visible" | "hidden" | "archive";

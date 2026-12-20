@@ -6,11 +6,70 @@ from functools import lru_cache
 from .asset_preferences import archived_account_ids, book_state, settings_for, visible_events
 from .credit import _activity, at_date, credit_display_schedule, installment_display
 from .credit_accounts import billing_cycle, credit_profile, iso_date
-from .credit_display import active, repayment_benefits, verified_profile
+from .credit_display import SCHEDULE_FIELDS, active, group_quota_accounts, repayment_benefits, verified_profile
 from .currency_catalog import converted_minor, resolve
 from .revolving_statements import detail_calendar, statements
-from .service import lookup, require
+from .service import apply_account_display, lookup, money, require
 from .valuation import converted_balances
+
+CONFIGURATIONS = "creditGroupConfigurations"
+
+
+def configuration_key(book, ids):
+    return f"{book}/" + ",".join(map(str, ids))
+
+
+def edit_configuration(state, payload):
+    required = {"editVersion", "owner", "book", "members", "surface", "revision"}
+    editable = {"limitCny", "schedule", "repaymentReminderMode", "reminderTime", "name", "note", "included"}
+    require(required <= payload.keys() <= required | editable and payload.keys() & editable and
+            type(payload["editVersion"]) is int and payload["editVersion"] == 1 and
+            type(payload["revision"]) is int and payload["surface"] in ("visible", "hidden"), "整卡配置格式无效")
+    book, ids, surface = (payload[k] for k in ("book", "members", "surface"))
+    members = members_in_scope(state, book, ids, surface)
+    key = configuration_key(book, ids)
+    previous = state.get(CONFIGURATIONS, {}).get(key, {})
+    require(payload["revision"] == previous.get("revision", 0), "整卡配置已改变，请重新打开账户后再保存")
+    changes = {k: payload[k] for k in editable if k in payload}
+    if "name" in changes:
+        name = changes["name"]
+        require(type(name) is str and 0 < len(name.strip()) <= 120, "请填写有效的整卡名称")
+        # The title is an alias on the exact group. Renaming it can never move
+        # a native account into another partition, even if titles coincide.
+        changes["name"] = name.strip()
+    if "note" in changes:
+        require(type(changes["note"]) is str, "整卡备注无效")
+    if "included" in changes:
+        require(type(changes["included"]) is bool, "计入总资产开关无效")
+    if "limitCny" in changes and changes["limitCny"] is not None:
+        raw = changes["limitCny"]
+        require(type(raw) is str, "人民币总额度格式无效")
+        amount = money(raw, signed=True, currency="CNY")
+        require(amount >= 0, "人民币总额度不能为负数")
+        changes["limitCny"] = str(amount)
+    fields = {"version": 1}
+    if "schedule" in changes:
+        schedule = changes["schedule"]
+        require(type(schedule) is dict and schedule.keys() <= SCHEDULE_FIELDS, "整卡账期格式无效")
+        fields.update(schedule)
+    for field in ("repaymentReminderMode", "reminderTime"):
+        if field in changes and not (field == "reminderTime" and changes[field] is None):
+            fields[field] = changes[field]
+    # Reuse the native revolving validator on a synthetic profile; no native
+    # currency leg is the owner of these fields and none is modified by it.
+    apply_account_display(dict(kind="信贷", subtype="其他信用", currency="CNY"), {"accountDisplay": fields})
+    if "included" in changes:
+        for account in members.values():
+            account["included"] = changes["included"]
+        del changes["included"]  # the current accounting flags are read from the ledger
+    record = {**previous, **changes, "revision": payload["revision"] + 1, "book": book, "members": ids, "currency": "CNY"}
+    state.setdefault(CONFIGURATIONS, {})[key] = record
+    return record
+
+
+def same_value(values, fallback=None):
+    values = list(values)
+    return values[0] if values and all(value == values[0] for value in values) else fallback
 
 
 def members_in_scope(state, book, ids: list[int], surface):
@@ -63,6 +122,9 @@ def validate_group_entry(state, action, payload):
 
 
 def _schedule(state, book, members, as_of):
+    config = state.get(CONFIGURATIONS, {}).get(configuration_key(book, members), {})
+    if "schedule" in config:
+        return config["schedule"], None
     # Only the configured or signed schedule is evidence; per-currency debt or
     # due status must not decide which calendar applies to the whole card.
     facts = []
@@ -81,6 +143,30 @@ def _schedule(state, book, members, as_of):
     if any(fact[1] != facts[0][1] for fact in facts):
         return {}, None
     return facts[0][0], since
+
+
+def configuration(state, book, members, as_of, schedule):
+    config = state.get(CONFIGURATIONS, {}).get(configuration_key(book, members), {})
+    accounts = list(members.values())
+    displays = [a.get("accountDisplay", {}) for a in accounts]
+    limit = config.get("limitCny")
+    if "limitCny" not in config:
+        # Only signed evidence for these exact members can supply the legacy
+        # shared limit. A signed observation is not a configured limit.
+        profile = active(state, book, accounts[0], as_of) or {}
+        quota = profile.get("groupQuota", {})
+        if quota.get("mode") == "shared" and "limitCny" in quota:
+            try:
+                if set(group_quota_accounts(state, book, accounts[0]["id"], quota)) == set(members):
+                    limit = str(quota["limitCny"])
+            except ValueError:
+                pass
+    return dict(book=book, members=list(members), currency="CNY", revision=config.get("revision", 0),
+                name=config.get("name", accounts[0]["name"]), note=config.get("note", same_value((a.get("note", "") for a in accounts), "")),
+                included=same_value(a.get("included", True) for a in accounts), limitCny=limit,
+                schedule=schedule, repaymentReminderMode=config.get("repaymentReminderMode", same_value(
+                    d.get("repaymentReminderMode", "threeAndDue" if d.get("repaymentReminder") else "off") for d in displays)),
+                reminderTime=config.get("reminderTime", same_value(d.get("reminderTime") for d in displays)))
 
 
 def _signed_pair(event):
@@ -221,6 +307,7 @@ def group_detail(state, request):
         if issue in unknown_charges:
             period["hasCharges"] = None
     return dict(book=book, members=ids, asOf=as_of, currency="CNY", schedule=fields,
+                configuration=configuration(scoped, book, members, as_of, fields),
                 debt=debt, nextIssue=next_issue, pendingInstallments=pending,
                 installmentProgress={i: row for i, row in progress.items() if i in flows},
                 repaymentBenefits={i: row for i, row in benefits.items() if i in flows and row["bonus"] in flows},

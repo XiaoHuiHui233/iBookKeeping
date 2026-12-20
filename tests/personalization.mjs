@@ -82,6 +82,7 @@ const writes = [],
   vibrations = [],
   locations = [];
 let archiveRestoreResponse, archiveDeleteResponse, archiveEditResponse, groupProjectionDelay;
+let savedCreditGroup;
 Object.defineProperties(navigator, {
   languages: { value: ["zh-CN"] },
   vibrate: { value: (p) => vibrations.push(p) },
@@ -195,6 +196,9 @@ globalThis.fetch = async (url, opts) => {
       const older = {statementDate:'2024-02-24', start:'2024-01-24', end:'2024-02-23', repaymentDate:'2024-03-15'};
       const march = members.includes(73);
       result = {book, members, asOf, surface, currency:'CNY', schedule:{}, billingCycle:march ? cycle : null,
+        configuration:{book, members, currency:'CNY', revision:0, name:members.includes(27) ? '样例卡 4321' :
+          (s.accounts.find(a => a.id === members[0])?.name ?? '合成账户'), note:'', included:null, limitCny:'432100',
+          schedule:{}, repaymentReminderMode:'off', reminderTime:null, ...(march ? savedCreditGroup : undefined)},
         statements:march ? {'2024-02-24':{...older, total:'3900', remaining:'0', hasCharges:true},
           '2024-03-24':{...cycle, total:'2130', remaining:'1230', hasCharges:true}} : {},
         pendingInstallments:march ? {total:'2345', interest:'120'} : null,
@@ -228,6 +232,12 @@ globalThis.fetch = async (url, opts) => {
       break;
     case "/api/v1/write":
       writes.push(JSON.parse(opts.body));
+      if (writes.at(-1).action === 'editCreditGroup') {
+        const {revision, schedule, repaymentReminderMode, limitCny} = writes.at(-1).data;
+        savedCreditGroup = {revision:revision + 1, schedule, repaymentReminderMode,
+          limitCny:limitCny.replace('.', '')};
+        return {ok:true, json:async () => ({id:0, revision:revision + 1})};
+      }
       if (archiveRestoreResponse && writes.at(-1).data.changes?.organize?.operation === "restore")
         return archiveRestoreResponse(writes.at(-1));
       if (archiveDeleteResponse && writes.at(-1).data.changes?.organize?.operation === "deleteArchived")
@@ -1705,6 +1715,52 @@ for (const [name, expected, rowAmount, exclusions] of [
   assert.equal(writes.length, before, 'without a real cross-currency receiving amount nothing is written');
   await click(e => e.props.class === 'entry-close');
   assert.ok(groupNode().open && document.activeElement === repay, 'returning from repayment restores focus');
+  {
+    const originalState = {accounts:state.accounts, events:state.events, accountPresentationGroups:state.accountPresentationGroups};
+    Object.assign(state, {accounts:s.accounts, events:s.events, accountPresentationGroups:s.accountPresentationGroups});
+    const start = writes.length;
+    const more = find(groupButton('更多', true));
+    const editGroup = async () => {
+      await click(groupButton('更多', true));
+      await click(groupButton('修改账户', true));
+    };
+    await editGroup();
+    assert.equal(groupNode().open, false);
+    const form = find(e => e.props.id === 'ledger-editor-form');
+    const field = label => descendants(form).find(e => e.props['aria-label'] === label);
+    assert.equal(field('还款提醒').props.value, 'off');
+    assert.match(contents(field('账单币种')), /人民币.*CNY/);
+    assert.match(contents(form), /总信用额度4321\.00/);
+    field('每月出账日').props.onChange({target:{value:'4'}});
+    field('出账日账单计入当期').props.onChange({target:{checked:false}});
+    field('还款日期').props.onChange({target:{value:'afterStatement'}});
+    field('还款提醒').props.onChange({target:{value:'sevenAndDue'}});
+    await settle();
+    field('账单后天数').props.onChange({target:{value:'11'}});
+    const quotaEdit = descendants(form).find(e => e.type === 'button' && contents(e).startsWith('总信用额度'));
+    globalThis.MouseEvent ??= class MouseEvent {};
+    quotaEdit.props.onClick({currentTarget:quotaEdit});
+    await settle();
+    const limitDialog = find(e => e.type === 'dialog' && e.props['aria-label'] === '总额度');
+    descendants(limitDialog).find(e => e.props['aria-label'] === '金额算式').props['onUpdate:modelValue']('540.25');
+    await settle();
+    await click(e => descendants(limitDialog).includes(e) && e.type === 'button' && contents(e) === '完成');
+    await form.props.onSubmit({preventDefault(){}});
+    await settle();
+    assert.equal(writes.length, start + 1);
+    assert.equal(writes.at(-1).action, 'editCreditGroup');
+    assert.deepEqual(writes.at(-1).data, {editVersion:1, owner:mod.exports.profileId.value, book:8,
+      members:[73,74,75], surface:'visible', revision:0, limitCny:'540.25', repaymentReminderMode:'sevenAndDue',
+      schedule:{statementDay:4, statementIncludesDay:false, repaymentMode:'afterStatement', repaymentOffsetDays:11}});
+    assert.ok(groupNode().open && document.activeElement === more, 'saving restores the same whole-card detail');
+    await editGroup();
+    const reopened = find(e => e.props.id === 'ledger-editor-form');
+    assert.match(contents(reopened), /总信用额度540\.25/);
+    assert.equal(descendants(reopened).find(e => e.props['aria-label'] === '还款提醒').props.value, 'sevenAndDue');
+    await click(e => e.props['aria-label'] === '返回' && e.parent.children.some(c => c.props.id === 'editor-title'));
+    Object.assign(state, originalState);
+    savedCreditGroup = undefined;
+  }
   await click(groupButton('返回', true));
 
   let releaseProjection;
@@ -2685,6 +2741,30 @@ assert.equal(descendants(find(isCreditDetail)).filter(e => e.props['aria-label']
 assert.doesNotMatch(contents(creditRow), /请选择账户币种/);
 const creditBack = assertCreditDetail('8/27,28', '样例卡 4321', '-¥2,550.00000', '¥1,234.56000');
 assert.ok(!application.all().some(e => e.type === 'dialog' && e.props['aria-label'] === '余额调整'));
+{
+  const dialog = find(e => e.props['data-credit-group'] === '8/27,28');
+  const more = descendants(dialog).find(e => e.props['aria-label'] === '更多');
+  more.props.onClick();
+  await settle();
+  const edit = descendants(dialog).find(e => e.props['aria-label'] === '修改账户');
+  assert.ok(edit, 'the unified account has one edit entry');
+  edit.props.onClick({currentTarget:edit});
+  await settle();
+  const form = find(e => e.props.id === 'ledger-editor-form');
+  assert.match(contents(form), /样例卡 4321|账单币种/);
+  assert.match(contents(form), /当前欠款.*总信用额度.*账单日.*还款日期.*出账日账单计入当期.*还款提醒.*提醒时间.*账单币种.*人民币.*计入总资产/);
+  assert.ok(!descendants(form).some(e => e.props['aria-label'] === '调整余额'));
+  const reminder = descendants(form).find(e => e.type === 'select' && e.props['aria-label'] === '还款提醒');
+  assert.ok(reminder);
+  reminder.props.onChange({target:{value:'sevenAndDue'}});
+  await settle();
+  assert.equal(reminder.props.value, 'sevenAndDue');
+  const editorBack = find(e => e.props['aria-label'] === '返回' && e.parent.children.some(c => c.props.id === 'editor-title'));
+  editorBack.props.onClick();
+  await settle();
+  assert.ok(!application.all().some(e => e.props.id === 'ledger-editor-form'));
+  assert.equal(document.activeElement === more, true);
+}
 creditBack.props.onClick();
 await settle();
 assert.equal(writes.length, writesBeforeMask);
@@ -3358,8 +3438,9 @@ console.log(
   assert.equal(field(viewed, "记账时可被选择").props.checked, false);
   viewed.unmount();
   const configuredLoan = mountAccount("editAccount", {...seed, kind:"信贷", subtype:"贷款",
-    accountDisplay: {version: 1, loanTotalPeriods: 38, loanPaidPeriods: 38, firstRepaymentDate:"2020-01-31"}});
+    accountDisplay: {version: 1, loanTotalPeriods: 38, loanPaidPeriods: 38, firstRepaymentDate:"2020-01-31", repaymentReminder:true}});
   assert.equal(schedule(configuredLoan)?.props["data-credit-fields"], "loan");
+  assert.equal(field(configuredLoan, "还款提醒").props.value, "threeAndDue", "old loan boolean uses the shared legacy mapping");
   assert.match(contents(schedule(configuredLoan)), /贷款年利率.*还款方式.*贷款期数.*已还期数/);
   assert.match(contents(formFor(configuredLoan)), /账户备注.*贷款金额.*贷款年利率.*已还期数.*首次还款日.*还款提醒.*账户币种.*计入总资产.*记账时可被选择.*当前欠款/);
   assert.ok(!field(configuredLoan, "账单日"));

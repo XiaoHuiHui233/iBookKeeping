@@ -7,6 +7,7 @@ import RuleCurrencySheet from "./RuleCurrencySheet.vue";
 import AccountBadge from "./AccountBadge.vue";
 import AccountBalanceField from "./AccountBalanceField.vue";
 import CreditAccountFields from "./CreditAccountFields.vue";
+import type { CreditGroupConfiguration } from "./creditGroupDetail";
 import { useFormSurface } from "./surfaces/useFormSurface";
 import AmountCalculator from "./AmountCalculator.vue";
 import { billClock, fractionDigits } from "./store";
@@ -20,6 +21,7 @@ import EntrySheet from "./EntrySheet.vue";
 import Icon from "./Icon.vue";
 import {accountCreditProfile,accountType,assetLoanView,loanIcons,bookAccounts,preferences} from "./assetPreferences";
 import catalogs from "./bankCatalogs.json";
+import issuerLogos from "./accountLogoSources.json";
 import { accountGroups } from "./accountTemplates";
 import { iconForPlan } from "./iconTokens";
 import { randomUUID } from "./uuid";
@@ -49,9 +51,11 @@ import {
   currencies,
 } from "./store";
 const props = defineProps<{ action: string; seed: Row; owner: number; scopedAsset?: boolean; archivedAsset?: boolean }>(),
-  emit = defineEmits(["close", "fresh", "templateSaved"]);
+  emit = defineEmits(["close", "fresh", "templateSaved", "creditGroupSaved"]);
 const scopedAsset = props.scopedAsset;
-const editAccount = props.action === "editAccount";
+const editGroup = props.action === "editCreditGroup";
+const groupConfig = editGroup ? props.seed.groupConfig as CreditGroupConfiguration : undefined;
+const editAccount = props.action === "editAccount" || editGroup;
 const createAccount = props.action === "account";
 const accountEditor = createAccount || editAccount;
 const { fixedLoanKind, ...initialSeed } = props.seed;
@@ -134,6 +138,7 @@ watch(
 const title: Record<string, string> = {
   refund: "退款",
   editAccount: "修改账户",
+  editCreditGroup: "修改账户",
   book: "新建账本",
   account: "添加账户",
   saving: "新建存钱计划",
@@ -163,18 +168,32 @@ if (createAccount && !f.name) f.name = selected.value.name;
 if (accountEditor) f.assetBook ??= null;
 if (editAccount) {
   f.note = props.seed.note ?? "";
-  f.included = props.seed.included !== false;
+  f.included = groupConfig ? groupConfig.included : props.seed.included !== false;
   f.visible = props.seed.visible !== false;
 }
 const subtype = computed(() => editAccount ? props.seed.subtype : selected.value.name);
-const displayFields = reactive<Row>({...props.seed.accountDisplay});
+const scheduleKeys = ["statementMode", "statementDay", "repaymentMode", "repaymentDay", "repaymentOffsetDays", "statementIncludesDay"];
+const initialDisplay: Row = groupConfig ? {...groupConfig.schedule,
+  repaymentReminderMode:groupConfig.repaymentReminderMode, reminderTime:groupConfig.reminderTime ?? ""}
+  : {...props.seed.accountDisplay, ...props.seed.readCreditSchedule};
+const displayFields = reactive<Row>({...initialDisplay});
+const fieldsChanged = (keys: string[]) => keys.some(key => displayFields[key] !== initialDisplay[key]);
 const debit = computed(() => f.kind === "银行" && subtype.value === "储蓄卡");
 const creditBank = computed(() => ["信用卡", "贷记卡"].includes(subtype.value) &&
   accountCreditProfile(editAccount ? props.seed : {kind: f.kind, subtype: subtype.value}) === "revolving");
 const bankType = computed(() => debit.value || creditBank.value);
-const canChangeBank = computed(() => bankType.value && !(editAccount && props.seed.presentationLogo));
+const canChangeBank = computed(() => !editGroup && bankType.value && !(editAccount && props.seed.presentationLogo));
+const groupIssuer = computed(() => {
+  if (!editGroup || !creditBank.value) return;
+  const members: Row[] = props.seed.groupMembers;
+  const known = new Set(members.map(a => issuerLogos.find(logo => logo.id === a.presentationLogo)?.label).filter(Boolean));
+  const labels = known.size ? known : new Set(members.map(a => a.accountDisplay?.bank ||
+    (a.importedBadge?.type === "bank" ? a.importedBadge.label : undefined)).filter(Boolean));
+  if (labels.size === 1) return [...labels][0];
+});
 const rawBank = computed(() => (bankType.value ? displayFields.bank : undefined) ||
-  (editAccount && props.seed.importedBadge?.type === "bank" ? props.seed.importedBadge.label : ""));
+  groupIssuer.value || (editAccount && props.seed.importedBadge?.type === "bank" ? props.seed.importedBadge.label : "") ||
+  (editAccount && issuerLogos.find(logo => logo.id === props.seed.presentationLogo)?.label));
 const accountBadge = computed(() => ({
   ...(editAccount ? props.seed : {}), kind: f.kind, subtype: subtype.value,
   accountDisplay: { ...displayFields, bank: bankType.value ? displayFields.bank : undefined },
@@ -189,8 +208,8 @@ const liabilityIcon = computed(() => ["借出", "借入"].includes(f.kind));
 const loanKind = computed(() => liabilityIcon.value && !scheduleProfile.value);
 const canSelectForPosting = computed(() => debit.value || !!scheduleProfile.value);
 // Wide asset lists and personal loan pages also use the form to hide/show an account.
-const showVisibility = computed(() => createAccount ? !debit.value : !phone.value || loanKind.value);
-const assigned = computed(() => { const prefs = preferences(f.book); return prefs.enabled && prefs.assignBook; });
+const showVisibility = computed(() => !editGroup && (createAccount ? !debit.value : !phone.value || loanKind.value));
+const assigned = computed(() => { const prefs = preferences(f.book); return !editGroup && prefs.enabled && prefs.assignBook; });
 const openingDebt = ref("");
 const amountLabel = computed(() => scheduleProfile.value ? "当前欠款" :
   createAccount && loanKind.value ? f.kind + "金额" : "账户余额");
@@ -213,8 +232,8 @@ function balanceText(minor: number) {
   return (minor < 0 ? "-" : "") + digits.slice(0, -2) +
     (fractionDigits(f.currency) || minor % 100 ? "." + digits.slice(-2) : "");
 }
-const balanceBasis = ref(editAccount ? currentBalance() : undefined);
-const loanPlan = editAccount ? assetLoanView(props.seed, f.book)?.plan : undefined;
+const balanceBasis = ref(editAccount && !editGroup ? currentBalance() : undefined);
+const loanPlan = editAccount && scheduleProfile.value === "loan" ? assetLoanView(props.seed, f.book)?.plan : undefined;
 const boundStage = loanPlan?.version === 2 ? loanPlan : undefined;
 const stageKeys = ["loanPrincipal", "loanRate", "repaymentMethod", "loanTotalPeriods", "firstRepaymentDate"] as const;
 const savedStage = displayFields.loanStageTerms;
@@ -224,6 +243,7 @@ const originalStage: Row = !boundStage ? {} : savedStage?.stageKey === boundStag
     loanTotalPeriods:boundStage.totalPeriods, firstRepaymentDate:boundStage.stage.firstRepaymentDate};
 const stageTerms = reactive<Row>({...originalStage});
 const stageEdited = () => !!boundStage && stageKeys.some(key => originalStage[key] !== stageTerms[key]);
+
 const canAdjust = computed(() => !archived.value && !props.seed.placeholder &&
   !!balanceBasis.value && Number.isSafeInteger(balanceBasis.value.balance));
 const targetBalance = ref<{amount: string; time: string}>();
@@ -236,7 +256,11 @@ const amountValue = computed(() => {
   const amount = targetBalance.value?.amount ?? (canAdjust.value ? balanceText(balanceBasis.value!.balance) : "");
   return scheduleProfile.value ? invertAmount(amount) : amount;
 });
-const originalLimit = computed(() => editAccount && Number.isSafeInteger(props.seed.limit) ? balanceText(props.seed.limit) : "");
+const originalLimit = computed(() => {
+  const value = groupConfig ? (groupConfig.limitCny == null ? null : Number(groupConfig.limitCny))
+    : props.seed.limit ?? props.seed.readCreditLimit;
+  return editAccount && Number.isSafeInteger(value) ? balanceText(value as number) : "";
+});
 const limitDraft = ref<string>();
 const creditAmount = computed(() => scheduleProfile.value === "loan" ? (boundStage ? stageTerms : displayFields).loanPrincipal ?? "" : limitDraft.value ?? originalLimit.value);
 function confirmAmount(value: string) {
@@ -454,15 +478,15 @@ function accountDisplayPayload() {
   if (liabilityIcon.value) keys.push("icon");
   if (bankType.value) keys.push("bank");
   if (canSelectForPosting.value) keys.push("selectable");
-  if (scheduleProfile.value) keys.push("repaymentReminder", "reminderTime");
-  if (scheduleProfile.value === "revolving") keys.push("statementMode", "statementDay", "repaymentMode",
-    "repaymentDay", "repaymentOffsetDays", "statementIncludesDay");
+  if (scheduleProfile.value) keys.push("repaymentReminder", "repaymentReminderMode", "reminderTime");
+  if (scheduleProfile.value === "revolving" && (!editAccount || fieldsChanged(scheduleKeys))) keys.push(...scheduleKeys);
   if (scheduleProfile.value === "loan") {
     if (!boundStage) keys.push(...stageKeys, "loanTerm", "loanPaidPeriods");
     else if (stageEdited()) fields.loanStageTerms = {stageKey:boundStage.stage.stageKey,
       ...Object.fromEntries(stageKeys.filter(key => stageTerms[key] != null && stageTerms[key] !== "")
         .map(key => [key, stageTerms[key]]))};
   }
+
   for (const key of keys) {
     if (displayFields[key] != null && displayFields[key] !== "") fields[key] = displayFields[key];
     else delete fields[key];
@@ -478,9 +502,9 @@ function accountEditData() {
   }
   if (assigned.value && f.assetBook !== (props.seed.assetBook ?? null)) data.assetBook = f.assetBook;
   if (showVisibility.value && !archived.value && f.visible !== (props.seed.visible !== false)) data.visible = f.visible;
-  const original = props.seed.accountDisplay ?? {version: 1};
   // Keep untouched versioned presentation data out of a name/notes-only write.
-  if (stageEdited() || Object.keys(displayFields).some(key => displayFields[key] !== original[key])) data.accountDisplay = accountDisplayPayload();
+  if (stageEdited() || fieldsChanged([...new Set([...Object.keys(initialDisplay), ...Object.keys(displayFields)])]))
+    data.accountDisplay = accountDisplayPayload();
   if (scheduleProfile.value === "revolving" && limitDraft.value !== undefined &&
       (Boolean(limitDraft.value) !== Boolean(originalLimit.value) || Number(limitDraft.value) !== Number(originalLimit.value)))
     data.limit = limitDraft.value || null;
@@ -491,6 +515,21 @@ function accountEditData() {
       expectedBalance: basis.balance, date: basis.date, throughToday: basis.throughToday};
   }
   return data;
+}
+function groupEditData(): Row | undefined {
+  if (!groupConfig || groupConfig.book !== book.value) throw Error("整卡配置已改变，请重新打开账户");
+  const changes: Row = {};
+  if (f.name.trim() !== groupConfig.name) changes.name = f.name.trim();
+  if (f.note !== groupConfig.note) changes.note = f.note;
+  if (f.included !== groupConfig.included) changes.included = f.included;
+  if (limitDraft.value !== undefined && limitDraft.value !== originalLimit.value) changes.limitCny = limitDraft.value || null;
+  if (fieldsChanged(scheduleKeys)) changes.schedule = Object.fromEntries(scheduleKeys.filter(k => displayFields[k] != null)
+    .map(k => [k, displayFields[k]]));
+  if (fieldsChanged(["repaymentReminderMode"])) changes.repaymentReminderMode = displayFields.repaymentReminderMode;
+  if (fieldsChanged(["reminderTime"])) changes.reminderTime = displayFields.reminderTime || null;
+  if (!Object.keys(changes).length) return;
+  return {...changes, owner:props.owner, book:groupConfig.book, members:groupConfig.members,
+    surface:props.seed.groupSurface, revision:groupConfig.revision, editVersion:1};
 }
 async function submit() {
   if (saving.value || choosing.value || activeSheet.value || fieldDialog.value?.open) return;
@@ -509,7 +548,8 @@ async function submit() {
       return;
     }
     if (accountEditor && !f.name.trim()) throw Error("请填写名称");
-    const data = editAccount ? accountEditData() : { ...f, owner:props.owner } as Row;
+    const data = editGroup ? groupEditData() : editAccount ? accountEditData() : { ...f, owner:props.owner } as Row;
+    if (!data) { emit("close"); return; }
     if (createAccount) {
       data.subtype = subtype.value;
       if (creditCreate.value) data.amount = invertAmount(openingDebt.value || "0");
@@ -528,6 +568,7 @@ async function submit() {
       delete data.categoryPath;
     }
     await write(action, data, key.value);
+    if (editGroup) emit("creditGroupSaved");
     accountSaved = accountEditor;
     emit("close");
   } catch (e) {
@@ -637,17 +678,18 @@ async function submit() {
               <div class="account-form-identity">
                 <button v-if="canChangeBank && !archivedAsset" ref="bankButton" type="button" @click="changeBank">
                   <AccountBadge :account="accountBadge"/><span>{{ rawBank || '选择机构' }}</span>
+                  <span v-if="creditBank && editAccount" class="tail arrow" aria-label="账户类型">信用卡</span>
                 </button>
                 <span v-else-if="bankType || rawBank" class="account-form-badge" title="机构已锁定">
-                  <AccountBadge :account="accountBadge"/><span>{{ rawBank || '未设置机构' }}</span>
+                  <AccountBadge :account="accountBadge" :members="seed.groupMembers"/><span>{{ rawBank || '未设置机构' }}</span>
                 </span>
                 <button v-if="createAccount && !fixedLoanKind" type="button" @click="changingType = choosing = true">
                   <AccountBadge v-if="!bankType" :account="accountBadge"/>
                   <span :class="bankType ? 'tail arrow' : 'preset-name'">{{ subtype }}</span>
                 </button>
-                <span v-else class="locked-tail" aria-label="账户类型" title="账户类型已锁定">
-                  <AccountBadge v-if="!bankType && !rawBank" :account="accountBadge"/>
-                  <span>{{ editAccount ? accountType(seed) : subtype }}</span>
+                <span v-else-if="!(creditBank && canChangeBank && !archivedAsset)" class="locked-tail" aria-label="账户类型" title="账户类型已锁定">
+                  <AccountBadge v-if="!bankType && !rawBank" :account="accountBadge" :members="seed.groupMembers"/>
+                  <span>{{ seed.groupType ?? (creditBank ? '信用卡' : editAccount ? accountType(seed) : subtype) }}</span>
                   <small v-if="editAccount" class="field-lock"><Icon name="lock" :size="13"/><span>已锁定</span></small>
                 </span>
               </div>
@@ -658,17 +700,20 @@ async function submit() {
             <CreditAccountFields v-if="scheduleProfile && !archivedAsset" :profile="scheduleProfile" :fields="displayFields" :amount="creditAmount"
               :loan-terms="boundStage ? stageTerms : undefined" :verified-paid="boundStage?.paidPeriods"
               @amount="openField('limit', $event)">
-              <template #balance><AccountBalanceField :label="amountLabel" :value="amountValue" :archived="!!archived"
-                :blocked="editAccount && !canAdjust" @open="openField('amount', $event)" /></template>
+              <template #balance>
+                <div v-if="editGroup" aria-label="当前欠款" title="整卡欠款来自原币流水，配置不会调整余额">当前欠款<span class="tail">{{ seed.groupDebt }}</span></div>
+                <AccountBalanceField v-else :label="amountLabel" :value="amountValue" :archived="!!archived"
+                  :blocked="editAccount && !canAdjust" @open="openField('amount', $event)" />
+              </template>
             </CreditAccountFields>
             <section>
               <AccountBalanceField v-if="!scheduleProfile || archivedAsset" :label="amountLabel" :value="amountValue" :archived="!!archived"
                 :blocked="editAccount && !canAdjust" @open="openField('amount', $event)" />
               <button v-if="createAccount" type="button" @click="openField('currency', $event)">账户币种<span class="tail arrow">{{ describe(f.currency).name }} ({{ f.currency }})</span></button>
-              <div v-else aria-label="账户币种" title="账户币种已锁定">账户币种<span class="tail">{{ describe(f.currency).name }} ({{ f.currency }})<small class="field-lock"><Icon name="lock" :size="13"/><span>已锁定</span></small></span></div>
-              <label>计入总资产<input type="checkbox" role="switch" :disabled="archivedAsset" v-model="f.included"></label>
+              <div v-else :aria-label="editGroup ? '账单币种' : '账户币种'" :title="editGroup ? '统一人民币账单，流水保留原币' : '账户币种已锁定'">{{ editGroup ? '账单币种' : '账户币种' }}<span class="tail">{{ describe(f.currency).name }} ({{ f.currency }})<small class="field-lock"><Icon name="lock" :size="13"/><span>已锁定</span></small></span></div>
+              <label>计入总资产<input type="checkbox" :role="editGroup ? undefined : 'switch'" :disabled="archivedAsset" :indeterminate="editGroup && f.included === null" v-model="f.included"></label>
             </section>
-            <section v-if="canSelectForPosting"><label>记账时可被选择<input type="checkbox" role="switch" aria-label="记账时可被选择" :disabled="archived"
+            <section v-if="canSelectForPosting && !editGroup"><label>记账时可被选择<input type="checkbox" role="switch" aria-label="记账时可被选择" :disabled="archived"
               :checked="!archived && displayFields.selectable !== false"
               @change="displayFields.selectable = ($event.target as HTMLInputElement).checked ? undefined : false"></label></section>
             <!-- Opening/current debt is distinct from loan principal. Keep both editable. -->
@@ -676,7 +721,7 @@ async function submit() {
               <AccountBalanceField :label="amountLabel" :value="amountValue" :archived="!!archived"
                 :blocked="editAccount && !canAdjust" @open="openField('amount', $event)" />
             </section>
-            <section v-if="!archivedAsset && (assigned || liabilityIcon || showVisibility || createAccount && !debit)">
+            <section v-if="!editGroup && !archivedAsset && (assigned || liabilityIcon || showVisibility || createAccount && !debit)">
               <label v-if="liabilityIcon">图标<select v-model="displayFields.icon" aria-label="图标">
                 <option :value="undefined">默认</option><option v-for="(label,key) in loanIcons" :key="key" :value="key">{{ label }}</option>
               </select></label>

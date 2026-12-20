@@ -49,7 +49,8 @@ const creditGroup = computed(() => combinedCredit.value && props.asOf ? assetCre
 const label = computed(() => archived.value ? "" : assetRowExclusion(props.members));
 const exclusionId = `${useId()}-asset-exclusion`;
 const description = computed(() => label.value ? exclusionId : undefined);
-const detailLabel = computed(() => `${first.value.name}${grouped.value && !combinedCredit.value ? ' 账户组' : ''}详情`);
+const accountName = computed(() => creditGroup.value?.quota?.name ?? first.value.name);
+const detailLabel = computed(() => `${accountName.value}${grouped.value && !combinedCredit.value ? ' 账户组' : ''}详情`);
 const presentations = computed(() => {
   const asOf = props.asOf;
   return new Map(!archived.value && !combinedCredit.value && asOf ? props.members.map(member => [member.id, assetRowSchedule(member, asOf, props.credit?.[member.id])]) : []);
@@ -58,7 +59,7 @@ const firstPresentation = computed(() => presentations.value.get(first.value.id)
 const creditType = computed(() => archived.value ? undefined : accountCreditRowType(first.value));
 const typeLabel = computed(() => creditType.value ? `[${creditType.value}]` : props.typeFor(first.value));
 const rowName = computed(() => creditType.value === "信用卡"
-  ? first.value.name.replace(/^贷记卡\s*(\d{4})$/u, "贷记卡\u00a0$1") : first.value.name);
+  ? String(accountName.value).replace(/^贷记卡\s*(\d{4})$/u, "贷记卡\u00a0$1") : accountName.value);
 const scheduleFor = (member: Row) => {
   const presentation = presentations.value.get(member.id);
   return presentation?.hint || (presentation?.settled ? "已结清" : "");
@@ -98,16 +99,16 @@ const describeMember = (member: Row) => member.included === false ? description.
       :aria-expanded="wide || archived ? undefined : opened"
       :aria-haspopup="!wide && combinedCredit ? 'dialog' : undefined"
       :aria-keyshortcuts="wide || archived ? undefined : 'ArrowLeft ArrowRight Escape'"
-      :title="wide || archived ? undefined : layout === 'hidden' ? '左滑或按左方向键显示操作' : first.name"
+      :title="wide || archived ? undefined : layout === 'hidden' ? '左滑或按左方向键显示操作' : accountName"
       @click="!wide && !archived && openFrom($event)">
       <AccountBadge :account="first" :members="grouped ? members : undefined" :credit-row-type="creditType" />
       <component :is="wide ? 'div' : 'span'" class="asset-row-identity">
         <span class="asset-list-title">
-          <button v-if="wide" ref="wideName" type="button" class="account-name asset-list-name" :title="first.name"
+          <button v-if="wide" ref="wideName" type="button" class="account-name asset-list-name" :title="accountName"
             :aria-label="detailLabel" :aria-pressed="grouped ? undefined : pressed" :aria-describedby="description"
             :aria-description="rowHintTitle" :aria-haspopup="combinedCredit ? 'dialog' : undefined" @click="openFrom">{{ rowName }}</button>
           <strong v-else class="asset-list-name" :class="layout === 'phone' ? 'asset-row-name' : layout === 'hidden' ? 'hidden-asset-name' : undefined"
-            :title="first.name">{{ rowName }}</strong>
+            :title="accountName">{{ rowName }}</strong>
           <span v-if="label" :id="exclusionId" class="asset-row-excluded" title="不计入总资产">{{ label }}</span>
         </span>
         <span v-if="!wide || creditType || (currencyPrompt && grouped)" class="asset-row-meta">

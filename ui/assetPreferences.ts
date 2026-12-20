@@ -98,6 +98,16 @@ export function assetCreditGroup(members: readonly Row[], asOf: string, credit?:
   const group = native.every(Boolean) ? credit?.[ids[0]]?.assetDisplay?.groupQuota : undefined;
   const quota = Array.isArray(group?.members) && group.members.length === ids.length &&
     ids.every((id, i) => id === group.members[i]) ? group : undefined;
+  if (quota?.schedule) {
+    const fields = quota.schedule;
+    const dates = nextCreditDates(fields, asOf, "revolving");
+    const statement = dates.statement ?? Infinity, repayment = dates.repayment ?? Infinity;
+    const nearest = Math.min(statement, repayment);
+    const label = statement === repayment ? "出账／还款" : nearest === statement ? "出账" : "还款";
+    const schedule = Number.isFinite(nearest) ? {fields, hint:relativeDay(nearest) + label,
+      title:"整卡约定账期，仅作日历参考；应还以账户详情为准"} : undefined;
+    return {key:assetCreditGroupKey(members), ids, quota, schedule};
+  }
   const facts = members.map((a, i) => {
     const row = native[i], source = row?.schedule ?? a.accountDisplay ?? {};
     const fields = Object.fromEntries(["statementMode", "statementDay", "statementIncludesDay", "repaymentMode", "repaymentDay", "repaymentOffsetDays"]

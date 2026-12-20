@@ -19,7 +19,7 @@ from django.core.management import CommandError, call_command
 from django.test import RequestFactory
 from ledger.attachments import backup, restore
 from ledger.models import Ledger
-from ledger.service import apply, initial
+from ledger.service import apply, initial, snapshot
 
 ACTION = "legacy-credit-display-v1"
 
@@ -41,6 +41,13 @@ def fixture(ledger, entry):
     state["historicalInstallments"] = dict(book=1, cards=[dict(key="source-plan", links=[])])
     state["accountPresentationGroups"] = [[4, 3]]
     state["settings"]["rates"] = {"USD/CNY": {"2026-12-01": "7.125"}}
+    if entry["payload"].get("configFixture"):
+        state["installments"] = []
+        state["accounts"][0].update(visible=True, limit=12345)
+        state["accounts"][1].update(visible=True, name="Standalone", limit=65432)
+        state["accounts"].append(dict(id=8, name="Imported", kind="借入", subtype="贷记卡", visible=True,
+                                      currency="HKD", balance=0, included=False, note="distinct legacy note"))
+        state["accountPresentationGroups"][0].append(8)
     ledger.state = state
     ledger.save(update_fields=["state"])
     ledger.command_set.create(action=entry["action"], key=entry["key"], payload=entry["payload"], result={})
@@ -113,6 +120,54 @@ class CreditDisplay(TestCase):
         self.ledger.state = state
         self.ledger.save(update_fields=["state"])
         self.assertEqual(self.credit(day)["assetDisplay"]["statements"][day]["remaining"], 100)
+
+    def test_group_configuration_is_one_replayable_cny_record(self):
+        baseline = self.ledger.command_set.get(key="fixture-baseline")
+        baseline.delete()
+        fixture(self.ledger, dict(action="fixture-baseline", key="fixture-baseline", payload={"configFixture": True}))
+        state = self.ledger.state
+        params = dict(owner=self.user.pk, book=1, members=[3, 8], surface="visible")
+        data = dict(**params, editVersion=1, revision=0, name="Unified card", note="Whole card note",
+                    limitCny="451.23", schedule=dict(statementDay=24, statementIncludesDay=False,
+                    repaymentMode="afterStatement", repaymentOffsetDays=18), repaymentReminderMode="sevenAndDue", reminderTime="08:00")
+
+        def save(payload, key):
+            return self.api("write", dict(action="editCreditGroup", data=payload, key=key))
+
+        for invalid in (dict(owner=self.user.pk + 1), dict(members=[3, 4, 8]), dict(surface="hidden"),
+                        dict(balanceAdjustment={}), dict(limitCny="1.234"), dict(repaymentReminderMode="nope"),
+                        dict(name=" "), dict(schedule=dict(repaymentMode="afterStatement", repaymentOffsetDays=5))):
+            self.assertEqual(save(data | invalid, "bad")[0], 400, invalid)
+        status, saved = save(data, "configured")
+        self.assertEqual(status, 200, saved)
+        self.assertEqual(save(data, "configured"), (200, saved))
+        self.assertEqual(save(data, "stale")[0], 400)
+        self.assertEqual(saved["revision"], 1)
+        read = dict(**params, asOf="2027-01-24")
+        status, detail = self.api("creditGroup", read)
+        self.assertEqual(status, 200, detail)
+        self.assertEqual(detail["configuration"], {k: v for k, v in data.items()
+                         if k not in {"owner", "surface", "editVersion"}} |
+                         dict(currency="CNY", revision=1, limitCny="45123", included=None))
+        self.assertEqual(detail["billingCycle"], dict(statementDate="2027-02-24", repaymentDate="2027-03-14",
+                                                       start="2027-01-24", end="2027-02-23"))
+        self.assertEqual(self.credit("2027-01-24")["assetDisplay"]["groupQuota"]["availableCny"], "30873")
+        changed = snapshot(self.user)
+        self.assertEqual(changed["events"], state["events"])
+        self.assertEqual(changed["accounts"][1], state["accounts"][1])
+        self.assertEqual([(a["currency"], a.get("limit"), a["included"], a.get("note")) for a in changed["accounts"]],
+                         [("USD", 12345, True, None), ("CNY", 65432, True, None), ("USD", None, True, None),
+                          ("HKD", None, False, "distinct legacy note")])
+        for revision, mode in ((1, "threeAndDue"), (2, "off")):
+            status, saved = save(dict(**params, editVersion=1, revision=revision, repaymentReminderMode=mode), f"mode-{mode}")
+            self.assertEqual(status, 200, saved)
+            self.assertEqual(saved["revision"], revision + 1)
+            config = self.api("creditGroup", read)[1]["configuration"]
+            self.assertEqual((config["repaymentReminderMode"], config["reminderTime"], config["limitCny"]), (mode, "08:00", "45123"))
+        target = get_user_model().objects.create(username="credit-config-restore")
+        restore(target, json.loads(json.dumps(backup(self.user))))
+        self.assertEqual(snapshot(target), snapshot(self.user))
+        self.assertEqual(self.api("creditGroup", read | {"owner": target.pk}, owner=target)[1]["configuration"], config)
 
     def test_group_uses_one_calendar_and_dated_rates_or_actual_settlement(self):
         state = self.ledger.state
