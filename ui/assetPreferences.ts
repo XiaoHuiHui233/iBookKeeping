@@ -1,6 +1,6 @@
 import { computed } from "vue";
 import { accountClassification, accountGroups, creditProfile, creditRowType, isPersonalLoanType } from "./accountTemplates";
-import { calendarDaysBetween, monthlyDayCountdown, nextCreditDates } from "./creditSchedule";
+import { calendarDaysBetween, creditScheduleLabels, monthlyDayCountdown, nextCreditDates } from "./creditSchedule";
 import { iconForAccount } from "./iconTokens";
 import { book, s, type Row } from "./store";
 import { loanCalendarDay, loanView, nativeMortgageTotal } from "./loanPlan";
@@ -82,6 +82,40 @@ export function currentCreditRow(account: Row, asOf: string, summary?: Row) {
   const row = summary?.assetDisplay;
   if (!row || row.asOf !== asOf || row.book !== book.value || row.currency !== account.currency) return;
   return row;
+}
+export function isMultiCurrencyCreditGroup(members: readonly Row[]) {
+  return new Set(members.map(a => a.currency)).size > 1 && members.every(a => accountCreditProfile(a) === "revolving");
+}
+export function assetCreditGroupKey(members: readonly Row[]) {
+  return `${book.value}/${members.map(a => a.id).sort((a, b) => a - b).join(',')}`;
+}
+// Accept only the final presentation row, not a raw imported group or a
+// caller-selected subset. Both the asset row and its overview use this data.
+export function assetCreditGroup(members: readonly Row[], asOf: string, credit?: Row) {
+  const ids: number[] = members.map(a => a.id).sort((a, b) => a - b);
+  const native = members.map(a => currentCreditRow(a, asOf, credit?.[a.id]));
+  const group = native.every(Boolean) ? credit?.[ids[0]]?.assetDisplay?.groupQuota : undefined;
+  const quota = Array.isArray(group?.members) && group.members.length === ids.length &&
+    ids.every((id, i) => id === group.members[i]) ? group : undefined;
+  const facts = members.map((a, i) => {
+    const row = native[i], source = row?.schedule ?? a.accountDisplay ?? {};
+    const fields = Object.fromEntries(["statementMode", "statementDay", "statementIncludesDay", "repaymentMode", "repaymentDay", "repaymentOffsetDays"]
+      .filter(field => source[field] !== undefined).map(field => [field, source[field]]));
+    const p = assetRowSchedule(a, asOf, credit?.[a.id]);
+    return {fields, hint:p.hint, title:p.title, due:row?.due, settledCycle:row?.settledCycle === true,
+      key:JSON.stringify([creditScheduleLabels(fields), fields.statementIncludesDay !== false,
+        row?.due ?? null, row?.settledCycle === true, p.hint, p.title])};
+  });
+  const schedule = facts[0]?.hint && facts.every(fact => fact.key === facts[0].key) ? facts[0] : undefined;
+  return {key:assetCreditGroupKey(members), ids, quota, schedule};
+}
+export function assetGroupQuotaAmounts(quota: Row | undefined, asOf: string, money?: (cents: bigint) => string) {
+  if (money && typeof quota?.availableCny === "string" && /^-?\d+$/.test(quota.availableCny)) {
+    return {availableText:money(BigInt(quota.availableCny)), availableObserved:quota.observed === true,
+      availableTitle:quota.observed ? `${asOf} 的整卡核对值，非银行实时额度` : "按账本已核实的授信、余额及占额折合人民币"};
+  }
+  if (quota?.missingRate) return {availableText:"缺少汇率"};
+  return {availableText:"待核对", availableTitle:"未取得适用于全部币种的已核实额度资料"};
 }
 // The monthly loan calendar is separate from the actual due dates in loanPlan.
 export function assetRowSchedule(account: Row, asOf: string, summary?: Row) {

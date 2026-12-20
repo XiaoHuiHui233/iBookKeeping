@@ -616,7 +616,9 @@ test('credit header and phone, hidden and wide rows display remaining loan princ
     await v.settle();
     assert.match(text(header()), /信用账户\s*\(2\).*欠款: ¥180(?:\.00)?$/);
     assert.match(text(row('在贷合成甲')), /-¥100(?:\.00)?总贷款: ¥175(?:\.00)?/);
-    assert.match(text(row('合成双币')), /-¥80(?:\.00)?.*-\$10(?:\.00)?/);
+    const merged = row('合成双币');
+    assert.match(text(merged), /-¥80(?:\.00)?可用额度: 待核对$/);
+    assert.doesNotMatch(text(merged), /-\$|USD|CNY/);
     await v.open();
     const hiddenHeader = classes('asset-group-toggle', v.inside()).find(el => /^信用账户/.test(text(el)));
     assert.match(text(hiddenHeader), /信用账户\s*\(2\).*欠款: ¥100(?:\.00)?$/);
@@ -627,6 +629,7 @@ test('credit header and phone, hidden and wide rows display remaining loan princ
     await v.settle();
     assert.match(text(row('在贷合成甲')), /-¥100(?:\.00)?总贷款: ¥175(?:\.00)?/);
     assert.match(text(header()), /欠款: ¥180(?:\.00)?$/);
+    assert.match(text(row('合成双币')), /-¥80(?:\.00)?可用额度: 待核对$/);
     assert.equal(v.writes.length, 0);
   } finally { v.app.unmount(); phone.value = true; }
 });

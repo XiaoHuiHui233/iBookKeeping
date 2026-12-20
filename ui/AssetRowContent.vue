@@ -1,7 +1,9 @@
 <script setup lang="ts">
 import { computed, ref, useId } from "vue";
 import AccountBadge from "./AccountBadge.vue";
-import { accountCreditRowType, assetRowExclusion, assetRowSchedule, currentCreditRow } from "./assetPreferences";
+import AssetRowAmounts from "./AssetRowAmounts.vue";
+import { accountCreditRowType, assetCreditGroup, assetGroupQuotaAmounts, assetRowExclusion, assetRowSchedule,
+  currentCreditRow, isMultiCurrencyCreditGroup } from "./assetPreferences";
 import type { Row } from "./store";
 
 const props = defineProps<{
@@ -13,12 +15,18 @@ const props = defineProps<{
   pressed?: boolean;
   currencyPrompt?: boolean;
   credit?: Row;
+  balance?: (members: Row[]) => string;
+  money?: (amount: number, currency: string) => string;
+  cnyMoney?: (cents: bigint) => string;
+  masked?: boolean;
 }>();
-const emit = defineEmits<{open: [trigger: EventTarget | null]}>();
+const emit = defineEmits<{open: [trigger: EventTarget | null]; openGroup: [members: Row[], trigger: EventTarget | null]}>();
 const heading = ref<HTMLElement>();
 const wideName = ref<HTMLElement>();
 function openFrom(event?: MouseEvent) {
-  emit("open", wideName.value ?? heading.value ?? event?.currentTarget ?? null);
+  const trigger = wideName.value ?? heading.value ?? event?.currentTarget ?? null;
+  if (combinedCredit.value) emit("openGroup", props.members, trigger);
+  else emit("open", trigger);
 }
 function openRowBackground(event: MouseEvent) {
   if (archived.value) {
@@ -33,13 +41,15 @@ const first = computed(() => props.members[0]);
 const grouped = computed(() => props.members.length > 1);
 const wide = computed(() => props.layout === "wide");
 const archived = computed(() => props.layout === "archive");
+const combinedCredit = computed(() => !archived.value && isMultiCurrencyCreditGroup(props.members));
+const creditGroup = computed(() => combinedCredit.value && props.asOf ? assetCreditGroup(props.members, props.asOf, props.credit) : undefined);
 const label = computed(() => archived.value ? "" : assetRowExclusion(props.members));
 const exclusionId = `${useId()}-asset-exclusion`;
 const description = computed(() => label.value ? exclusionId : undefined);
-const detailLabel = computed(() => `${first.value.name}${grouped.value ? ' 账户组' : ''}详情`);
+const detailLabel = computed(() => `${first.value.name}${grouped.value && !combinedCredit.value ? ' 账户组' : ''}详情`);
 const presentations = computed(() => {
   const asOf = props.asOf;
-  return new Map(!archived.value && asOf ? props.members.map(member => [member.id, assetRowSchedule(member, asOf, props.credit?.[member.id])]) : []);
+  return new Map(!archived.value && !combinedCredit.value && asOf ? props.members.map(member => [member.id, assetRowSchedule(member, asOf, props.credit?.[member.id])]) : []);
 });
 const firstPresentation = computed(() => presentations.value.get(first.value.id));
 const creditType = computed(() => archived.value ? undefined : accountCreditRowType(first.value));
@@ -64,9 +74,9 @@ const hasSecondary = (member: Row) => {
   const amounts = amountsFor(member);
   return amounts.loan || amounts.available != null;
 };
-// A multi-currency row has no single member's schedule. When a surface shows
-// currency-specific hints, they stay with that currency's control.
-const rowHint = computed(() => grouped.value ? "" : firstPresentation.value?.hint);
+const combinedAmounts = computed(() => props.masked ? {} : assetGroupQuotaAmounts(creditGroup.value?.quota, props.asOf ?? "", props.cnyMoney));
+const rowHint = computed(() => grouped.value ? creditGroup.value?.schedule?.hint : firstPresentation.value?.hint);
+const rowHintTitle = computed(() => grouped.value ? creditGroup.value?.schedule?.title : scheduleTitle(first.value));
 const rowSettled = computed(() => !grouped.value && firstPresentation.value?.settled);
 const describeMember = (member: Row) => member.included === false ? description.value : undefined;
 </script>
@@ -80,8 +90,10 @@ const describeMember = (member: Row) => member.included === false ? description.
       class="asset-row-heading" :class="wide || archived ? undefined : layout === 'hidden' ? 'hidden-asset-open' : 'account-name'"
       :type="wide || archived ? undefined : 'button'" :data-asset-detail="wide || archived ? undefined : ''"
       :aria-label="wide || archived ? undefined : detailLabel" :aria-describedby="wide || archived ? undefined : description"
-      :aria-description="wide || archived || grouped ? undefined : scheduleTitle(first)"
-      :aria-expanded="wide || archived ? undefined : opened" :aria-keyshortcuts="wide || archived ? undefined : 'ArrowLeft ArrowRight Escape'"
+      :aria-description="wide || archived ? undefined : rowHintTitle"
+      :aria-expanded="wide || archived ? undefined : opened"
+      :aria-haspopup="!wide && combinedCredit ? 'dialog' : undefined"
+      :aria-keyshortcuts="wide || archived ? undefined : 'ArrowLeft ArrowRight Escape'"
       :title="wide || archived ? undefined : layout === 'hidden' ? '左滑或按左方向键显示操作' : first.name"
       @click="!wide && !archived && openFrom($event)">
       <AccountBadge :account="first" :members="grouped ? members : undefined" :credit-row-type="creditType" />
@@ -89,21 +101,25 @@ const describeMember = (member: Row) => member.included === false ? description.
         <span class="asset-list-title">
           <button v-if="wide" ref="wideName" type="button" class="account-name asset-list-name" :title="first.name"
             :aria-label="detailLabel" :aria-pressed="grouped ? undefined : pressed" :aria-describedby="description"
-            :aria-description="grouped ? undefined : scheduleTitle(first)" @click="openFrom">{{ rowName }}</button>
+            :aria-description="rowHintTitle" :aria-haspopup="combinedCredit ? 'dialog' : undefined" @click="openFrom">{{ rowName }}</button>
           <strong v-else class="asset-list-name" :class="layout === 'phone' ? 'asset-row-name' : layout === 'hidden' ? 'hidden-asset-name' : undefined"
             :title="first.name">{{ rowName }}</strong>
           <span v-if="label" :id="exclusionId" class="asset-row-excluded" title="不计入总资产">{{ label }}</span>
         </span>
         <span v-if="!wide || creditType || (currencyPrompt && grouped)" class="asset-row-meta">
           <span v-if="!wide || creditType" class="asset-row-type">{{ typeLabel }}</span>
-          <small v-if="currencyPrompt && grouped" role="status">请选择账户币种</small>
-          <span v-if="rowHint" class="asset-row-hint" :title="scheduleTitle(first)">{{ rowHint }}</span>
+          <small v-if="currencyPrompt && grouped && !combinedCredit" role="status">请选择账户币种</small>
+          <span v-if="rowHint" class="asset-row-hint" :title="rowHintTitle">{{ rowHint }}</span>
           <small v-if="rowSettled" class="asset-loan-reference">已结清</small>
         </span>
-        <slot v-if="!archived" name="under-name" :describe-member="describeMember" />
+        <slot v-if="!archived && !combinedCredit" name="under-name" :describe-member="describeMember" />
       </component>
     </component>
-    <slot name="figures" :describe-member="describeMember" :schedule-for="scheduleFor" :schedule-title="scheduleTitle"
+    <div v-if="combinedCredit" class="asset-row-combined">
+      <AssetRowAmounts v-if="money && balance && (!masked || layout !== 'phone')" v-bind="combinedAmounts"
+        :balance="balance(members)" currency="CNY" :money="money" :masked="masked" />
+    </div>
+    <slot v-else name="figures" :describe-member="describeMember" :schedule-for="scheduleFor" :schedule-title="scheduleTitle"
       :amounts-for="amountsFor" :has-secondary="hasSecondary" :credit-row="!!creditType" />
   </component>
 </template>
@@ -129,6 +145,9 @@ const describeMember = (member: Row) => member.included === false ? description.
 .asset-row-content :deep(.asset-row-hint) { color: light-dark(#666872, #b6b6ba); white-space: nowrap; }
 .asset-loan-reference { font-size: inherit; white-space: nowrap; }
 .asset-row-heading:has(.asset-row-excluded) { min-width: min-content; }
+.asset-row-combined { display: grid; align-content: center; gap: 3px; min-width: 0; text-align: end; }
+.asset-row-phone .asset-row-combined { max-width: 60%; }
+.asset-row-hidden .asset-row-combined { max-width: min(43vw, 190px); }
 
 .asset-row-phone { --asset-identity-gap: 3px; --asset-meta-size: 11.5px; --asset-meta-leading: 16px; }
 .asset-row-phone .asset-row-excluded, .asset-row-hidden .asset-row-excluded {

@@ -170,13 +170,20 @@ globalThis.fetch = async (url, opts) => {
         sourceAccounts:[], destinationAccounts:[], original:100, expense:100, remaining:100}]};
       break;
     case "/api/v1/assetSummary":
-      result = { balances: {27:-80000, 28:-25000, 30:-30000, 31:400000, 32:-42300, 94:-123456}, net: 0, missing: [],
-        balancesCny:{3:"-120050",5:"0",6:"-6000",27:"-80000",28:"-175000",30:"-30000",31:"400000",32:null,94:"-110000"} };
+      result = { balances: {27:-80000, 28:-25000, 30:-30000, 31:400000, 32:-42300, 73:-5000,74:-10000,75:-1500,76:-890000,94:-123456}, net: 0, missing: [],
+        balancesCny:{3:"-120050",5:"0",6:"-6000",27:"-80000",28:"-175000",30:"-30000",31:"400000",32:null,73:"-35000",74:"-9000",75:"-13500",76:"-890000",94:"-110000"} };
       break;
-    case "/api/v1/credit":
-      result = {27: {available: 9876543}, 28: {available: 8765432}, 29:septemberCredit, 39:septemberCredit,
+    case "/api/v1/credit": {
+      const {asOf, book} = JSON.parse(opts.body);
+      const display = (currency, available, extra = {}) => ({currency, available, asOf, book, schedule:{repaymentDay:15}, ...extra});
+      result = {27: {available:9876543, assetDisplay:display('CNY', 9876543, {groupQuota:{members:[27,28], availableCny:'123456'}})},
+        28: {available:8765432, assetDisplay:display('USD', 8765432)}, 29:septemberCredit, 39:septemberCredit,
+        73: {assetDisplay:display('USD', null, {groupQuota:{members:[73,74,75], availableCny:'42000'}})},
+        74: {assetDisplay:display('HKD', null)}, 75: {assetDisplay:display('GBP', null)},
+        76: {assetDisplay:display('CNY', 810200, {schedule:{statementDay:24}})},
         94: {available: 8234, debt: 0, statement: 0}};
       break;
+    }
     case "/api/v1/fx-quotes":
       result = {};
       break;
@@ -1105,6 +1112,31 @@ function assertAssetTitle(row, name, label) {
   assert.ok(badges[0].props.id, "badge can describe the relevant control by ID");
   return badges[0].props.id;
 }
+const assetLines = (row, cls) => descendants(row).filter(el => el.props.class === cls);
+function assertCombinedCredit(row, expectedBalance = '-¥2,550.00000', expectedQuota = '¥1,234.56000') {
+  const [balance, ...otherBalances] = assetLines(row, "asset-row-balance");
+  const [quota, ...otherQuotas] = assetLines(row, "asset-row-secondary");
+  assert.equal(balance && contents(balance), expectedBalance);
+  assert.equal(quota && contents(quota), `可用额度: ${expectedQuota}`);
+  assert.equal(otherBalances.length + otherQuotas.length, 0, 'no native amounts on a combined credit row');
+  assert.ok(balance.parent === quota.parent, 'one amount stack contains the balance and quota');
+  assert.equal(assetLines(row, 'asset-row-hint').length, 1, 'one agreed billing hint');
+  return quota;
+}
+const isCreditOverview = el => el.type === 'dialog' && el.props['aria-label'] === '信用账户概览';
+function assertCreditOverview(key, name, amount, quota) {
+  const modal = find(isCreditOverview);
+  assert.equal(modal.open, true);
+  assert.ok(topLayer.at(-1) === modal);
+  assert.equal(modal.props['data-credit-group'], key);
+  assert.equal(contents(descendants(modal).find(el => el.type === 'h2')), name);
+  assert.match(contents(modal), /还款/);
+  assert.doesNotMatch(contents(modal), /币种详情|选择.*币种|余额调整/);
+  const [balance] = assetLines(modal, 'asset-row-balance');
+  assert.equal(contents(balance), amount);
+  assert.deepEqual(assetLines(modal, 'asset-row-secondary').map(contents), [`可用额度: ${quota}`]);
+  return descendants(modal).find(el => el.type === 'button' && contents(el) === '返回');
+}
 const isTransaction = el => el.type === "dialog" && el.props["aria-label"] === "流水详情";
 const isPosting = id => el => el.type === "button" && el.props["aria-haspopup"] === "dialog" && el.props["data-event-id"] === id;
 function assertPostingContext(posting, { route, note, labels = [] }) {
@@ -1517,6 +1549,44 @@ for (const [name, expected, rowAmount, exclusions] of [
   assert.doesNotMatch(contents(row), /可用额度|HK\$120\.00000/);
   s.accounts.splice(index, 1);
   s.mortgages = savedMortgages;
+  await settle();
+}
+{
+  const index = s.accounts.length, presentation = s.accountPresentationGroups;
+  const name = '宽屏合成外币卡', standalone = '更名后独立人民币卡';
+  const common = {...account, name, kind:'信贷', subtype:'信用卡', included:true};
+  s.accounts.push({...common, id:75, currency:'GBP'}, {...common, id:73, currency:'USD'},
+    {...common, id:74, currency:'HKD'}, {...common, id:76, currency:'CNY', name:standalone});
+  s.accountPresentationGroups = [[76,74,73,75]];
+  await settle();
+  const nameButton = find(e => e.props['aria-label'] === `${name}详情`);
+  const row = assetContentOf(nameButton);
+  assertAssetTitle(row, name);
+  const native = assetContentOf(find(e => e.props['aria-label'] === `${standalone}详情`));
+  assert.deepEqual(assetLines(native, 'asset-row-balance').map(contents), ['-¥8,900.00000']);
+  assert.deepEqual(assetLines(native, 'asset-row-secondary').map(contents), ['可用额度: ¥8,102.00000']);
+  assert.match(contents(native), /出账/);
+  const amount = '-¥575.00000', total = '¥420.00000';
+  assertCombinedCredit(row, amount, total);
+  assert.doesNotMatch(contents(row), /出账|8,900|8,102/);
+  const header = find(e => e.props.class === 'asset-group-toggle' && contents(e).includes('信用账户'));
+  assert.match(contents(header), /信用账户 \(2\)欠款: ¥9,475\.00000/);
+  const prev = mod.exports.currency.value;
+  mod.exports.currency.value = 'JPY';
+  await settle();
+  const quota = assertCombinedCredit(row, amount, total);
+  const before = writes.length;
+  await clickAssetTarget(quota);
+  const back = assertCreditOverview('8/73,74,75', name, amount, total);
+  assert.ok(document.activeElement === back);
+  back.props.onClick();
+  await settle();
+  assert.ok(document.activeElement === nameButton, 'wide overview restores the group heading');
+  assert.equal(writes.length, before);
+  assert.ok(!application.all().some(e => e.type === 'dialog' && e.props['aria-label'] === '余额调整'));
+  mod.exports.currency.value = prev;
+  s.accounts.splice(index, 4);
+  s.accountPresentationGroups = presentation;
   await settle();
 }
 const tab = (label) => (el) =>
@@ -2349,15 +2419,12 @@ const amountNodes = () => application.all().filter(e =>
   ["asset-group-total", "asset-row-balance"].includes(e.props.class));
 const originalAmounts = amountNodes().map(contents);
 assert.ok(originalAmounts.includes("JPY -1,200.00000"));
-const creditGroup = find(e => e.props["aria-label"] === "样例卡 4321 账户组详情");
+const creditGroup = find(e => e.props["aria-label"] === "样例卡 4321详情");
 const creditRow = assetContentOf(creditGroup);
 const creditBadge = assertAssetTitle(creditRow, "样例卡 4321", "CNY 不计入");
 assert.equal(creditGroup.props["aria-describedby"], creditBadge);
-assert.equal(find(e => e.props["aria-label"] === "样例卡 4321 CNY详情").props["aria-describedby"], creditBadge);
-assert.equal(find(e => e.props["aria-label"] === "样例卡 4321 USD详情").props["aria-describedby"], undefined);
-assert.match(contents(creditRow), /可用额度: \$87,654\.32000/);
-assert.equal(contents(descendants(find(e => e.props['aria-label'] === '样例卡 4321 USD详情'))
-  .find(e => e.props.class === 'asset-row-balance')), '-$250.00000');
+assertCombinedCredit(creditRow);
+assert.ok(!application.all().some(e => e.props['aria-label'] === '样例卡 4321 USD详情'));
 const eyeStrokeCount = () => eye.children.find(e => e.type === "svg").children.filter(e => e.type === "path").length;
 const openEyePaths = eyeStrokeCount();
 const press = {
@@ -2384,10 +2451,10 @@ assert.ok(groups().every(e => e.children.some(child => child.type === "svg")));
 assert.match(contents(creditRow), /样例卡 4321/);
 assert.match(contents(creditRow), /还款/);
 assert.match(contents(creditRow), /不计入/);
-assert.doesNotMatch(contents(creditRow), /可用额度|87,654|98,765|[•*]/);
+assert.doesNotMatch(contents(creditRow), /可用额度|1,234\.56|2,550\.00|[•*]/);
 assert.ok(!application.all().some(e => String(e.props["aria-describedby"] ?? "").includes("-balance-")));
 assert.ok(!application.all().some(e => ["title", "aria-label", "aria-description"].some(key =>
-  /1,200\.5|87,654|98,765/.test(String(e.props[key] ?? "")))));
+  /1,200\.5|1,234\.56|2,550\.00|87,654|98,765/.test(String(e.props[key] ?? "")))));
 
 const {setTimeout: realTimeout, clearTimeout: realClearTimeout} = window;
 let hold;
@@ -2428,21 +2495,43 @@ assert.equal(eye.props["aria-label"], "遮蔽金额");
 assert.equal(eyeStrokeCount(), openEyePaths);
 assert.equal(summaries().map(metricText).join("|"), metricsBefore.join("|"));
 assert.equal(amountNodes().map(contents).join("|"), originalAmounts.join("|"));
-assert.match(contents(creditRow), /可用额度: \$87,654\.32000/);
+assertCombinedCredit(creditRow);
 assert.equal(writes.length, writesBeforeMask);
 group.props.onClick();
 await settle();
-const groupedQuota = descendants(creditRow).find(e => e.props.class === 'asset-row-secondary' && contents(e) === '可用额度: $87,654.32000');
+const groupedQuota = assertCombinedCredit(creditRow);
 await clickAssetTarget(groupedQuota);
-assert.match(contents(find(e => e.props['aria-label'] === '信用账户欠款')), /样例卡 4321.*当前欠款 \(USD\)/);
+assert.ok(!application.all().some(e => e.props['aria-label'] === '信用账户欠款'));
+assert.doesNotMatch(contents(creditRow), /请选择账户币种/);
+const creditBack = assertCreditOverview('8/27,28', '样例卡 4321', '-¥2,550.00000', '¥1,234.56000');
 assert.ok(!application.all().some(e => e.type === 'dialog' && e.props['aria-label'] === '余额调整'));
-buttons(detailHeader())[0].props.onClick();
+creditBack.props.onClick();
 await settle();
 assert.equal(writes.length, writesBeforeMask);
-assert.ok(document.activeElement === groupedQuota.closest('button'));
+assert.ok(document.activeElement === creditGroup);
 eye = assetEye();
 hiddenDialog = hiddenAssetDialog();
-console.log("Phone asset home: short/long press, amount redaction, exact restoration and native member amount routing passed.");
+{
+  const members = s.accounts.filter(a => [27,28].includes(a.id));
+  for (const a of members) a.visible = false;
+  eye.props.onKeydown({key:"Enter", shiftKey:true, preventDefault(){}});
+  await settle();
+  assert.equal(hiddenDialog.open, true);
+  const heading = descendants(hiddenDialog).find(e => e.props['aria-label'] === '样例卡 4321详情');
+  const row = assetContentOf(heading);
+  assertAssetTitle(row, '样例卡 4321', 'CNY 不计入');
+  await clickAssetTarget(assertCombinedCredit(row));
+  const back = assertCreditOverview('8/27,28', '样例卡 4321', '-¥2,550.00000', '¥1,234.56000');
+  assert.ok(!application.all().some(e => e.type === 'dialog' && e.props['aria-label'] === '余额调整'));
+  back.props.onClick();
+  await settle();
+  assert.ok(document.activeElement === heading);
+  history.back();
+  await settle();
+  assert.equal(hiddenDialog.open, false);
+  assert.equal(writes.length, writesBeforeMask);
+}
+console.log("Wide, phone and hidden assets: one CNY quota, masked amounts, renamed sibling exclusion, and one group destination passed.");
 delete document.elementFromPoint;
 s.accounts.splice(historicalFixtureIndex, 3);
 s.accounts.splice(s.accounts.findIndex(a => a.id === creditAccount.id), 5);

@@ -15,7 +15,7 @@ COLLECTION = "creditDisplayEvidence"
 SCHEDULE_FIELDS = frozenset(("statementMode", "statementDay", "statementIncludesDay",
                              "repaymentMode", "repaymentDay", "repaymentOffsetDays"))
 REQUIRED = {"version", "book", "account", "sourceId", "currency", "validFrom", "validThrough"}
-OPTIONAL = {"schedule", "limit", "observation", "holds"}
+OPTIONAL = {"schedule", "limit", "observation", "holds", "groupQuota"}
 
 
 def shape(row, required, optional=None):
@@ -53,6 +53,61 @@ def hold_matches(state, plan, hold, account, book, currency):
             and batch.get("book") == book and sum(c.get("key") == hold["sourceKey"] for c in batch.get("cards", [])) == 1)
 
 
+def group_quota_accounts(state, book, anchor, quota):
+    """Confirm the whole current row within an explicit imported group."""
+    from .asset_preferences import archived_account_ids, settings_for
+
+    check(type(quota["members"]) is list and len(quota["members"]) >= 2, "合并信用成员无效")
+    accounts = {}
+    for member in quota["members"]:
+        shape(member, {"account", "sourceId", "currency"})
+        a = target(state, book, member["account"])
+        check(a["id"] not in accounts and a["currency"] == member["currency"] and a["source_id"] == member["sourceId"],
+              "合并信用成员、币种或来源不符")
+        accounts[a["id"]] = a
+    ids = set(accounts)
+    # Only the original membership authorizes relationships. As in the asset
+    # lists, a renamed/reassigned member can split out without rewriting it.
+    matches = [group for group in state.get("accountPresentationGroups", ()) if ids.intersection(group)]
+    check(anchor == min(ids) and len(matches) == 1, "须在最小账户 ID 绑定完整的现有合并组")
+    archived = set(archived_account_ids(state, book))
+    folders = settings_for(state, book).get("folders", {})
+
+    def scope(a):
+        ident = a["id"]
+        folder = next((name for name, members in folders.items() if ident in members), None)
+        return a.get("name"), a.get("kind"), a.get("assetBook"), bool(a.get("visible")), ident in archived, folder
+
+    original = set(matches[0])
+    expected_scope = scope(accounts[anchor])
+    current = {a["id"] for a in state["accounts"] if a["id"] in original and not a.get("placeholder")
+               and a.get("assetBook") in (None, book) and scope(a) == expected_scope}
+    check(ids == current and len({a["currency"] for a in accounts.values()}) == len(accounts), "合并信用账户身份或成员不符")
+    return accounts
+
+
+def validate_group_quota(state, book, anchor, quota, start, end):
+    shape(quota, {"members"}, {"mode", "limitCny", "observation"})
+    mode = quota.get("mode")
+    check(("mode" not in quota or mode in ("shared", "independent")) and
+          (mode == "shared" or "limitCny" not in quota) and
+          (mode == "independent" or "limitCny" in quota or "observation" in quota), "合并信用额度口径无效")
+    accounts = group_quota_accounts(state, book, anchor, quota)
+    if "limitCny" in quota:
+        integer(quota["limitCny"], 0, MAX_AMOUNT)
+    if "observation" in quota:
+        obs = quota["observation"]
+        shape(obs, {"date", "balances", "availableCny"})
+        check(start <= iso_date(obs["date"]) <= end, "合并可用额观测不在信用资料有效期")
+        shape(obs["balances"], {str(ident) for ident in accounts})
+        from .asset_preferences import book_balances
+
+        balances = book_balances(state, book, accounts.values(), obs["date"])
+        check(all(integer(obs["balances"][str(ident)], -MAX_AMOUNT, MAX_AMOUNT) == balance
+                  for ident, balance in balances.items()), "合并可用额观测的各原币余额与账本不符")
+        integer(obs["availableCny"], -MAX_AMOUNT, MAX_AMOUNT)
+
+
 def validate(state, profile):
     from .service import apply_account_display
 
@@ -79,9 +134,11 @@ def validate(state, profile):
         balance = credit_balance((e for e in state["events"] if e["book"] == book and e["date"] <= observation["date"]), account)
         check(integer(observation["balance"], -MAX_AMOUNT, MAX_AMOUNT) == balance, "观测的原币余额与账本不符")
         integer(observation["available"], -MAX_AMOUNT, MAX_AMOUNT)
+    if "groupQuota" in profile:
+        validate_group_quota(state, book, account, profile["groupQuota"], start, end)
     holds = profile.get("holds", [])
     check(type(holds) is list and len(holds) <= 1000, "历史分期占额资料无效")
-    check(profile.keys() & {"schedule", "limit", "observation"} or holds, "没有可绑定的信用展示资料")
+    check(profile.keys() & {"schedule", "limit", "observation", "groupQuota"} or holds, "没有可绑定的信用展示资料")
     plans = {p["id"]: p for p in state["installments"]}
     used = set()
     for hold in holds:

@@ -19,6 +19,7 @@ const props = defineProps<{
   creditSubtotal: (members: Row[]) => string;
   balance: (members: Row[]) => string;
   money: (amount: number, currency: string) => string;
+  cnyMoney?: (cents: bigint) => string;
   credit: Row;
   asOf: string;
   masked?: boolean;
@@ -27,6 +28,7 @@ const props = defineProps<{
 }>();
 const emit = defineEmits<{
   open: [account: Row, trigger: EventTarget | null];
+  openGroup: [members: Row[], trigger: EventTarget | null];
   action: [operation: "delete" | "unhide" | "edit", accounts: Row[], trigger?: HTMLElement];
   reorder: [group: string, ids: number[]];
 }>();
@@ -71,8 +73,9 @@ const sections = computed(() => {
         <AssetGestureRow v-for="members in items" :key="members[0].id" as="li" hidden class="hidden-asset-swipe"
           :group="name" :members="members" :gestures="gestures" :inactive="inactive" @action="action" v-slot="{opened, activate}">
           <AssetRowContent layout="hidden" :members="members" :type-for="typeFor" :as-of="asOf" :opened="opened" :credit="credit"
-            :currency-prompt="currencyPrompt === members[0].id"
-            @open="activate(() => members.length > 1 ? currencyPrompt = members[0].id : emit('open', members[0], $event))">
+            :currency-prompt="currencyPrompt === members[0].id" :balance="balance" :money="money" :cny-money="cnyMoney" :masked="masked"
+            @open="activate(() => members.length > 1 ? currencyPrompt = members[0].id : emit('open', members[0], $event))"
+            @open-group="(group, trigger) => activate(() => emit('openGroup', group, trigger))">
           <template #figures="{ describeMember, scheduleFor, scheduleTitle, amountsFor, hasSecondary, creditRow }">
             <div class="hidden-asset-figures">
               <AssetRowAmounts :balance="balance(members)" :currency="members[0].currency" :money="money" :masked="masked"

@@ -112,7 +112,7 @@ def api(request, path):
                 value_accounts(snapshot(user), p["currency"], p["date"])
             )
         if path == "credit":
-            from .credit import asset_display, at_date, summary
+            from .credit import add_group_quotas, asset_display, at_date, summary
             from .credit_accounts import credit_profile, iso_date
 
             as_of = p.get("asOf")
@@ -135,6 +135,8 @@ def api(request, path):
                 if dated is not None and profile == "revolving":
                     row["assetDisplay"] = asset_display(dated, ident, p["book"], as_of)
                 result[str(ident)] = row
+            if dated is not None:
+                add_group_quotas(dated, p["book"], as_of, result)
             return JsonResponse(result)
         if path == "report":
             return JsonResponse(report(snapshot(user), p))

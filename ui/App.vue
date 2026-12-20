@@ -6,7 +6,8 @@ import { fmt as currencyAmount } from "./store";
 import { archiveCards, archiveKinds, archivePeriods, chineseDate, type ArchiveCard } from "./savingTitles";
 import { describe } from "./currencyCatalog";
 import {
-  accountCreditProfile, accountGroup, accountType, assetLoanView, groupAssetRows,
+  accountCreditProfile, accountGroup, accountType, assetCreditGroup, assetCreditGroupKey, assetGroupQuotaAmounts,
+  assetLoanView, groupAssetRows, isMultiCurrencyCreditGroup,
   bookAccounts, canPostToAccount, preferences, groups as assetGroups, billVisible, isPersonalLoan,
 } from "./assetPreferences";
 import { defineAsyncComponent } from "vue";
@@ -1564,6 +1565,43 @@ const phoneAssetRows = computed(() => new Map([...shownAssetRows.value].flatMap(
   const visible = rows.filter(row => row.first.visible);
   return visible.length ? [[name, visible] as const] : [];
 })));
+const hiddenCreditRows = computed(() => groupAssetRows(hiddenAssetAccounts.value, s.accountPresentationGroups ?? [], groupFor));
+type CreditGroupSurface = "phone" | "hidden" | "wide";
+const assetCreditOverviewDialog = ref<HTMLDialogElement>();
+const assetCreditOverviewBack = ref<HTMLButtonElement>();
+const activeAssetCreditGroup = shallowRef<{key:string; scope:string; surface:CreditGroupSurface; trigger:EventTarget | null}>();
+const overviewCreditMembers = computed(() => {
+  const group = activeAssetCreditGroup.value;
+  if (!group || route.value !== "assets" || group.scope !== hiddenScope.value ||
+      (group.surface === "hidden" && (!hiddenAssetsOpen.value || hiddenAssetId.value !== undefined)) ||
+      (group.surface !== "wide") !== phoneAssetHome.value) return;
+  const rows = group.surface === "hidden" ? hiddenCreditRows.value : group.surface === "phone" ? phoneAssetRows.value : shownAssetRows.value;
+  return [...rows.values()].flat().find(row => isMultiCurrencyCreditGroup(row.members) &&
+    assetCreditGroupKey(row.members) === group.key)?.members;
+});
+const overviewCredit = computed(() => overviewCreditMembers.value && assetCreditGroup(overviewCreditMembers.value, assetDisplayDay.value, credit.value));
+// Read-only destination for the whole asset row. The mixed-currency detail can
+// replace this overview using the same resolved members and projection.
+async function openAssetCreditGroup(members: Row[], trigger: EventTarget | null, surface: CreditGroupSurface) {
+  const scope = hiddenScope.value;
+  if (!scope || activeAssetCreditGroup.value || !isMultiCurrencyCreditGroup(members)) return;
+  const selection = {key:assetCreditGroupKey(members), scope, surface, trigger};
+  activeAssetCreditGroup.value = selection;
+  if (!overviewCreditMembers.value) { activeAssetCreditGroup.value = undefined; return; }
+  await nextTick();
+  if (activeAssetCreditGroup.value !== selection || !assetCreditOverviewDialog.value) return;
+  assetCreditOverviewDialog.value.showModal();
+  assetCreditOverviewBack.value?.focus({preventScroll:true});
+}
+function closeAssetCreditGroup(restore = true) {
+  const trigger = activeAssetCreditGroup.value?.trigger;
+  assetCreditOverviewDialog.value?.close();
+  activeAssetCreditGroup.value = undefined;
+  if (restore && trigger instanceof HTMLElement && trigger.isConnected) trigger.focus({preventScroll:true});
+}
+watch(overviewCreditMembers, members => {
+  if (!members && activeAssetCreditGroup.value) closeAssetCreditGroup(false);
+});
 const assetRowOrders = computed<Partial<Record<AssetRowView, AssetRowOrders>>>(() => prefs.value.rowOrder ?? {});
 const assetOrderPending = ref(false);
 const assetOrderError = ref<{view: AssetRowView; scope: string; message: string}>();
@@ -1734,6 +1772,9 @@ function formatCnyCents(cents: bigint) {
   const fraction = String(rounded % 100n).padStart(2, "0").slice(0, digits).padEnd(digits, "0");
   return `${cents < 0n && rounded ? "-" : ""}${whole}${digits ? "." + fraction : ""}`;
 }
+function formatCnyMoney(cents: bigint) {
+  return withCurrencySign(formatCnyCents(cents), yuanSymbol.value);
+}
 function assetRowBalance(members: Row[]) {
   if (hidden.value) return "••••";
   const first = members[0];
@@ -1747,9 +1788,7 @@ function assetRowBalance(members: Row[]) {
   }
   const balance = cnyAssetBalance(members, false, creditRow);
   if (typeof balance !== "bigint") return balance === "不可用" ? "余额不可用" : balance;
-  const formatted = formatCnyCents(balance);
-  if (!creditRow) return `${yuanSymbol.value} ${formatted}`;
-  return withCurrencySign(formatted, yuanSymbol.value);
+  return creditRow ? formatCnyMoney(balance) : `${yuanSymbol.value} ${formatCnyCents(balance)}`;
 }
 function hiddenAssetMoney(amount: number, code: string) {
   return hidden.value ? "••••" : describe(code).symbol + fmt(amount, code);
@@ -2843,8 +2882,9 @@ window.addEventListener("keydown", (e) => {
         <p v-if="phoneAssetHome && assetOrderError?.view === 'visible' && assetOrderError.scope === hiddenScope" role="alert" class="asset-order-error">排序未保存：{{ assetOrderError.message }}</p>
         <MobileAssetGroups v-if="phoneAssetHome" :key="profileId+'/'+book" v-model:collapsed="mobileAssetCollapsed"
           :names="orderedGroups.filter(name => phoneAssetRows.has(name))" :rows="phoneAssetRows" :subtotal="sectionSubtotal" :money="creditAssetMoney" :balance="assetRowBalance"
-          :credit="credit" :as-of="assetDisplayDay" :type-for="accountType" :row-orders="assetRowOrders.visible" :masked="hidden"
+          :credit="credit" :as-of="assetDisplayDay" :type-for="accountType" :row-orders="assetRowOrders.visible" :masked="hidden" :cny-money="formatCnyMoney"
           :inactive="!!visibleAssetAction || hiddenAssetsOpen || assetOrderPending || !!editor" @open="openPhoneAssetDetail"
+          @open-group="(members, trigger) => openAssetCreditGroup(members, trigger, 'phone')"
           @action="quickVisibleAssetAction" @reorder="(group, ids) => saveAssetRowOrder('visible', group, ids)" />
         <template v-else><section
           class="asset-account-group" :class="{ 'asset-wide-credit-group': k === creditSection }" :key="k" v-for="k in orderedGroups"
@@ -2869,8 +2909,10 @@ window.addEventListener("keydown", (e) => {
             v-show="(k !== fundsSection || !wideFundsCollapsed) && (k !== creditSection || !wideCreditCollapsed)"
             v-for="{ first: a, members } in shownAssetRows.get(k)" :key="a.id"
             :members="members" :type-for="accountType" :as-of="assetDisplayDay" :credit="credit"
+            :balance="assetRowBalance" :money="creditAssetMoney" :cny-money="formatCnyMoney" :masked="hidden"
             :pressed="accountId === a.id" :currency-prompt="wideAssetCurrencyPrompt === a.id"
             @open="members.length > 1 ? wideAssetCurrencyPrompt = a.id : selectWideAsset(a)"
+            @open-group="(group, trigger) => openAssetCreditGroup(group, trigger, 'wide')"
           >
             <template #under-name="{ describeMember }">
               <template v-if="members.length > 1">
@@ -2991,10 +3033,11 @@ window.addEventListener("keydown", (e) => {
           <HiddenAssetsList v-if="hiddenAssetsOpen" v-show="hiddenAssetId === undefined"
             :key="profileId+'/'+book" :accounts="hiddenAssetAccounts" :groups="s.accountPresentationGroups ?? []"
             :order="prefs.enabled ? prefs.groups : assetGroups" :group-for="groupFor" :type-for="accountType" :subtotal="hiddenAssetSubtotal"
-            :credit-subtotal="creditGroupSubtotal" :balance="hiddenAssetBalance" :money="creditAssetMoney" :credit="credit" :as-of="assetDisplayDay" :masked="hidden"
+            :credit-subtotal="creditGroupSubtotal" :balance="hiddenAssetBalance" :money="creditAssetMoney" :credit="credit" :as-of="assetDisplayDay" :masked="hidden" :cny-money="formatCnyMoney"
             :row-orders="assetRowOrders.hidden"
             :inactive="!!hiddenQuick || hiddenAssetId !== undefined || assetOrderPending"
             :inert="!!hiddenQuick" @open="openHiddenAccount" @action="quickHiddenAction"
+            @open-group="(members, trigger) => openAssetCreditGroup(members, trigger, 'hidden')"
             @reorder="(group, ids) => saveAssetRowOrder('hidden', group, ids)" />
           <div v-if="hiddenAssetId !== undefined" class="account-flow hidden-account-flow">
             <template v-if="hiddenAccount">
@@ -3019,6 +3062,15 @@ window.addEventListener("keydown", (e) => {
             </template>
             <p v-else role="status">账户不可用</p>
           </div>
+        </dialog>
+        <dialog v-if="overviewCreditMembers && overviewCredit" ref="assetCreditOverviewDialog" class="delete-dialog"
+          aria-label="信用账户概览" :data-credit-group="overviewCredit.key" @cancel.prevent="closeAssetCreditGroup()"
+          @keydown="cycleFocus($event, assetCreditOverviewDialog)">
+          <h2>{{ overviewCreditMembers[0].name }}</h2>
+          <p v-if="overviewCredit.schedule?.hint" :title="overviewCredit.schedule.title">{{ overviewCredit.schedule.hint }}</p>
+          <AssetRowAmounts :balance="assetRowBalance(overviewCreditMembers)" currency="CNY" :money="creditAssetMoney" :masked="hidden"
+            v-bind="assetGroupQuotaAmounts(overviewCredit.quota, assetDisplayDay, formatCnyMoney)" />
+          <button ref="assetCreditOverviewBack" type="button" autofocus @click="closeAssetCreditGroup()">返回</button>
         </dialog></template
       >
       <template v-else-if="route === 'savings'"

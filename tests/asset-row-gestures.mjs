@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { parse, compileScript } from '@vue/compiler-sfc';
 import { build } from 'esbuild';
-import { createRenderer, h, nextTick, reactive } from 'vue';
+import { createRenderer, h, nextTick, reactive, toRaw } from 'vue';
 import { nextCreditDates } from '../ui/creditSchedule.ts';
 
 const monthEnd = {statementMode: 'monthEnd', repaymentMode: 'afterStatement', repaymentOffsetDays: 2};
@@ -341,17 +341,24 @@ for (const Component of [Visible, Hidden]) {
   const usd = {...cny, id:53, currency:'USD', accountDisplay:{repaymentDay:21, bank:'民生银行'}};
   const accounts = [revolving, mortgage, unknown, zero, cny, usd];
   const money = (n, currency) => `${n < 0 ? '-' : ''}${{CNY:'¥', HKD:'HK$', USD:'$'}[currency]}${(Math.abs(n)/100).toFixed(2)}`;
+  const display = (currency, fields) => ({book:71, asOf:'2026-12-14', currency, ...fields});
+  const conflicting = {52:{assetDisplay:display('CNY', {schedule:{repaymentDay:15}, available:8800,
+    groupQuota:{members:[52,53], availableCny:'0', observed:true}})},
+    53:{assetDisplay:display('USD', {schedule:{repaymentDay:21}, available:-1500})}};
   const props = {
     subtotal: () => '欠款: ¥12.34', money,
-    credit: {48:{available:0}, 49:{available:500}, 51:{available:30000}, 52:{available:8800}, 53:{available:-1500}},
+    cnyMoney: cents => money(Number(cents), 'CNY'),
+    credit: {48:{available:0}, 49:{available:500}, 51:{available:30000}, ...conflicting},
     asOf:'2026-12-14', typeFor:accountType,
     ...(Component === Visible ? {names:['信用账户'], rows:new Map([['信用账户', makeRows([[revolving], [mortgage], [unknown], [zero], [cny, usd]])]])}
       : {accounts, groups:[[52,53]], order:['信用账户'], groupFor:accountGroup, creditSubtotal: () => '欠款: ¥12.34'}),
   };
   const prefs = reactive({masked:false});
+  const opened = [];
   const root = new ElementNode('root');
-  const app = renderer.createApp({render:() => h(Component, {...props, ...prefs, balance:prefs.masked ? () => '••••'
-    : ([a]) => money(a.id === 48 ? -1234 : 0, a.currency)})});
+  const app = renderer.createApp({render:() => h(Component, {...props, ...prefs, onOpen:() => opened.push(['native']),
+    onOpenGroup:(members, trigger) => opened.push([members.map(a => a.id), trigger]),
+    balance:([a, ...others]) => others.length ? '-¥200.00' : money(a.id === 48 ? -1234 : 0, a.currency)})});
   app.mount(root);
   const group = root.querySelector('.asset-group-toggle');
   assert.ok(group, 'both credit group headings use the same toggle');
@@ -381,17 +388,40 @@ for (const Component of [Visible, Hidden]) {
   const zeroRow = flatten(root).find(el => el.props['data-asset-row'] === 51);
   assert.match(text(zeroRow), /\[信用卡\]今日还款¥0\.00可用额度: ¥300\.00/);
   const merged = flatten(root).find(el => el.props['data-asset-row'] === 52);
-  const cnyControl = flatten(merged).find(el => el.props['aria-label'] === '合成双币信用卡 CNY详情');
-  const usdControl = flatten(merged).find(el => el.props['aria-label'] === '合成双币信用卡 USD详情');
+  const controls = code => flatten(merged).find(el => el.props['aria-label'] === `合成双币信用卡 ${code}详情`);
+  const lines = cls => flatten(merged).filter(el => el.matches(cls)).map(text);
+  const clickTarget = target => {
+    if (fire(merged, 'onClickCapture', {target}).stopped) return;
+    for (let node = target; node && node !== merged; node = node.parent)
+      if (fire(node, 'onClick', {target}).stopped) break;
+  };
   assert.equal(merged.querySelector('.account-badge').props['data-logo'], 'bank-cmbc');
-  assert.match(text(cnyControl), /1天后还款/);
-  assert.match(text(cnyControl), /可用额度: ¥88\.00/);
-  assert.match(text(usdControl), /7天后还款/);
-  assert.match(text(usdControl), /可用额度: -\$15\.00/);
+  assert.deepEqual(lines('.asset-row-balance'), ['-¥200.00']);
+  assert.deepEqual(lines('.asset-row-secondary'), ['可用额度: ¥0.00（核对值）']);
+  assert.deepEqual(lines('.asset-row-hint'), [], 'conflicting schedules are not resolved by member order');
+  assert.equal(controls('USD'), undefined);
+  clickTarget(merged.querySelector('.asset-row-secondary'));
+  await nextTick();
+  assert.deepEqual(opened.map(([ids]) => ids), [[52,53]], 'clicking the amount activates the full group exactly once');
+  const heading = flatten(merged).find(el => el.props['aria-label'] === '合成双币信用卡详情');
+  assert.ok(heading);
+  assert.equal(toRaw(opened[0][1]) === heading, true, 'detail returns to the stable group heading');
+  assert.equal(controls('USD'), undefined);
+  assert.doesNotMatch(text(merged), /请选择账户币种/);
+  clickTarget(merged.querySelector('.account-badge'));
+  clickTarget(merged.querySelector('.asset-row-content'));
+  assert.deepEqual(opened.map(([ids]) => ids), [[52,53], [52,53], [52,53]], 'badge and row background use the same target');
+  prefs.credit = {...props.credit, 52:{assetDisplay:display('CNY', {available:8800, schedule:{repaymentDay:15},
+    groupQuota:{members:[52,53], availableCny:null, missingRate:true}})}};
+  await nextTick();
+  assert.deepEqual(lines('.asset-row-secondary'), ['可用额度: 缺少汇率']);
+  prefs.credit = {...props.credit, 52:{assetDisplay:display('CNY', {available:8800,
+    groupQuota:{members:[52,999], availableCny:'99999'}})}};
+  await nextTick();
+  assert.deepEqual(lines('.asset-row-secondary'), ['可用额度: 待核对'], 'an unrelated group must not expose any quota');
   prefs.masked = true;
   await nextTick();
   assert.doesNotMatch(text(root), /欠款:|总贷款:|可用额度:|[¥$]/);
-  assert.match(text(usdControl), /7天后还款/);
   app.unmount();
 }
 s.historicalLoanPlans = [];

@@ -12,6 +12,7 @@ const props = defineProps<{
   rows: Map<string, { first: Row; members: Row[] }[]>;
   subtotal: (group: string) => string;
   money: (amount: number, currency: string) => string;
+  cnyMoney?: (cents: bigint) => string;
   balance: (members: Row[]) => string;
   credit: Row;
   asOf: string;
@@ -22,6 +23,7 @@ const props = defineProps<{
 }>();
 const emit = defineEmits<{
   open: [account: Row, trigger: EventTarget | null];
+  openGroup: [members: Row[], trigger: EventTarget | null];
   action: [operation: AssetRowOperation, accounts: Row[], trigger?: HTMLElement];
   reorder: [group: string, ids: number[]];
 }>();
@@ -52,8 +54,9 @@ function toggle(name: string) {
         :group="name" :members="members" :gestures="gestures" :inactive="inactive"
         @action="(...args) => emit('action', ...args)" v-slot="{opened, activate}">
       <AssetRowContent layout="phone" :members="members" :type-for="typeFor" :as-of="asOf" :opened="opened" :credit="credit"
-        :currency-prompt="currencyPrompt === a.id"
-        @open="activate(() => members.length > 1 ? currencyPrompt = a.id : emit('open', a, $event))">
+        :currency-prompt="currencyPrompt === a.id" :balance="balance" :money="money" :cny-money="cnyMoney" :masked="masked"
+        @open="activate(() => members.length > 1 ? currencyPrompt = a.id : emit('open', a, $event))"
+        @open-group="(group, trigger) => activate(() => emit('openGroup', group, trigger))">
       <template #figures="{ describeMember, scheduleFor, scheduleTitle, amountsFor, hasSecondary, creditRow }">
         <div v-if="!masked || members.length > 1" class="asset-row-ledger">
           <AssetRowAmounts v-if="!masked" :balance="balance(members)" :currency="a.currency" :money="money"

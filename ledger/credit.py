@@ -130,6 +130,51 @@ def asset_display(state, ident, book, as_of):
     return row
 
 
+def add_group_quotas(state, book, as_of, rows):
+    """Project signed group evidence on its carrier; leave each native row unchanged."""
+    from .credit_display import COLLECTION, group_quota_accounts
+    from .valuation import converted_balances
+
+    for profile in state.get(COLLECTION, ()):
+        quota, anchor = profile.get("groupQuota"), profile["account"]
+        if not quota or profile["book"] != book or not profile["validFrom"] <= as_of <= profile["validThrough"]:
+            continue
+        try:
+            accounts = group_quota_accounts(state, book, anchor, quota)
+        except ValueError:
+            continue  # A drifted member invalidates only the combined evidence.
+        native = {ident: rows.get(str(ident), {}).get("assetDisplay") for ident in accounts}
+        if not all(native.values()):
+            continue
+        display: dict[str, list[int] | str | bool | None] = dict(members=sorted(accounts), availableCny=None)
+        native[anchor]["groupQuota"] = display
+        observation = quota.get("observation")
+        if (observation and observation["date"] == as_of and
+                all(observation["balances"][str(ident)] == a["balance"] for ident, a in accounts.items())):
+            display.update(availableCny=str(observation["availableCny"]), observed=True)
+            continue
+        if quota.get("mode") == "shared" and "limitCny" in quota:
+            if any(row["reserved"] is None for row in native.values()):
+                continue
+            # Net the dated balance and quota adjustment in each original
+            # currency before valuing it. A posted term moves between the two;
+            # excess credit in one currency cannot release another's usage.
+            amounts = {ident: max(0, native[ident]["reserved"] - a["balance"]) for ident, a in accounts.items()}
+            total, direction = quota["limitCny"], -1
+        elif quota.get("mode") == "independent":
+            if any(row["available"] is None or row.get("observed") for row in native.values()):
+                continue
+            amounts = {ident: row["available"] for ident, row in native.items()}
+            total, direction = 0, 1
+        else:
+            continue
+        converted = converted_balances(state, accounts.values(), amounts, "CNY", as_of)
+        if None in converted.values():
+            display["missingRate"] = True
+        else:
+            display["availableCny"] = str(total + direction * sum(converted.values()))
+
+
 def summary(state, ident, month, *, as_of=None):
     account = lookup(state["accounts"], ident)
     fields = account.get("accountDisplay", {})

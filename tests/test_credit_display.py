@@ -39,6 +39,8 @@ def fixture(ledger, entry):
     state["installments"] = [dict(id=7, params=params, rows=build(state, params), next=params["date"],
                                    format=2, continuationVersion=1, sourceKey="source-plan", archived=False, version=1)]
     state["historicalInstallments"] = dict(book=1, cards=[dict(key="source-plan", links=[])])
+    state["accountPresentationGroups"] = [[4, 3]]
+    state["settings"]["rates"] = {"USD/CNY": {"2026-12-01": "7.125"}}
     ledger.state = state
     ledger.save(update_fields=["state"])
     ledger.command_set.create(action=entry["action"], key=entry["key"], payload=entry["payload"], result={})
@@ -158,6 +160,113 @@ class CreditDisplay(TestCase):
             restore(self.user, tampered)
         restore(self.user, data)
         self.assertEqual(self.credit("2027-01-04"), live)
+
+    def group_payload(self, **quota) -> dict:
+        return {**self.payload, "groupQuota": {"members": [
+            dict(account=4, sourceId="card-b", currency="CNY"),
+            dict(account=3, sourceId="card-a", currency="USD"),
+        ], **quota}}
+
+    def test_shared_credit_uses_one_cny_limit_and_posts_installments_once(self):
+        day = "2027-01-04"
+        self.operate("--apply")
+        self.assertNotIn("groupQuota", self.credit(day)["assetDisplay"], "member limits cannot determine a group limit")
+        current = self.operate()
+        payload = self.group_payload(mode="shared", limitCny=200000)
+        self.assertEqual(self.operate("--dry-run", payload, previous=current["digest"])["status"], "validated")
+        self.operate("--apply", payload, previous=current["digest"])
+        def quota(as_of):
+            return self.credit(as_of)["assetDisplay"]["groupQuota"]
+        self.assertEqual(quota(day), dict(members=[3, 4], availableCny="100250"))
+        self.assertNotIn("groupQuota", self.credit(day, account=4)["assetDisplay"])
+        self.assertNotIn("groupQuota", self.credit(day, book=2)["assetDisplay"])
+        self.assertNotIn("groupQuota", self.credit("2027-03-02")["assetDisplay"])
+        apply(self.user, "tick", dict(group="installments", id=7, due="2027-01-05"), "group-tick", executed_at="2027-01-05T00:00:00+00:00")
+        self.assertEqual(quota("2027-01-05")["availableCny"], "100250")
+        apply(self.user, "repayment", dict(book=1, date="2027-01-06", account=5, to=3, amount="40"), "group-payment")
+        self.assertEqual(quota("2027-01-06")["availableCny"], "128750")
+        apply(self.user, "expense", dict(book=1, date="2027-01-06", account=4, amount="10"), "other-member-charge")
+        self.assertEqual(quota("2027-01-06")["availableCny"], "127750")
+        data = backup(self.user)
+        self.user.delete()
+        self.user = get_user_model().objects.create(username=self._testMethodName)
+        restore(self.user, data)
+        self.assertEqual(quota("2027-01-06")["availableCny"], "127750")
+
+    def test_exact_cny_observation_takes_precedence_but_expires_and_checks_all_balances(self):
+        day = "2027-01-04"
+        payload = self.group_payload(mode="shared", limitCny=200000, observation=dict(
+            date=day, balances={"3": -2000, "4": 0}, availableCny=0))
+        self.operate("--apply", payload)
+        def quota(as_of):
+            return self.credit(as_of)["assetDisplay"]["groupQuota"]
+        self.assertEqual(quota(day), dict(members=[3, 4], availableCny="0", observed=True))
+        self.assertEqual(quota("2027-01-03")["availableCny"], "100250")
+        self.assertNotIn("observed", quota("2027-01-05"))
+        apply(self.user, "expense", dict(book=1, date=day, account=4, amount="1"), "group-observation-change")
+        self.assertEqual(quota(day), dict(members=[3, 4], availableCny="100150"))
+
+    def test_shared_usage_nets_posting_and_hold_in_same_currency_but_not_across_members(self):
+        self.operate("--apply", self.group_payload(mode="shared", limitCny=200000))
+        apply(self.user, "repayment", dict(book=1, date="2027-01-04", account=5, to=3, amount="70"), "positive-usd")
+        apply(self.user, "expense", dict(book=1, date="2027-01-04", account=4, amount="20"), "negative-cny")
+        def quota(day):
+            return self.credit(day)["assetDisplay"]["groupQuota"]["availableCny"]
+        self.assertEqual(quota("2027-01-04"), "148125")  # 70 USD used after netting positive USD balance
+        apply(self.user, "tick", dict(group="installments", id=7, due="2027-01-05"), "positive-tick", executed_at="2027-01-05T00:00:00+00:00")
+        self.assertEqual(quota("2027-01-05"), "148125")
+        apply(self.user, "repayment", dict(book=1, date="2027-01-06", account=5, to=3, amount="80"), "excess-usd")
+        self.assertEqual(quota("2027-01-06"), "198000")  # excess USD does not release CNY usage
+
+    def test_independent_limits_require_every_member_and_round_with_the_project_quote(self):
+        day = "2027-01-04"
+        self.operate("--apply", {**self.group_payload(mode="independent"), "limit": 14001})
+        def quota():
+            return self.credit(day)["assetDisplay"]["groupQuota"]
+        self.assertIsNone(quota()["availableCny"])
+        self.ledger.refresh_from_db()
+        self.ledger.state["accounts"][1]["limit"] = 103
+        self.ledger.save(update_fields=["state"])
+        self.assertEqual(quota()["availableCny"], "110")  # 1 native US cent → 7 CNY cents
+        del self.ledger.state["settings"]["rates"]
+        self.ledger.save(update_fields=["state"])
+        self.assertEqual(quota(), dict(members=[3, 4], availableCny=None, missingRate=True))
+
+    def test_group_evidence_rejects_wrong_scope_and_unknown_holds_stay_unknown(self):
+        day = "2027-01-04"
+        payload = {**self.group_payload(mode="shared", limitCny=200000), "holds": []}
+        for update in [dict(mode="independent"), dict(limitCny=True), dict(members=payload["groupQuota"]["members"][:1]),
+                       dict(members=[dict(account=4, sourceId="unrelated", currency="CNY"), payload["groupQuota"]["members"][1]])]:
+            with self.subTest(update=update), self.assertRaises(CommandError):
+                self.operate("--apply", {**payload, "groupQuota": {**payload["groupQuota"], **update}})
+        self.operate("--apply", payload)
+        self.assertIsNone(self.credit(day)["assetDisplay"]["groupQuota"]["availableCny"])
+        self.ledger.refresh_from_db()
+        self.ledger.state["accounts"][1]["name"] = "Different card"
+        self.ledger.save(update_fields=["state"])
+        self.assertNotIn("groupQuota", self.credit(day)["assetDisplay"])
+
+    def test_renamed_cny_card_is_not_a_member_of_the_remaining_three_foreign_currencies(self):
+        self.ledger.refresh_from_db()
+        state = self.ledger.state
+        usd, cny = state["accounts"][:2]
+        cny.update(name="Independent CNY card", limit=999999)
+        state["accounts"].extend([{**usd, "id": 8, "source_id": "card-hkd", "currency": "HKD"},
+                                  {**usd, "id": 9, "source_id": "card-gbp", "currency": "GBP"}])
+        state["accountPresentationGroups"] = [[4, 9, 3, 8]]
+        state["events"][0]["postings"].extend([[4, -50000], [8, -1000], [9, -1000]])
+        state["settings"]["rates"].update({"HKD/CNY": {"2026-12-01": "0.9"}, "GBP/CNY": {"2026-12-01": "9"}})
+        self.ledger.save(update_fields=["state"])
+        payload = self.group_payload(mode="shared", limitCny=200000)
+        with self.assertRaises(CommandError):
+            self.operate("--apply", payload)
+        payload["groupQuota"]["members"] = [dict(account=9, sourceId="card-gbp", currency="GBP"),
+            payload["groupQuota"]["members"][1], dict(account=8, sourceId="card-hkd", currency="HKD")]
+        self.operate("--apply", payload)
+        day = "2027-01-04"
+        self.assertEqual(self.credit(day)["assetDisplay"]["groupQuota"], dict(members=[3, 8, 9], availableCny="90350"))
+        self.assertEqual(self.credit(day, account=4)["assetDisplay"]["available"], 949999)
+        self.assertNotIn("groupQuota", self.credit(day, account=4)["assetDisplay"])
 
 
 if __name__ == "__main__":
