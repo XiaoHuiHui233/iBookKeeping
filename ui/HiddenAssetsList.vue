@@ -14,6 +14,7 @@ const props = defineProps<{
   groups: number[][];
   order: string[];
   groupFor: (account: Row) => string;
+  splitBy?: (account: Row) => unknown[];
   typeFor: (account: Row) => string;
   subtotal: (members: Row[]) => string;
   creditSubtotal: (members: Row[]) => string;
@@ -46,7 +47,7 @@ const toggle = (name: string) => {
 };
 const sections = computed(() => {
   // Only hidden accounts are supplied here; never include a visible member in the total.
-  const rows = groupAssetRows(props.accounts, props.groups, props.groupFor);
+  const rows = groupAssetRows(props.accounts, props.groups, props.groupFor, props.splitBy);
   return [...new Set([...props.order, ...rows.keys()])].flatMap(name => {
     const items = rows.get(name);
     return items ? [{name, items:orderedAssetRows(items.map(row => row.members), props.rowOrders?.[name], row => row.map(a => a.id))}] : [];

@@ -6,7 +6,7 @@ import { fmt as currencyAmount } from "./store";
 import { archiveCards, archiveKinds, archivePeriods, chineseDate, type ArchiveCard } from "./savingTitles";
 import { describe } from "./currencyCatalog";
 import {
-  accountCreditProfile, accountGroup, accountType, assetCreditGroup, assetCreditGroupKey, assetGroupQuotaAmounts,
+  accountCreditProfile, accountGroup, accountType, assetCreditGroup, assetCreditGroupKey,
   assetLoanView, groupAssetRows, isMultiCurrencyCreditGroup,
   bookAccounts, canPostToAccount, preferences, groups as assetGroups, billVisible, isPersonalLoan,
 } from "./assetPreferences";
@@ -51,6 +51,8 @@ import AssetRowAmounts from "./AssetRowAmounts.vue";
 import type { AssetRowOperation, AssetRowOrders, AssetRowView } from "./useAssetRowGestures";
 import LoanManagement from "./LoanManagement.vue";
 import AssetAccountDetail from "./AssetAccountDetail.vue";
+import AssetCreditGroupDetail from "./AssetCreditGroupDetail.vue";
+import type { CreditGroupEntry, CreditGroupPosting, CreditGroupProjection, CreditGroupSurface } from "./creditGroupDetail";
 import { isTopUpAccount } from "./topUpAccount";
 import AssetHeadline from "./AssetHeadline.vue";
 import AssetAccountActions from "./AssetAccountActions.vue";
@@ -385,6 +387,7 @@ function syncLocation(event?: Event) {
   if (event instanceof PopStateEvent && ["rule", "editRule"].includes(editor.value)
       && route.value === routeFromHash() && document.querySelector(".rule-editor dialog[open]")) return;
   if (event instanceof PopStateEvent && syncAccountTransactionHistory(event)) return;
+  if (event instanceof PopStateEvent && syncCreditGroupHistory(event)) return;
   if (event instanceof PopStateEvent && syncHiddenAssetsHistory(event)) return;
   if (event instanceof PopStateEvent && syncPhoneAssetOverlayHistory(event)) return;
   if (event?.type === "popstate" && ["account", "editAccount"].includes(editor.value)
@@ -1241,6 +1244,7 @@ const archiveDetail = ref<InstanceType<typeof AssetAccountDetail>>();
 const archiveMore = ref<HTMLButtonElement>();
 const archiveDetailId = ref<number>();
 const archiveAccountAction = ref<ArchiveAccountAction>();
+const archiveGroupMember = ref<number>();
 const archiveActionMenu = ref<InstanceType<typeof AssetAccountActions>>();
 let archiveListOrigin: {id: number; trigger?: HTMLElement; scroll: number} | undefined;
 let archiveScopeEpoch = randomUUID();
@@ -1268,6 +1272,7 @@ async function renderPhoneAssetOverlay(view: PhoneAssetOverlay | "", restoreFocu
   assetPanel.value = view === "menu" ? "" : view;
   if (view !== "archive") {
     archiveAccountAction.value = archiveDetailId.value = undefined;
+    archiveGroupMember.value = undefined;
     archiveListOrigin = undefined;
   }
   if (!restoreFocus) return;
@@ -1313,6 +1318,7 @@ async function renderArchiveDetail(id: number | undefined, action?: ArchiveAccou
   const closingAction = archiveAccountAction.value !== undefined && !action;
   archiveDetailId.value = id;
   archiveAccountAction.value = id === undefined ? undefined : action;
+  if (id !== archiveGroupMember.value) archiveGroupMember.value = undefined;
   await nextTick();
   if (phoneAssetOverlay.value !== "archive" || archiveDetailId.value !== id || archiveAccountAction.value !== action) return;
   if (action === "menu") archiveActionMenu.value?.focusFirst();
@@ -1331,7 +1337,7 @@ async function renderArchiveDetail(id: number | undefined, action?: ArchiveAccou
 }
 function openArchivedDetail(account: number, trigger: EventTarget | null) {
   const state = currentArchiveLayer();
-  if (!state || state.account !== undefined || phoneAssetOverlayReturning || !isArchivedAccount(account)) return;
+  if (!state || state.account !== undefined || phoneAssetOverlayReturning || activeAssetCreditGroup.value || !isArchivedAccount(account)) return;
   archiveListOrigin = {id:account, scroll:window.scrollY, trigger:trigger instanceof HTMLElement ? trigger : undefined};
   history.pushState({...history.state, assetHomeOverlay:{...state, account}}, "");
   void renderArchiveDetail(account);
@@ -1364,7 +1370,7 @@ function dismissArchivedDetail() {
   const state = currentArchiveLayer();
   if (state && state.account === archiveDetailId.value) {
     // Restore or invalidation can happen with a nested modal or loan plan open.
-    const layers = archiveLayerDepth(state, history.state);
+    const layers = archiveGroupMember.value !== undefined ? 1 : archiveLayerDepth(state, history.state);
     phoneAssetOverlayReturning = true;
     if (layers === 1) history.back();
     else history.go(-layers);
@@ -1381,6 +1387,12 @@ function syncPhoneAssetOverlayHistory(event: PopStateEvent) {
       (state.view === "archive" ? state.epoch === archiveScopeEpoch : phoneAssetMenuAllowed.value && ["menu", "groups"].includes(state.view))) {
     if (state.view === "archive") {
       const id: number | undefined = state.account;
+      if (id !== undefined && event.state.assetCreditGroup &&
+          (event.state.assetCreditGroup !== activeAssetCreditGroup.value?.token || id !== archiveGroupMember.value)) {
+        // Forward into a closed group action cannot expose its native member view.
+        history.back();
+        return true;
+      }
       if (id !== undefined && !isArchivedAccount(id)) {
         // Forward after a restore cannot reopen the former detail or strand the list
         // on a history entry that still points to an account that is no longer archived.
@@ -1549,12 +1561,13 @@ function orderedGroupNames(rows: Row[]) {
 const loansOnAssetHome = computed(() => prefs.value.loansOnAssetHome !== false);
 const orderedGroups = computed(() => orderedGroupNames(listedAccounts.value.filter(a =>
   loanAccountOnHome(a, !prefs.value.enabled || loansOnAssetHome.value, isPersonalLoan) && (a.visible || showHidden.value))));
+const groupScope = (a: Row) => [folderFor(a.id), !!a.visible, accountCreditProfile(a), isPersonalLoan(a)];
 const assetRows = computed(() => groupAssetRows(
   listedAccounts.value.filter(a => a.visible || showHidden.value),
   s.accountPresentationGroups ?? [], groupFor,
   // The wide view can reveal hidden rows without merging them into visible rows.
   // Keep the explicit folder (even if named like a default group) and loan scopes.
-  a => [folderFor(a.id), !!a.visible, isPersonalLoan(a)],
+  groupScope,
 ));
 const shownAssetRows = computed(() => {
   if (!prefs.value.enabled || loansOnAssetHome.value) return assetRows.value;
@@ -1565,43 +1578,192 @@ const phoneAssetRows = computed(() => new Map([...shownAssetRows.value].flatMap(
   const visible = rows.filter(row => row.first.visible);
   return visible.length ? [[name, visible] as const] : [];
 })));
-const hiddenCreditRows = computed(() => groupAssetRows(hiddenAssetAccounts.value, s.accountPresentationGroups ?? [], groupFor));
-type CreditGroupSurface = "phone" | "hidden" | "wide";
-const assetCreditOverviewDialog = ref<HTMLDialogElement>();
-const assetCreditOverviewBack = ref<HTMLButtonElement>();
-const activeAssetCreditGroup = shallowRef<{key:string; scope:string; surface:CreditGroupSurface; trigger:EventTarget | null}>();
-const overviewCreditMembers = computed(() => {
+const hiddenCreditRows = computed(() => groupAssetRows(hiddenAssetAccounts.value, s.accountPresentationGroups ?? [], groupFor, groupScope));
+type CreditGroupEntrance = "phone" | "hidden" | "wide" | "archive";
+type GroupSelection = {key:string; token:string; scope:string; surface:CreditGroupEntrance; readSurface:CreditGroupSurface; trigger?:HTMLElement; scroll:number};
+const creditGroupDialog = ref<HTMLDialogElement>();
+const creditGroupDetail = ref<InstanceType<typeof AssetCreditGroupDetail>>();
+const activeAssetCreditGroup = shallowRef<GroupSelection>();
+const groupProjection = shallowRef<CreditGroupProjection>();
+const groupProjectionFailed = ref(false);
+let groupReturning = false;
+let groupWriteTrigger: HTMLElement | undefined;
+let hiddenGroupSuspended = false;
+const creditGroupMembers = computed(() => {
   const group = activeAssetCreditGroup.value;
-  if (!group || route.value !== "assets" || group.scope !== hiddenScope.value ||
-      (group.surface === "hidden" && (!hiddenAssetsOpen.value || hiddenAssetId.value !== undefined)) ||
-      (group.surface !== "wide") !== phoneAssetHome.value) return;
-  const rows = group.surface === "hidden" ? hiddenCreditRows.value : group.surface === "phone" ? phoneAssetRows.value : shownAssetRows.value;
-  return [...rows.values()].flat().find(row => isMultiCurrencyCreditGroup(row.members) &&
+  if (!group || route.value !== "assets" || group.scope !== hiddenScope.value) return;
+  const surface = group.surface;
+  if (surface === "archive" ? !currentArchiveScope.value || (archiveDetailId.value !== undefined && archiveDetailId.value !== archiveGroupMember.value)
+      : (surface !== "wide") !== phoneAssetHome.value || (surface === "hidden"
+        ? !hiddenAssetsOpen.value || hiddenAssetsOwner !== group.scope || hiddenAssetId.value !== undefined
+        : hiddenAssetsOpen.value || !!assetPanel.value)) return;
+  const rows = surface === "archive" ? archiveRows.value : surface === "hidden" ? hiddenCreditRows.value
+    : surface === "phone" ? phoneAssetRows.value : shownAssetRows.value;
+  return [...rows.values()].flat().find(row => group.readSurface === serviceGroupSurface(surface, row.members) && isMultiCurrencyCreditGroup(row.members) &&
     assetCreditGroupKey(row.members) === group.key)?.members;
 });
-const overviewCredit = computed(() => overviewCreditMembers.value && assetCreditGroup(overviewCreditMembers.value, assetDisplayDay.value, credit.value));
-// Read-only destination for the whole asset row. The mixed-currency detail can
-// replace this overview using the same resolved members and projection.
-async function openAssetCreditGroup(members: Row[], trigger: EventTarget | null, surface: CreditGroupSurface) {
-  const scope = hiddenScope.value;
-  if (!scope || activeAssetCreditGroup.value || !isMultiCurrencyCreditGroup(members)) return;
-  const selection = {key:assetCreditGroupKey(members), scope, surface, trigger};
-  activeAssetCreditGroup.value = selection;
-  if (!overviewCreditMembers.value) { activeAssetCreditGroup.value = undefined; return; }
-  await nextTick();
-  if (activeAssetCreditGroup.value !== selection || !assetCreditOverviewDialog.value) return;
-  assetCreditOverviewDialog.value.showModal();
-  assetCreditOverviewBack.value?.focus({preventScroll:true});
+const creditGroup = computed(() => creditGroupMembers.value && assetCreditGroup(creditGroupMembers.value, assetDisplayDay.value, credit.value));
+function serviceGroupSurface(surface: CreditGroupEntrance, members: Row[]): CreditGroupSurface {
+  return surface === "archive" ? "archive" : members[0].visible ? "visible" : "hidden";
 }
-function closeAssetCreditGroup(restore = true) {
-  const trigger = activeAssetCreditGroup.value?.trigger;
-  assetCreditOverviewDialog.value?.close();
-  activeAssetCreditGroup.value = undefined;
-  if (restore && trigger instanceof HTMLElement && trigger.isConnected) trigger.focus({preventScroll:true});
-}
-watch(overviewCreditMembers, members => {
-  if (!members && activeAssetCreditGroup.value) closeAssetCreditGroup(false);
+watch([() => creditGroupMembers.value ? activeAssetCreditGroup.value : undefined, assetDisplayDay, () => s.events, () => s.settings], async ([group, asOf], _, onCleanup) => {
+  groupProjection.value = undefined;
+  groupProjectionFailed.value = false;
+  const members = creditGroupMembers.value, model = creditGroup.value;
+  if (!group || !members || !model) return;
+  let valid = true;
+  onCleanup(() => { valid = false; });
+  const requested = {book:book.value, owner:profileId.value, asOf, members:model.ids, surface:group.readSurface};
+  try {
+    const data = await api("creditGroup", requested) as CreditGroupProjection;
+    if (!valid || activeAssetCreditGroup.value !== group || !creditGroupMembers.value) return;
+    if (data.book !== requested.book || data.asOf !== asOf || data.currency !== "CNY" ||
+        !Array.isArray(data.members) || data.members.length !== requested.members.length ||
+        !requested.members.every((id, i) => data.members[i] === id)) throw Error("整卡账单范围不符");
+    groupProjection.value = data;
+  } catch {
+    if (valid) groupProjectionFailed.value = true;
+  }
 });
+const creditGroupPostings = computed<CreditGroupPosting[]>(() => {
+  const members = creditGroupMembers.value;
+  if (!members) return [];
+  const archived = activeAssetCreditGroup.value?.surface === "archive";
+  const byId = new Map<number, Row>(members.map(a => [a.id, a]));
+  const balances = new Map<number, number>(members.map(a => [a.id, a.balance]));
+  const rows: CreditGroupPosting[] = [], seen = new Set<number>();
+  const events = s.events.filter(e => e.book === book.value && e.postings.some(([id]:number[]) => byId.has(id)));
+  for (const event of accountPostingOrder(events)) {
+    if (seen.has(event.id)) continue;
+    seen.add(event.id);
+    const amounts = new Map<number, number>();
+    for (const [id, n] of event.postings) if (byId.has(id)) amounts.set(id, (amounts.get(id) ?? 0) + n);
+    const legs = [];
+    for (const [id, amount] of amounts) {
+      const account = byId.get(id)!, balance = balances.get(id)!;
+      balances.set(id, balance - amount);
+      if (accountReceiptVisible(account, event, archived)) legs.push({account, amount, balance});
+    }
+    if (legs.length) rows.push({event, legs});
+  }
+  return rows;
+});
+const creditGroupDebt = computed(() => {
+  const amount = cnyAssetBalance(creditGroupMembers.value ?? []);
+  return typeof amount === "bigint" ? formatCnyMoney(amount < 0n ? -amount : 0n) : amount;
+});
+const creditGroupNames = computed(() => new Map(accounts.value.map(a => [a.id, a.name])));
+async function showCreditGroup(restore = false) {
+  const selection = activeAssetCreditGroup.value;
+  await nextTick();
+  if (!selection || selection !== activeAssetCreditGroup.value || !creditGroupMembers.value || editor.value || archiveAccountAction.value) return;
+  if (hiddenGroupSuspended) {
+    if (hiddenAssetsDialog.value && !hiddenAssetsDialog.value.open) hiddenAssetsDialog.value.showModal();
+    hiddenGroupSuspended = false;
+  }
+  if (creditGroupDialog.value && !creditGroupDialog.value.open) creditGroupDialog.value.showModal();
+  if (restore && groupWriteTrigger?.isConnected) groupWriteTrigger.focus({preventScroll:true});
+  else creditGroupDetail.value?.focusBack();
+  groupWriteTrigger = undefined;
+}
+function openAssetCreditGroup(members: Row[], trigger: EventTarget | null, surface: CreditGroupEntrance) {
+  const scope = hiddenScope.value;
+  if (!scope || activeAssetCreditGroup.value || editor.value || detail.value || balanceAdjustment.value ||
+      assetAction.value || visibleAssetAction.value || archiveAccountAction.value || !isMultiCurrencyCreditGroup(members)) return;
+  const selection = {key:assetCreditGroupKey(members), token:randomUUID(), scope, surface, readSurface:serviceGroupSurface(surface, members),
+    trigger:trigger instanceof HTMLElement ? trigger : undefined,
+    scroll:surface === "hidden" ? hiddenAssetsDialog.value?.scrollTop ?? 0 : window.scrollY};
+  activeAssetCreditGroup.value = selection;
+  if (!creditGroupMembers.value) { activeAssetCreditGroup.value = undefined; return; }
+  accountTransactionError.value = "";
+  history.pushState({...history.state, assetCreditGroup:selection.token}, "");
+  void showCreditGroup();
+}
+async function finishCreditGroup(restore: boolean) {
+  const group = activeAssetCreditGroup.value;
+  if (!group) return;
+  creditGroupDialog.value?.close();
+  activeAssetCreditGroup.value = undefined;
+  groupReturning = false;
+  groupWriteTrigger = undefined;
+  if (history.state?.assetCreditGroup === group.token && archiveGroupMember.value === undefined) {
+    const {assetCreditGroup: _marker, ...other} = history.state;
+    history.replaceState(other, "");
+  }
+  if (editor.value === 'entry' && seed.value.assetGroupEntry) closeEditor();
+  const resumeHidden = hiddenGroupSuspended;
+  hiddenGroupSuspended = false;
+  await nextTick();
+  if (group.scope !== hiddenScope.value || route.value !== "assets") return;
+  if (group.surface === "hidden" && hiddenAssetsOpen.value && hiddenAssetsDialog.value) {
+    if (resumeHidden && !hiddenAssetsDialog.value.open) hiddenAssetsDialog.value.showModal();
+    if (restore) hiddenAssetsDialog.value.scrollTop = group.scroll;
+  } else if (restore) window.scrollTo(0, group.scroll);
+  if (restore && group.trigger?.isConnected) group.trigger.focus({preventScroll:true});
+}
+function closeAssetCreditGroup() {
+  const group = activeAssetCreditGroup.value;
+  if (!group || editor.value || detail.value || groupReturning) return;
+  if (history.state?.assetCreditGroup === group.token) {
+    groupReturning = true;
+    history.back();
+  } else void finishCreditGroup(true);
+}
+function syncCreditGroupHistory(event: PopStateEvent) {
+  const group = activeAssetCreditGroup.value;
+  if (!group) return false;
+  if (event.state?.assetCreditGroup === group.token) return false;
+  const same = group.scope === hiddenScope.value && routeFromHash() === "assets" &&
+    (group.surface === "hidden" ? event.state?.assetHiddenList === group.scope && event.state?.hiddenAssetId == null
+      : group.surface === "archive" ? event.state?.assetHomeOverlay?.view === "archive" && event.state?.assetHomeOverlay?.account === undefined
+      : !event.state?.assetHiddenList && !event.state?.assetHomeOverlay);
+  void finishCreditGroup(same);
+  return same;
+}
+watch(creditGroupMembers, members => {
+  if (!members && activeAssetCreditGroup.value) void finishCreditGroup(false);
+});
+watch([editor, archiveAccountAction], ([edit, archivedAction]) => {
+  if (!activeAssetCreditGroup.value) return;
+  if (edit || archivedAction) {
+    creditGroupDialog.value?.close();
+    if (activeAssetCreditGroup.value.surface === "hidden" && hiddenAssetsDialog.value?.open) {
+      hiddenGroupSuspended = true;
+      hiddenAssetsDialog.value.close();
+    }
+  } else void showCreditGroup(true);
+});
+const creditGroupChoices = computed(() => {
+  const members = creditGroupMembers.value ?? [];
+  const codes = (test: (a: Row) => boolean) => members.filter(a => test(a) && members.filter(x => x.currency === a.currency).length === 1)
+    .map(a => a.currency as string).sort();
+  const archived = activeAssetCreditGroup.value?.surface === "archive";
+  return {entry:archived ? [] : codes(a => canPostToAccount(book.value, a)),
+    repayment:archived ? [] : codes(canRepayAsset), archive:archived ? codes(() => true) : []};
+});
+function openCreditGroupEntry(kind: "entry" | "repayment", code: string, trigger?: HTMLElement) {
+  const group = activeAssetCreditGroup.value, members = creditGroupMembers.value;
+  if (!group || !members || !creditGroupDialog.value?.open || editor.value || detail.value || !creditGroupChoices.value[kind].includes(code)) return;
+  const account = members.find(a => a.currency === code)!;
+  const surface = group.readSurface;
+  if (surface === "archive") return;
+  groupWriteTrigger = trigger;
+  const scope: CreditGroupEntry = {members:creditGroup.value!.ids, surface, currency:code, side:kind === "repayment" ? "to" : "from"};
+  open("entry", {...assetEntrySeed(account, kind), assetGroupEntry:scope});
+}
+function manageArchivedGroupMember(code: string, trigger?: HTMLElement) {
+  const layer = currentArchiveLayer();
+  const account = creditGroupMembers.value?.find(a => a.currency === code);
+  if (!layer || layer.account !== undefined || !account || !creditGroupDialog.value?.open || !creditGroupChoices.value.archive.includes(code)) return;
+  groupWriteTrigger = trigger;
+  archiveGroupMember.value = account.id;
+  history.pushState({...history.state, assetHomeOverlay:{...layer, account:account.id, action:"menu"}}, "");
+  void renderArchiveDetail(account.id, "menu");
+}
+function openCreditGroupTransaction(id: number, button: HTMLButtonElement) {
+  const row = creditGroupPostings.value.find(r => r.event.id === id);
+  if (row) openAccountTransaction(id, button, row.legs[0].account.id, "creditGroup");
+}
 const assetRowOrders = computed<Partial<Record<AssetRowView, AssetRowOrders>>>(() => prefs.value.rowOrder ?? {});
 const assetOrderPending = ref(false);
 const assetOrderError = ref<{view: AssetRowView; scope: string; message: string}>();
@@ -1817,6 +1979,7 @@ const assetValuationText = computed(() => accounts.value.some(a => a.currency !=
   : "");
 const archivedAccounts = computed(() => accounts.value.filter(a => archivedIds.value.has(a.id)));
 const archivedGroups = computed(() => orderedGroupNames(archivedAccounts.value));
+const archiveRows = computed(() => groupAssetRows(archivedAccounts.value, s.accountPresentationGroups ?? [], groupFor, groupScope));
 const currentArchiveScope = computed(() => archiveAllowed.value && phoneAssetOverlay.value === "archive");
 const archiveAccount = computed(() => currentArchiveScope.value ? archivedAccounts.value.find(a => a.id === archiveDetailId.value) : undefined);
 watch(archiveAccount, account => {
@@ -2159,10 +2322,12 @@ window.addEventListener("resize", () => { if (menu.value) dismissMenu(); });
 const detailDialog = ref<HTMLDialogElement>();
 type AccountTransactionOrigin = {
   key: string; id: number; account: number; scope: string; path: string; scroll?: number;
-  view: "asset" | "hidden" | "archive"; trigger: HTMLElement; returning?: boolean; after?: (row: Row) => void;
+  view: "asset" | "hidden" | "archive" | "creditGroup"; groupToken?: string;
+  trigger: HTMLElement; returning?: boolean; after?: (row: Row) => void;
 };
 const accountTransaction = shallowRef<AccountTransactionOrigin>();
-const archiveTransactionReadOnly = computed(() => accountTransaction.value?.view === "archive");
+const archiveTransactionReadOnly = computed(() => accountTransaction.value?.view === "archive" ||
+  (accountTransaction.value?.view === "creditGroup" && activeAssetCreditGroup.value?.surface === "archive"));
 const accountTransactionNote = computed(() => {
   const event = detail.value, origin = accountTransaction.value;
   if (!event || !origin) return event?.note;
@@ -2188,12 +2353,15 @@ function markDetailClaim() {
 }
 function sameAccountTransactionOrigin(origin: AccountTransactionOrigin) {
   if (origin.scope !== hiddenScope.value || origin.path !== route.value) return false;
+  if (origin.view === "creditGroup") return !!origin.groupToken && origin.groupToken === activeAssetCreditGroup.value?.token &&
+    !!creditGroupMembers.value?.some(a => a.id === origin.account);
   if (origin.view === "archive") return archiveAccount.value?.id === origin.account;
   if (origin.view === "hidden") return hiddenAccount.value?.id === origin.account && !!hiddenAssetsDialog.value?.open;
   return !currentArchiveScope.value && !hiddenAssetsOpen.value && (loanPage.value?.panel === "detail"
     ? loanPage.value.accountId === origin.account : selectedAccount.value?.id === origin.account);
 }
 function accountTransactionEvent(id: number, accountId: number, view: AccountTransactionOrigin["view"] = "asset") {
+  if (view === "creditGroup") return creditGroupPostings.value.find(row => row.event.id === id && row.legs.some(leg => leg.account.id === accountId))?.event;
   const event = currentBookTransaction(id);
   const account = accounts.value.find(a => a.id === accountId);
   if (!account || !event) return;
@@ -2210,6 +2378,7 @@ function accountTransactionEvent(id: number, accountId: number, view: AccountTra
 function openAccountTransaction(id: number, trigger: HTMLButtonElement, account?: number, view: AccountTransactionOrigin["view"] = "asset") {
   if (account === undefined || detail.value || accountTransaction.value || balanceAdjustment.value || editor.value || assetAction.value || assetActionBusy.value || hiddenAssetsReturning || !hiddenScope.value) return;
   const origin = {key:randomUUID(), id, account, trigger, view, scope:hiddenScope.value, path:route.value,
+    groupToken:view === "creditGroup" ? activeAssetCreditGroup.value?.token : undefined,
     scroll:view === "archive" ? window.scrollY : undefined};
   if (!sameAccountTransactionOrigin(origin) || (view === "archive" && archiveAccountAction.value)) return;
   const event = accountTransactionEvent(id, account, view);
@@ -2253,9 +2422,11 @@ function finishTransactionDetail(restore = true) {
     if (!sameAccountTransactionOrigin(origin) || detail.value || editor.value) return;
     if (origin.scroll !== undefined) window.scrollTo(0, origin.scroll);
     if (origin.trigger.isConnected) origin.trigger.focus({preventScroll:true});
+    else if (origin.view === "creditGroup") creditGroupDetail.value?.focusBack();
     else (origin.view === "archive" ? archiveDetail.value : origin.view === "hidden" ? hiddenAssetDetail.value : assetDetail.value)?.focusTitle();
     const current = origin.after && accountTransactionEvent(origin.id, origin.account, origin.view);
     if (current) origin.after?.(current);
+    if (origin.view === "creditGroup" && editor.value) groupWriteTrigger = origin.trigger;
     const dialog = hiddenAssetsDialog.value;
     if (origin.view === "hidden" && editor.value && dialog?.open) suspendHiddenAssets(dialog, editorGeneration.value, origin.trigger);
   });
@@ -2278,7 +2449,8 @@ function dismissTransactionDetail(after?: (row: Row) => void) {
 function syncAccountTransactionHistory(event: PopStateEvent) {
   const origin = accountTransaction.value;
   if (!origin || event.state?.accountTransaction === origin.key) return false;
-  const sameLayer = origin.path === routeFromHash() && sameAccountTransactionOrigin(origin) && (origin.view === "hidden"
+  const sameLayer = origin.path === routeFromHash() && sameAccountTransactionOrigin(origin) && (origin.view === "creditGroup"
+    ? event.state?.assetCreditGroup === origin.groupToken : origin.view === "hidden"
     ? event.state?.assetHiddenList === origin.scope && event.state?.hiddenAssetId === origin.account
     : origin.view === "archive" ? event.state?.assetHomeOverlay?.account === origin.account
     : !event.state?.assetHiddenList && !event.state?.assetHomeOverlay);
@@ -2312,6 +2484,7 @@ function back() {
   if (editor.value) closeEditor();
   else if (detail.value) dismissTransactionDetail();
   else if (archiveAccountAction.value !== undefined) dismissArchiveAction();
+  else if (activeAssetCreditGroup.value) creditGroupDetail.value?.back();
   else if (archiveDetailId.value !== undefined) {
     if (!archiveDetail.value?.closePlan()) dismissArchivedDetail();
   } else if (phoneAssetOverlay.value) dismissPhoneAssetOverlay();
@@ -2459,12 +2632,22 @@ window.addEventListener("keydown", (e) => {
   <PersonalProfile v-else-if="route === 'profile' || route === 'password'" :key="route + profileId" :focus-password="focusProfilePassword" :display-name="displayName" @rename="rename" :owner="profileId" :avatar-url="avatarUrl" @avatar="setAvatar" @back="back" @logout="user = ''; detail = undefined; editor = ''; nav('books')" />
   <ArchivedAccounts v-else-if="assetHomeRoute && assetPanel === 'archive'" :key="hiddenScope"
     ref="archiveListView"
-    :accounts="archivedAccounts" :groups="archivedGroups" :group-for="groupFor"
+    :accounts="archivedAccounts" :groups="archivedGroups" :rows="archiveRows" :group-balance="assetRowBalance"
+    :as-of="assetDisplayDay" :credit="credit" :cny-money="formatCnyMoney" :masked="hidden"
     :balance="archivedAssetBalance" :money="assetMoney" :selected="archiveAccount?.id" :commit="commitArchiveAction"
     :operation="archiveAccountAction === 'restore' || archiveAccountAction === 'delete' ? archiveAccountAction : undefined"
-    :inert="archiveAccountAction === 'edit'" @open="openArchivedDetail" @dismiss="dismissArchiveAction" @back="back">
+    :inert="archiveAccountAction === 'edit'" @open="openArchivedDetail" @dismiss="dismissArchiveAction" @back="back"
+    @open-group="(members, trigger) => openAssetCreditGroup(members, trigger, 'archive')">
     <template #detail="{titleId}">
-      <AssetAccountDetail v-if="archiveAccount" :key="archiveAccount.id" ref="archiveDetail" :account="archiveAccount"
+      <section v-if="archiveAccount && archiveGroupMember !== undefined" class="archive-group-management">
+        <button type="button" @click="dismissArchiveAction">返回</button>
+        <h1 :id="titleId">管理归档记录 · {{ archiveAccount.name }} ({{ archiveAccount.currency }})</h1>
+        <button ref="archiveMore" type="button" aria-expanded="true" aria-haspopup="dialog" @click="dismissArchiveAction">更多</button>
+        <AssetAccountActions v-if="archiveAccountAction === 'menu' && archiveMore" ref="archiveActionMenu" archived mode="menu"
+          :account="archiveAccount" :anchor="archiveMore" :busy="false" error="" @change="$event === 'delete' ? chooseArchiveAction('delete') : dismissArchiveAction()"
+          @edit="chooseArchiveAction('edit')" @restore="chooseArchiveAction('restore')" />
+      </section>
+      <AssetAccountDetail v-else-if="archiveAccount" :key="archiveAccount.id" ref="archiveDetail" :account="archiveAccount"
         :flows="accountFlows(archiveAccount, true)" :credit="credit[archiveAccount.id]" :display="display"
         :show-signs="personal.showSigns" :masked="hidden" :title-id="titleId" archived mobile
         :transaction-error="accountTransactionError" :lookup-transaction="(id, account) => accountTransactionEvent(id, account, 'archive')"
@@ -3032,7 +3215,7 @@ window.addEventListener("keydown", (e) => {
           <p v-if="hiddenAssetId === undefined && assetOrderError?.view === 'hidden' && assetOrderError.scope === hiddenScope" role="alert" class="asset-order-error">排序未保存：{{ assetOrderError.message }}</p>
           <HiddenAssetsList v-if="hiddenAssetsOpen" v-show="hiddenAssetId === undefined"
             :key="profileId+'/'+book" :accounts="hiddenAssetAccounts" :groups="s.accountPresentationGroups ?? []"
-            :order="prefs.enabled ? prefs.groups : assetGroups" :group-for="groupFor" :type-for="accountType" :subtotal="hiddenAssetSubtotal"
+            :order="prefs.enabled ? prefs.groups : assetGroups" :group-for="groupFor" :split-by="groupScope" :type-for="accountType" :subtotal="hiddenAssetSubtotal"
             :credit-subtotal="creditGroupSubtotal" :balance="hiddenAssetBalance" :money="creditAssetMoney" :credit="credit" :as-of="assetDisplayDay" :masked="hidden" :cny-money="formatCnyMoney"
             :row-orders="assetRowOrders.hidden"
             :inactive="!!hiddenQuick || hiddenAssetId !== undefined || assetOrderPending"
@@ -3062,15 +3245,6 @@ window.addEventListener("keydown", (e) => {
             </template>
             <p v-else role="status">账户不可用</p>
           </div>
-        </dialog>
-        <dialog v-if="overviewCreditMembers && overviewCredit" ref="assetCreditOverviewDialog" class="delete-dialog"
-          aria-label="信用账户概览" :data-credit-group="overviewCredit.key" @cancel.prevent="closeAssetCreditGroup()"
-          @keydown="cycleFocus($event, assetCreditOverviewDialog)">
-          <h2>{{ overviewCreditMembers[0].name }}</h2>
-          <p v-if="overviewCredit.schedule?.hint" :title="overviewCredit.schedule.title">{{ overviewCredit.schedule.hint }}</p>
-          <AssetRowAmounts :balance="assetRowBalance(overviewCreditMembers)" currency="CNY" :money="creditAssetMoney" :masked="hidden"
-            v-bind="assetGroupQuotaAmounts(overviewCredit.quota, assetDisplayDay, formatCnyMoney)" />
-          <button ref="assetCreditOverviewBack" type="button" autofocus @click="closeAssetCreditGroup()">返回</button>
         </dialog></template
       >
       <template v-else-if="route === 'savings'"
@@ -3289,6 +3463,17 @@ window.addEventListener("keydown", (e) => {
       </button>
     </dialog>
   </div>
+  <dialog v-if="creditGroupMembers && creditGroup" ref="creditGroupDialog" class="credit-group-dialog"
+    aria-label="账户详情" :data-credit-group="creditGroup.key" :data-credit-surface="activeAssetCreditGroup?.surface"
+    @cancel.stop.prevent="creditGroupDetail?.back()" @keydown="cycleFocus($event, creditGroupDialog)">
+    <AssetCreditGroupDetail ref="creditGroupDetail" :members="creditGroupMembers" :as-of="assetDisplayDay"
+      :masked="hidden" :show-signs="personal.showSigns" :archived="activeAssetCreditGroup?.surface === 'archive'"
+      :rows="creditGroupPostings" :projection="groupProjection" :load-failed="groupProjectionFailed"
+      :debt="creditGroupDebt" :quota="creditGroup.quota" :fallback-hint="creditGroup.schedule?.hint"
+      :choices="creditGroupChoices" :account-name="id => creditGroupNames.get(id)" :native-money="creditAssetMoney" :cny-money="formatCnyMoney"
+      :transaction-error="accountTransactionError" @back="closeAssetCreditGroup" @transaction="openCreditGroupTransaction"
+      @entry="openCreditGroupEntry" @manage-archive="manageArchivedGroupMember" />
+  </dialog>
   <dialog v-if="deletion" ref="deleteDialog" class="delete-dialog" :class="{'receipt-delete':deletingReceipt}" role="alertdialog" aria-modal="true"
     aria-labelledby="delete-title" @cancel="deleting && $event.preventDefault()" @close="deletion = undefined">
     <h2 id="delete-title">确定删除这条数据？</h2>
@@ -3298,7 +3483,7 @@ window.addEventListener("keydown", (e) => {
       <button :disabled="deleting" @click="confirmDeletion">确定删除</button></div>
   </dialog>
   <RuleEditor v-if="['rule','editRule'].includes(editor)" :rule="editor==='editRule'?seed:undefined" :owner="profileId" @close="editor=''" />
-  <Editor v-else-if="editor" :key="profileId + '/' + editorGeneration" @template-saved="editor=''; if ($event && s.settings.templateReturnHome) nav('books')" @fresh="open('entry')" :owner="profileId" :action="editor" :seed="seed" :scoped-asset="!!hiddenEditor" @close="closeEditor" />
+  <Editor v-else-if="editor" :key="profileId + '/' + editorGeneration" @template-saved="editor=''; if ($event && s.settings.templateReturnHome) nav('books')" @fresh="open('entry')" :owner="profileId" :action="editor" :seed="seed" :scoped-asset="!!hiddenEditor || !!activeAssetCreditGroup" @close="closeEditor" />
   <Editor v-if="archiveAccountAction === 'edit' && archiveAccount" :key="`${hiddenScope}:${archiveAccount.id}:archive-editor`"
     :owner="profileId" action="editAccount" :seed="{...archiveAccount, book}" scoped-asset archived-asset @close="dismissArchiveAction" />
   <BalanceAdjustmentSheet v-if="balanceAdjustment && selectedAdjustmentAccount" :book="balanceAdjustment.book"
@@ -3312,6 +3497,9 @@ window.addEventListener("keydown", (e) => {
 .bill-detail-tags :deep(.transaction-tags) { justify-content: end; margin-top: 0; text-align: start; }
 .asset-account-group .asset-row-balance { min-width: 0; overflow-wrap: anywhere; text-align: end; font-variant-numeric: tabular-nums; }
 .delete-dialog { inset:0; margin:auto; width:min(80vw,310px); padding:22px 18px 16px; color:white; background:#292929; border:0; border-radius:20px; text-align:center }
+.credit-group-dialog { width:min(100%, 44rem); max-height: min(90dvh, 52rem); padding: 12px 18px max(16px, env(safe-area-inset-bottom));
+  border:0; border-radius:20px; color:var(--text); background:var(--bg); overscroll-behavior:contain; }
+.credit-group-dialog::backdrop { background:rgb(0 0 0 / 42%); }
 .visible-asset-dialog { color: var(--text); background: var(--card); }
 .visible-asset-buttons { display: flex; justify-content: center; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
 .asset-order-error { margin: 12px 16px; color: var(--coral); }

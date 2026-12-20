@@ -446,6 +446,9 @@ def mutate(s, action, p, *, protected=(), native_opening=None, stamp=None, manua
     if action in ("expense", "income", "transfer", "repayment", "correct", "advance") and not replaying.get():
         from .asset_preferences import validate_selection
         validate_selection(s, action, p)
+        if "assetGroupEntry" in p:
+            from .credit_groups import validate_group_entry
+            validate_group_entry(s, action, p)
     if action in ("income", "expense", "transfer", "repayment"):
         entry = ordinary(s, action, p)
         if manual_claim:

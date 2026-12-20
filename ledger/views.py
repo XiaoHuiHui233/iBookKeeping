@@ -111,6 +111,11 @@ def api(request, path):
             return JsonResponse(
                 value_accounts(snapshot(user), p["currency"], p["date"])
             )
+        if path == "creditGroup":
+            from .credit_groups import group_detail
+
+            require(type(p.get("owner")) is int and p["owner"] == user.pk, "登录账户已切换")
+            return JsonResponse(group_detail(snapshot(user), p))
         if path == "credit":
             from .credit import add_group_quotas, asset_display, at_date, summary
             from .credit_accounts import credit_profile, iso_date

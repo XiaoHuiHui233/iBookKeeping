@@ -85,6 +85,96 @@ class CreditDisplay(TestCase):
         self.assertEqual(status, 200)
         return response[str(account)]
 
+    def test_group_uses_one_calendar_and_dated_rates_or_actual_settlement(self):
+        state = self.ledger.state
+        state["installments"] = []
+        schedule = dict(statementDay=24, statementIncludesDay=False, repaymentMode="afterStatement", repaymentOffsetDays=18)
+        state["accounts"][0].update(visible=True, accountDisplay=schedule)
+        state["accounts"][1].update(visible=True, name="Standalone")
+        state["accounts"].append(dict(id=8, name="Imported", kind="借入", subtype="贷记卡",
+                                       visible=True, currency="HKD", balance=0, included=True))
+        state["accountPresentationGroups"][0].append(8)
+        state["accounts"][-1]["accountDisplay"] = schedule
+        state["settings"]["rates"]["USD/CNY"]["2027-01-10"] = "9"
+        state["settings"]["rates"]["HKD/CNY"] = {"2027-01-02": "0.9"}
+        def row(ident, day, currency, kind, postings, **values):
+            return dict(id=ident, book=1, kind=kind, date=day, time="12:00", currency=currency,
+                        expense=0, income=0, postings=postings, tags=[], note="", **values)
+        state["events"] += [
+            row(20, "2026-12-23", "USD", "expense", [[3, -1000]]),
+            row(21, "2026-12-24", "USD", "expense", [[3, -500]], confirmedRate="8.2", rateTarget="CNY"),
+            row(22, "2026-12-25", "USD", "transfer", [[3, -500], [8, 3700]]),
+            row(23, "2027-01-02", "CNY", "repayment", [[4, -7400], [3, 1000]], gross=7100, fee=300),
+            row(24, "2027-01-03", "HKD", "expense", [[8, -200]]),
+            {**row(25, "2027-01-03", "USD", "expense", [[3, -1000]]), "book": 2},
+            row(26, "2027-01-15", "USD", "expense", [[3, -300]]),
+        ]
+        self.ledger.save(update_fields=["state"])
+        params = dict(book=1, members=[3, 8], asOf="2027-01-05", surface="visible")
+        status, result = self.api("creditGroup", params)
+        self.assertEqual(status, 200, result)
+        self.assertEqual(result["members"], [3, 8])
+        self.assertEqual(result["billingCycle"]["statementDate"], "2027-01-24")
+        self.assertEqual(result["flowsCny"], {"6": "-14250", "20": "-7125", "21": "-4100", "22": "0", "23": "7100", "24": "-180", "26": "-2700"})
+        dec, jan = (result["statements"][issue] for issue in ["2026-12-24", "2027-01-24"])
+        self.assertEqual((dec["total"], dec["remaining"], dec["repaymentDate"]), ("7125", "25", "2027-01-11"))
+        self.assertEqual((jan["start"], jan["total"], jan["remaining"]), ("2026-12-24", "4280", "4280"))
+        for change in [dict(members=[3, 4, 8]), dict(members=[3]), dict(surface="archive"), dict(book=999), dict(owner=-1)]:
+            self.assertEqual(self.api("creditGroup", {**params, **change})[0], 400, change)
+        state["settings"]["rates"].pop("HKD/CNY")
+        self.ledger.save(update_fields=["state"])
+        _, missing = self.api("creditGroup", params)
+        self.assertIsNone(missing["flowsCny"]["24"])
+        self.assertIsNone(missing["statements"]["2027-01-24"]["total"])
+        self.assertEqual(missing["statements"]["2026-12-24"]["remaining"], "25")
+        state["settings"]["assetBooks"] = {"1": {"archivedAccounts": [3, 8]}}
+        self.ledger.save(update_fields=["state"])
+        self.assertEqual(self.api("creditGroup", params)[0], 400, "archived identity cannot be read from an ordinary row")
+        status, archived = self.api("creditGroup", {**params, "surface":"archive"})
+        self.assertEqual(status, 200)
+        self.assertEqual(archived["statements"], missing["statements"])
+        state["settings"]["assetBooks"] = {}
+        state["accounts"][0]["visible"] = state["accounts"][-1]["visible"] = False
+        state["accounts"][-1]["accountDisplay"] = {**schedule, "statementIncludesDay":True}
+        self.ledger.save(update_fields=["state"])
+        status, hidden = self.api("creditGroup", {**params, "surface":"hidden"})
+        self.assertEqual(status, 200)
+        self.assertIsNone(hidden["billingCycle"], "conflicting calendars never pick the first member")
+        self.assertEqual(hidden["statements"], {})
+        self.assertIn("21", hidden["flowsCny"])
+
+    def test_group_payment_pins_the_receiving_end_and_rejects_drift(self):
+        state = self.ledger.state
+        for account in state["accounts"]:
+            account["visible"] = True
+        self.ledger.save(update_fields=["state"])
+        funding = apply(self.user, "account", dict(book=1, name="Funding CNY", kind="钱包", currency="CNY",
+                        included=True, visible=True, date="2026-12-01", amount="500"), "group-funding")["id"]
+        scope = dict(members=[3, 4], surface="visible", currency="USD", side="to")
+        data = dict(owner=self.user.pk, book=1, account=funding, to=3, currency="CNY", amount="71.00", received="10.62",
+                    date="2026-12-24", time="12:00", timezone="Asia/Shanghai", tags=[], note="fixture",
+                    assetGroupEntry=scope)
+        for i, changes in enumerate((dict(to=5), dict(account=4), dict(assetGroupEntry={**scope, "surface":"archive"}))):
+            with self.assertRaisesRegex(ValueError, "整卡|合并信用"):
+                apply(self.user, "transfer", {**data, **changes}, f"group-refuse-{i}")
+        result = apply(self.user, "transfer", data, "group-success")
+        self.ledger.refresh_from_db()
+        self.assertEqual([(r["id"], r["postings"]) for r in self.ledger.state["events"] if r["kind"] == "transfer"],
+                         [(result["id"], [[funding, -7100], [3, 1062]])])
+        self.assertEqual(apply(self.user, "transfer", data, "group-success")["id"], result["id"])
+        changed = self.ledger.state
+        changed["accounts"][0]["visible"] = False
+        self.ledger.save(update_fields=["state"])
+        with self.assertRaisesRegex(ValueError, "合并信用"):
+            apply(self.user, "transfer", data, "group-drift")
+        native = backup(self.user)
+        self.user.delete()
+        self.user = get_user_model().objects.create(username=self._testMethodName)
+        restore(self.user, native)
+        restored = Ledger.objects.get(owner=self.user).state
+        self.assertEqual([(r["id"], r["postings"]) for r in restored["events"] if r["kind"] == "transfer"],
+                         [(result["id"], [[funding, -7100], [3, 1062]])])
+
     def operate(self, mode=None, payload=None, previous=None):
         dest = io.StringIO()
         args = ["--ledger", str(self.ledger.pk), "--book", "1", "--account", "3"]

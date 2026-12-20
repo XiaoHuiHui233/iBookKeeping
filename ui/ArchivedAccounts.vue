@@ -3,7 +3,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, useId,
 import AssetRowContent from "./AssetRowContent.vue";
 import AssetRowAmounts from "./AssetRowAmounts.vue";
 import Icon from "./Icon.vue";
-import { accountType } from "./assetPreferences";
+import { accountType, isMultiCurrencyCreditGroup } from "./assetPreferences";
 import { translate as t } from "./settingsMenu";
 import { cycleFocus, outsideDialog } from "./surfaces/dialog";
 import { randomUUID } from "./uuid";
@@ -12,30 +12,30 @@ import type { Row } from "./store";
 const props = defineProps<{
   accounts: Row[];
   groups: string[];
-  groupFor: (account: Row) => string;
+  rows: Map<string, { first: Row; members: Row[] }[]>;
   balance: (account: Row) => string;
+  groupBalance: (members: Row[]) => string;
   money: (amount: number, currency: string) => string;
+  asOf: string;
+  credit: Row;
+  cnyMoney: (cents: bigint) => string;
+  masked: boolean;
   selected?: number;
   operation?: "restore" | "delete";
   commit: (operation: "restore" | "delete", account: number, key: string) => Promise<unknown>;
 }>();
-const emit = defineEmits<{back: []; open: [id: number, trigger: EventTarget | null]; dismiss: []}>();
+const emit = defineEmits<{back: []; open: [id: number, trigger: EventTarget | null];
+  openGroup: [members: Row[], trigger: EventTarget | null]; dismiss: []}>();
 const id = useId();
 const title = ref<HTMLElement>();
 const dialog = ref<HTMLDialogElement>();
 const cancel = ref<HTMLButtonElement>();
 const collapsed = ref(new Set<string>());
 const sections = computed(() => {
-  const rows = new Map<string, Row[]>();
-  // Keep each archived native account separate: the restore command takes one ID.
-  for (const account of props.accounts) {
-    const name = props.groupFor(account);
-    if (!rows.has(name)) rows.set(name, []);
-    rows.get(name)!.push(account);
-  }
   return props.groups.flatMap(name => {
-    const members = rows.get(name);
-    return members?.length ? [{name, members}] : [];
+    const rows = props.rows.get(name)?.flatMap(({members}) =>
+      isMultiCurrencyCreditGroup(members) ? [members] : members.map(account => [account]));
+    return rows?.length ? [{name, rows}] : [];
   });
 });
 function toggle(name: string) {
@@ -112,7 +112,7 @@ onBeforeUnmount(() => { if (dialog.value?.open) dialog.value.close(); });
       </header>
       <div class="archived-accounts-inset archived-accounts-body">
         <p v-if="!sections.length" class="archived-accounts-empty">暂无归档账户</p>
-        <section v-for="({name, members}, index) in sections" :key="name" class="archived-accounts-group">
+        <section v-for="({name, rows}, index) in sections" :key="name" class="archived-accounts-group">
           <h2>
             <button type="button" class="archived-group-toggle" :aria-expanded="!collapsed.has(name)"
               :aria-controls="`${id}-group-${index}`" @click="toggle(name)">
@@ -120,10 +120,12 @@ onBeforeUnmount(() => { if (dialog.value?.open) dialog.value.close(); });
             </button>
           </h2>
           <ul :id="`${id}-group-${index}`" class="archived-account-list" :hidden="collapsed.has(name)" role="list">
-            <li v-for="account in members" :key="account.id">
-              <AssetRowContent layout="archive" :members="[account]" :type-for="accountType" @open="open(account, $event)">
+            <li v-for="members in rows" :key="members[0].id">
+              <AssetRowContent layout="archive" :members="members" :type-for="accountType" :as-of="asOf" :credit="credit"
+                :balance="groupBalance" :money="money" :cny-money="cnyMoney" :masked="masked"
+                @open="open(members[0], $event)" @open-group="(group, trigger) => { if (!busy && selected === undefined) emit('openGroup', group, trigger); }">
                 <template #figures>
-                  <AssetRowAmounts :balance="balance(account)" :currency="account.currency" :money="money" />
+                  <AssetRowAmounts :balance="balance(members[0])" :currency="members[0].currency" :money="money" />
                 </template>
               </AssetRowContent>
             </li>

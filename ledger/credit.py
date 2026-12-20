@@ -6,7 +6,7 @@ from .credit_accounts import billing_cycle, credit_profile
 from .service import lookup
 
 
-def _activity(state, ident, *, cycle_details=False, held=()):
+def _activity(state, ident, *, cycle_details=False, held=(), record_charge=None):
     account = lookup(state["accounts"], ident)
     deferred = 0
     unrecognized_bill_principal = 0
@@ -15,6 +15,13 @@ def _activity(state, ident, *, cycle_details=False, held=()):
     posting_dates = set()
     partial = {}
     originals = set()
+    by_id = {e["id"]: e for e in state["events"]} if record_charge else {}
+
+    def charge(day, amount, event):
+        statements[day] += amount
+        if record_charge and amount:
+            record_charge(day, amount, event)
+
     for plan in state["installments"]:
         p = plan["params"]
         if p["account"] != ident:
@@ -45,7 +52,7 @@ def _activity(state, ident, *, cycle_details=False, held=()):
             deferred += sum(r["principal"] for r in plan["rows"] if not r["posted"])
         for row in plan["rows"]:
             if row["posted"]:
-                statements[row["date"]] += row["principal"] + row["interest"]
+                charge(row["date"], row["principal"] + row["interest"], by_id.get(row["posted"]))
     for e in state["events"]:
         legs = [n for aid, n in e["postings"] if aid == ident]
         delta = sum(legs)
@@ -54,9 +61,9 @@ def _activity(state, ident, *, cycle_details=False, held=()):
             if delta > 0 and e["kind"] in ("transfer", "repayment"):
                 transfers[e["date"]] += delta
         if e["id"] in partial:
-            statements[e["date"]] += e["expense"] - partial[e["id"]]
+            charge(e["date"], e["expense"] - partial[e["id"]], e)
         elif delta and e["id"] not in originals and e["kind"] not in ("installment", "principal", "opening"):
-            statements[e["date"]] -= delta
+            charge(e["date"], -delta, e)
     limit = account.get("limit")
     return dict(
         debt=max(0, -account["balance"] - unrecognized_bill_principal),
@@ -84,18 +91,24 @@ def at_date(state, as_of):
                              for p in state["installments"]]}
 
 
-def asset_display(state, ident, book, as_of):
-    from .credit_display import SCHEDULE_FIELDS, active, historical_purchase, hold_matches
-    from .revolving_statements import statements
-
-    account = lookup(state["accounts"], ident)
-    profile = active(state, book, account, as_of) or {}
-    currency = account["currency"]
+def credit_display_schedule(account, profile):
+    from .credit_display import SCHEDULE_FIELDS
     schedule = {key: value for key, value in account.get("accountDisplay", {}).items() if key in SCHEDULE_FIELDS}
     # Do not stitch together incompatible native and imported cycle modes.
     native_schedule = bool({"statementDay", "repaymentDay", "repaymentMode", "statementMode"} & schedule.keys())
     if not native_schedule:
         schedule = {**profile.get("schedule", {}), **schedule}
+    return schedule, native_schedule
+
+
+def asset_display(state, ident, book, as_of):
+    from .credit_display import active, historical_purchase, hold_matches
+    from .revolving_statements import statements
+
+    account = lookup(state["accounts"], ident)
+    profile = active(state, book, account, as_of) or {}
+    currency = account["currency"]
+    schedule, native_schedule = credit_display_schedule(account, profile)
     cycle = billing_cycle(schedule, as_of)
     holds = {h["plan"]: h for h in profile.get("holds", ())}
     held = set()

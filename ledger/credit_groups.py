@@ -1,0 +1,213 @@
+"""One read-only CNY statement projection for an explicitly grouped credit card."""
+from collections import defaultdict
+from decimal import Decimal, InvalidOperation
+from functools import lru_cache
+
+from .asset_preferences import archived_account_ids, book_state, settings_for, visible_events
+from .credit import _activity, credit_display_schedule
+from .credit_accounts import billing_cycle, credit_profile, iso_date
+from .credit_display import active
+from .currency_catalog import converted_minor, resolve
+from .revolving_statements import statements
+from .service import lookup, require
+
+
+def members_in_scope(state, book, ids: list[int], surface):
+    require(type(book) is int, "账本编号无效")
+    lookup(state["books"], book)
+    if type(ids) is not list or len(ids) < 2 or any(type(i) is not int or i <= 0 for i in ids):
+        raise ValueError("合并信用成员无效")
+    require(ids == sorted(set(ids)), "合并信用成员无效")
+    require(surface in ("visible", "hidden", "archive"), "合并信用入口无效")
+    archived = set(archived_account_ids(state, book))
+    folders = {ident: name for name, rows in settings_for(state, book).get("folders", {}).items() for ident in rows}
+    accounts = {a["id"]: a for a in state["accounts"] if a.get("assetBook") in (None, book) and not a.get("placeholder")}
+    matches = [group for group in state.get("accountPresentationGroups", ()) if set(ids).intersection(group)]
+    require(len(matches) == 1 and ids[0] in accounts, "合并信用成员未获核实")
+
+    def partition(account):
+        ident = account["id"]
+        return (account["name"], account["kind"], account.get("assetBook"),
+                bool(account.get("visible")), ident in archived, folders.get(ident), credit_profile(account, state.get("mortgages", ())))
+
+    anchor = accounts[ids[0]]
+    scope = partition(anchor)
+    expected = sorted(i for i in matches[0] if i in accounts and partition(accounts[i]) == scope)
+    expected_surface = "archive" if scope[4] else "visible" if scope[3] else "hidden"
+    require(ids == expected and surface == expected_surface, "合并信用账户身份或入口已改变")
+    members = {i: accounts[i] for i in ids}
+    require(len({a["currency"] for a in members.values()}) > 1 and
+            all(credit_profile(a, state.get("mortgages", ())) == "revolving" for a in members.values()),
+            "该账户不是多币种循环信用账户")
+    return members
+
+
+def validate_group_entry(state, action, payload):
+    params = payload["assetGroupEntry"]
+    require(type(params) is dict and params.keys() == {"members", "surface", "currency", "side"}
+            and params["surface"] in ("visible", "hidden"), "整卡记账范围无效")
+    book = payload["book"]
+    members = members_in_scope(state, book, params["members"], params["surface"])
+    matching = [a["id"] for a in members.values() if a["currency"] == params["currency"]]
+    require(len(matching) == 1, "整卡金额币种不能唯一确定账户")
+    if params["side"] == "to":
+        prefs = settings_for(state, book)
+        require(action == "transfer" and payload.get("to") == matching[0] and type(payload.get("to")) is int
+                and type(payload.get("account")) is int and payload["account"] not in members
+                and prefs["enabled"] and prefs["repayment"], "整卡还款的转入端或权限已改变")
+    else:
+        require(params["side"] == "from" and action in ("expense", "income", "transfer") and
+                type(payload.get("account")) is int and payload["account"] == matching[0]
+                and (action != "transfer" or type(payload.get("to")) is int), "整卡记账端或金额币种已改变")
+
+
+def _schedule(state, book, members, as_of):
+    # Only the configured or signed schedule is evidence; per-currency debt or
+    # due status must not decide which calendar applies to the whole card.
+    facts = []
+    since = None
+    for account in members.values():
+        profile = active(state, book, account, as_of) or {}
+        schedule, native = credit_display_schedule(account, profile)
+        fields = {key: schedule[key] for key in ("statementMode", "statementDay", "statementIncludesDay",
+                  "repaymentMode", "repaymentDay", "repaymentOffsetDays") if key in schedule}
+        day = 31 if fields.get("statementMode") == "monthEnd" else fields.get("statementDay")
+        rule = (("afterStatement", fields.get("repaymentOffsetDays")) if fields.get("repaymentMode") == "afterStatement"
+                else ("fixed", fields.get("repaymentDay")))
+        facts.append((fields, (day, fields.get("statementIncludesDay") is not False, rule)))
+        if not native and profile.get("schedule"):
+            since = max(since or profile["validFrom"], profile["validFrom"])
+    if any(fact[1] != facts[0][1] for fact in facts):
+        return {}, None
+    return facts[0][0], since
+
+
+def _signed_pair(event):
+    if not event or event["kind"] not in ("transfer", "repayment") or len(event["postings"]) != 2:
+        return None
+    out = [(i, n) for i, n in event["postings"] if n < 0]
+    inc = [(i, n) for i, n in event["postings"] if n > 0]
+    return (out[0], inc[0]) if len(out) == len(inc) == 1 and out[0][0] != inc[0][0] else None
+
+
+def _valuation(state, members):
+    accounts = {a["id"]: a for a in state["accounts"] if not a.get("placeholder")}
+    quotes = {}
+
+    def convert(day, ident, amount, event):
+        if not amount:
+            return 0
+        code = members[ident]["currency"]
+        offset = 0
+        pair = _signed_pair(event)
+        if pair:
+            (out, debit), (inc, receipt) = pair
+            fee = event.get("fee", 0)
+            fee = fee if type(fee) is int and 0 <= fee < -debit else 0
+            if out in members and inc in members:
+                # The two exchanged principals are internal. A real source fee
+                # still leaves this card and belongs to its native debit.
+                if ident == inc or (ident == out and amount == debit and not fee):
+                    return 0
+                if ident == out and amount == debit:
+                    amount = -fee
+            elif code != "CNY":
+                if ident == inc and amount == receipt and accounts.get(out, {}).get("currency") == "CNY":
+                    # The funding account's transfer fee isn't received by the card.
+                    return -debit - fee
+                if ident == out and amount == debit and accounts.get(inc, {}).get("currency") == "CNY":
+                    if not fee:
+                        return -receipt
+                    amount, offset = -fee, -receipt
+        if code == "CNY":
+            return amount
+        if event and event.get("currency") == code and event.get("rateTarget") == "CNY" and event.get("confirmedRate"):
+            try:
+                rate = Decimal(event["confirmedRate"])
+                if rate.is_finite() and rate > 0:
+                    return offset + converted_minor(amount, rate, "CNY")
+            except (InvalidOperation, TypeError, ValueError):
+                pass
+        key = code, day
+        if key not in quotes:
+            quotes[key] = resolve(state, code, "CNY", day)
+        quote = quotes[key]
+        return offset + converted_minor(amount, quote["rate"], "CNY") if quote else None
+
+    return convert
+
+
+def _period(fields, since, day):
+    try:
+        cycle = billing_cycle(fields, day)
+        return cycle if cycle and (not since or cycle["start"] >= since) else None
+    except (ValueError, OverflowError):
+        return None
+
+
+def group_detail(state, request):
+    book, ids, surface, as_of = (request.get(k) for k in ("book", "members", "surface", "asOf"))
+    require(2 <= iso_date(as_of).year <= 9997, "账单日期无效")
+    members = members_in_scope(state, book, ids, surface)
+    # Keep other current-book accounts for exact transfer counterpart currency,
+    # but only selected members contribute charges or appear as grouped rows.
+    scoped = book_state(state, book)
+    fields, since = _schedule(scoped, book, members, as_of)
+    @lru_cache(maxsize=None)
+    def period_at(day):
+        return _period(fields, since, day)
+
+    active_cycle = period_at(as_of)
+    convert = _valuation(scoped, members)
+    flows = {}
+    dates = set()
+    payments = defaultdict(int)
+    net = defaultdict(int)
+    unknown_charges = set()
+    unknown_payments = set()
+    permitted = {e["id"] for e in visible_events(scoped)} if surface == "visible" else None
+
+    for event in scoped["events"]:
+        day = event["date"]
+        legs = [(i, n) for i, n in event["postings"] if i in members]
+        if not legs:
+            continue
+        if permitted is None or event["id"] in permitted:
+            amounts = [convert(day, i, n, event) for i, n in legs]
+            flows[event["id"]] = None if None in amounts else str(sum(amounts))
+        if active_cycle and period_at(day):
+            dates.add(day)
+
+    def record(ident, day, amount, event):
+        if day > as_of or not (period := period_at(day)):
+            return
+        paid = amount < 0 and event and event["kind"] in ("transfer", "repayment")
+        value = convert(day, ident, -amount, event)
+        if value is not None:
+            net[day] -= value
+            if paid:
+                payments[day] += value
+        else:
+            (unknown_payments if paid else unknown_charges).add(period["statementDate"])
+
+    if active_cycle:
+        for ident in ids:
+            _activity(scoped, ident, record_charge=lambda day, amount, event: record(ident, day, amount, event))
+    periods = statements(fields, active_cycle, net, payments, dates, as_of) if active_cycle else {}
+    known_payment_periods = {period_at(day)["statementDate"] for day, amount in payments.items() if amount}
+    first_unknown_charge = min(unknown_charges, default="9999")
+    first_unknown_payment = min(unknown_payments, default="9999")
+    last_payment = max(known_payment_periods | unknown_payments, default="")
+    for issue, period in periods.items():
+        # Earlier uncertain debt can consume a payment that would otherwise
+        # lower this cycle. Never present the known-only calculation as exact.
+        uncertain_total = (issue in unknown_charges or issue >= first_unknown_payment
+                           or (issue > first_unknown_charge and issue in known_payment_periods))
+        uncertain_remaining = (uncertain_total or last_payment > issue >= first_unknown_charge
+                               or (bool(unknown_payments) and period["remaining"] > 0))
+        period["total"] = None if uncertain_total else str(period["total"])
+        period["remaining"] = None if uncertain_remaining else str(period["remaining"])
+        if issue in unknown_charges:
+            period["hasCharges"] = None
+    return dict(book=book, members=ids, asOf=as_of, currency="CNY", schedule=fields,
+                billingCycle=active_cycle, statements=periods, flowsCny=flows)

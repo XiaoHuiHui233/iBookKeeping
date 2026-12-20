@@ -3561,6 +3561,7 @@
 !ledger/categories.py
 !ledger/category_files.py
 !ledger/credit.py
+!ledger/credit_groups.py
 !ledger/currency_catalog.py
 !ledger/entries.py
 !ledger/exchange.py
@@ -7165,6 +7166,7 @@
 !ui/App.vue
 !ui/AppearanceSettings.vue
 !ui/ArchivedAccounts.vue
+!ui/AssetCreditGroupDetail.vue
 !ui/AssetAccountActions.vue
 !ui/AssetAccountDetail.vue
 !ui/AssetGestureRow.vue
@@ -7247,6 +7249,7 @@
 !ui/asset-home.css
 !ui/assetLoans.ts
 !ui/assetPreferences.ts
+!ui/creditGroupDetail.ts
 !ui/topUpAccount.ts
 !ui/bankCatalogs.json
 !ui/billMap.ts
@@ -7332,6 +7335,6 @@
 !ledger/transfer_endpoints.py
 !dist/assets/BillMap-B_2XlUEk.css
 !ui/transferProjection.ts
-!dist/assets/BillMap-CfCo94sX.js
-!dist/assets/index-Cg0lgTtl.js
-!dist/assets/index-Di7PBMgW.css
+!dist/assets/BillMap-DwgI-7Jp.js
+!dist/assets/index-BPW6WB8a.js
+!dist/assets/index-D0vsO49R.css

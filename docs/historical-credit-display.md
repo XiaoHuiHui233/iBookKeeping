@@ -49,6 +49,13 @@
 
 前端 `assetCreditGroup(members, asOf, credit)` 只接收 `groupAssetRows` 的最终成员；返回 `key`（账本 ID / 升序成员 ID，用于当前登录身份及入口内的查看，不是写入 ID）、`ids`、`quota` 和一致的 `schedule`。`AssetRowContent` 通过 `openGroup(members, trigger)` 把整卡交给目标界面。组级查看与原生流水写入端分开，不能用额度证据中的最小 ID 默认写到某个币种账户。
 
+### 统一详情、账单与记账端
+
+- 手机、宽屏、隐藏列表及归档列表都打开 `AssetCreditGroupDetail.vue`。`members` 是当前账本内、由同一个经过核实的合并关系和当前展示范围得出的确切成员；不按币种建详情，不从名称反推合并。当前欠款是该组 `assetSummary.balancesCny` 的负余额转正，额度仍只读 `groupQuota`。原币流水逐笔展示实际挂账腿，组内转账只出现一条，保存两端原币及原始精度；计入账单时组内本金不算新欠款或还款，实际费用仍计入。
+- 登录后 `POST /api/v1/creditGroup` 传 `{owner,book,asOf,members,surface}`。`members` 是升序原生账户 ID，`surface` 为 `visible`、`hidden` 或 `archive`。服务端重验同一账本、已核实关系及当前名称、账户类别、分组、可见性和归档身份；接口只读。响应回显 `book`、`asOf`、`members`，`currency` 固定为 `CNY`。`schedule`、`billingCycle` 和 `statements` 供整卡账单与布局复用，只有一致的已核实账期才用于归期；没有完整有效账期时 `billingCycle:null`，流水按自然月排列。`statements` 按出账日索引，`total`、`remaining` 为人民币分字符串或 `null`。`flowsCny` 按原始流水 ID 索引，均为人民币有符号分字符串或 `null`，不替代原币流水。`null` 不等于零。已出账待还用原生先冲较早账单的规则，未来流水不能冲抵当日应还。
+- 折算历史原币优先用可验证的 CNY 实际转账对端（不含非本卡费用）或本笔确认汇率，其次用已有的交易日或更早的有效报价。没有可用证据则保留原币并标记缺汇率；不拿今天的汇率改历史。当前账面折合余额的估值口径与历期账单独立，页面不代表银行实时报出的账单或额度。
+- 在详情点「记一笔／还款」后才选该笔金额币种；选择只在唯一且可记账的本组成员中解析，不能以组键直接写。仍调用普通 `/api/v1/write` 的 `expense`、`income` 或 `transfer`；从整卡来的新流水附 `assetGroupEntry:{members,surface,currency,side}`。`side:"from"` 锁定记账端，`side:"to"` 锁定还款入账端；跨币不自动填折算实收。服务端在原有账户／币种校验之外重验组和该端；备份仍回放原命令及原币端点。归档显示混合历史但不允许记账、复制或更正历史；独立的「管理归档」复用原生的归档编辑、恢复及删除保护。
+
 ## 可信主机预演、应用、读回
 
 私有载荷与来源留在受限操作目录，不上传开发工作区和看板。先在隔离恢复库预演，正式数据由获准操作员单独绑定并核对。使用发布态项目运行环境和原签名密钥：

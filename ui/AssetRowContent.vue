@@ -30,7 +30,10 @@ function openFrom(event?: MouseEvent) {
 }
 function openRowBackground(event: MouseEvent) {
   if (archived.value) {
-    if (!event.defaultPrevented) emit("open", event.currentTarget);
+    if (!event.defaultPrevented) {
+      if (combinedCredit.value) emit("openGroup", props.members, event.currentTarget);
+      else emit("open", event.currentTarget);
+    }
     return;
   }
   // A child button owns its own action and, for currency members, its focus.
@@ -41,7 +44,7 @@ const first = computed(() => props.members[0]);
 const grouped = computed(() => props.members.length > 1);
 const wide = computed(() => props.layout === "wide");
 const archived = computed(() => props.layout === "archive");
-const combinedCredit = computed(() => !archived.value && isMultiCurrencyCreditGroup(props.members));
+const combinedCredit = computed(() => isMultiCurrencyCreditGroup(props.members));
 const creditGroup = computed(() => combinedCredit.value && props.asOf ? assetCreditGroup(props.members, props.asOf, props.credit) : undefined);
 const label = computed(() => archived.value ? "" : assetRowExclusion(props.members));
 const exclusionId = `${useId()}-asset-exclusion`;
@@ -85,6 +88,7 @@ const describeMember = (member: Row) => member.included === false ? description.
   <component :is="archived ? 'button' : 'div'" class="asset-row-content"
     :class="[`asset-row-${layout}`, { 'asset-row-credit-account': creditType }, archived ? undefined : layout === 'hidden' ? 'hidden-asset-row' : 'row']"
     :type="archived ? 'button' : undefined"
+    :aria-label="archived && combinedCredit ? detailLabel : undefined" :aria-haspopup="archived && combinedCredit ? 'dialog' : undefined"
     @click="openRowBackground">
     <component :is="wide ? 'div' : archived ? 'span' : 'button'" ref="heading"
       class="asset-row-heading" :class="wide || archived ? undefined : layout === 'hidden' ? 'hidden-asset-open' : 'account-name'"
