@@ -6,8 +6,9 @@ import Icon from "./Icon.vue";
 import LoanAdjustmentRow from "./LoanAdjustmentRow.vue";
 import TransactionTags from "./TransactionTags.vue";
 import { loanAssetSummary } from "./assetPreferences";
+import { calendarDaysBetween } from "./creditSchedule";
 import { bounds } from "./ledgerRange";
-import { loanMonths, loanReminder, type LoanFlows, type LoanPosting, type LoanView } from "./loanPlan";
+import { loanMonths, loanReminder, stageDue, type LoanFlows, type LoanPosting, type LoanView } from "./loanPlan";
 import { timePrefs, today, type Row } from "./store";
 
 const props = defineProps<{
@@ -24,10 +25,19 @@ const emit = defineEmits<{
 const title = ref<HTMLElement>(), planButton = ref<HTMLButtonElement>();
 defineExpose({ focusTitle: () => title.value?.focus({preventScroll:true}), focusPlan: () => planButton.value?.focus({preventScroll:true}) });
 const schedule = computed(() => loanReminder(props.model, props.account, today()));
+const due = computed(() => stageDue(props.model));
+const dueHint = computed(() => {
+  const days = calendarDaysBetween(today(), due.value?.date);
+  return days === undefined ? "还款日未核对" : days < 0 ? "已到期，未确认还款" : days === 0 ? "今日还款" : `${days} 天后还款`;
+});
 const referenceDay = computed(() => loanAssetSummary(props.account)?.monthlyDay);
-const fields = computed(() => props.account.accountDisplay ?? {});
+const fields = computed(() => {
+  const stage = props.model.plan?.stage;
+  return stage ? {firstRepaymentDate:stage.firstRepaymentDate, repaymentMethod:stage.method, loanRate:stage.rate}
+    : props.account.accountDisplay ?? {};
+});
 const months = computed(() => loanMonths(props.flows, props.model.plan,
-  date => bounds(date, "按月查看", timePrefs.value)[0].slice(0, 7)));
+  date => props.model.plan?.version === 2 ? date.slice(0, 7) : bounds(date, "按月查看", timePrefs.value)[0].slice(0, 7)));
 const expanded = ref(new Map<string, boolean>());
 const opened = (period: string, index: number) => expanded.value.get(period) ?? index === 0;
 function toggle(period: string, index: number, event: Event) {
@@ -52,12 +62,18 @@ function toggle(period: string, index: number, event: Event) {
       </div>
       <p v-if="archived" class="loan-detail-meta">账户余额 ({{ account.currency }}) {{ money(account.balance) }}</p>
       <p v-if="model.settled" class="loan-detail-settled">已还清<template v-if="model.plan?.settledOn"> · {{ model.plan.settledOn }}</template></p>
-      <div class="loan-detail-remaining">
+      <div v-if="due" class="loan-detail-due">
+        <span>第 {{ due.period }} 期应还（{{ account.currency }}）</span>
+        <strong>{{ money(due.amount) }}</strong>
+        <p class="loan-detail-meta">剩余未还本息 {{ money(model.remainingTotal) }}<template v-if="model.remainingTotal === null"> · 剩余本金 {{ money(model.remainingPrincipal) }}</template></p>
+        <p class="loan-detail-meta"><template v-if="due.date">还款日 {{ due.date }} · </template>{{ dueHint }}</p>
+      </div>
+      <div v-else class="loan-detail-remaining">
         <div><span>剩余未还{{ model.remainingTotal === null ? '本金' : '' }}（{{ account.currency }}）</span>
           <strong>{{ money(model.remainingTotal ?? model.remainingPrincipal) }}</strong></div>
         <button type="button" aria-label="调整余额" :disabled="archived || blocked" :title="archived ? '请先恢复账户' : undefined" @click="emit('adjust', $event.currentTarget)"><Icon name="edit" :size="18" /></button>
       </div>
-      <p class="loan-detail-meta">还款日历<template v-if="referenceDay"> · 原约定每月 {{ referenceDay }} 日</template>
+      <p v-if="!due" class="loan-detail-meta">还款日历<template v-if="referenceDay"> · 原约定每月 {{ referenceDay }} 日</template>
         · {{ model.settled ? '已结清，不再提醒' : schedule ? `${schedule}还款` : '暂无已知还款日' }}</p>
       <p class="loan-detail-meta">贷款总额（本息） {{ money(model.total) }}<template v-if="model.total === null"> · 未核对本息</template></p>
       <p v-if="fields.firstRepaymentDate || fields.repaymentMethod || fields.loanRate" class="loan-detail-meta">
@@ -83,6 +99,7 @@ function toggle(period: string, index: number, event: Event) {
           <article v-if="payment" class="loan-payment-row">
             <div>
               <strong>贷款还款</strong>
+              <small v-if="model.plan?.version === 2 && postingView(posting).route">{{ postingView(posting).route }}</small>
               <small>本金 {{ money(payment.principal) }} · 利息 {{ money(payment.interest) }}</small>
               <small class="loan-source-links">
                 <button type="button" :data-event-id="payment.principalEvent" aria-haspopup="dialog" :disabled="blocked"
@@ -95,7 +112,9 @@ function toggle(period: string, index: number, event: Event) {
             </div>
             <div class="loan-payment-total">
               <b>{{ money(payment.principal + payment.interest, showSigns) }}</b>
-              <small>欠款 {{ money(payment.balanceBefore) }} → {{ money(payment.balanceAfter) }}</small>
+              <small v-if="payment.remainingInterestAfter != null">还后本息 {{ money(payment.balanceAfter + payment.remainingInterestAfter) }}</small>
+              <small v-else-if="model.plan?.version === 2">还后本金 {{ money(payment.balanceAfter) }} · 本息未核对</small>
+              <small v-else>欠款 {{ money(payment.balanceBefore) }} → {{ money(payment.balanceAfter) }}</small>
             </div>
           </article>
           <AccountPostingRow v-else v-bind="postingView(posting)" @transaction="(id, trigger) => emit('transaction', id, trigger)" />
@@ -122,6 +141,9 @@ function toggle(period: string, index: number, event: Event) {
 .loan-detail-remaining { display: flex; align-items: end; gap: 6px; margin-top: 8px; }
 .loan-detail-remaining span, .loan-detail-remaining strong { display: block; }
 .loan-detail-remaining strong { font-size: clamp(25px, 6vw, 34px); line-height: 1.15; overflow-wrap: anywhere; }
+.loan-detail-due { margin-top: 12px; }
+.loan-detail-due > span { display: block; color: var(--muted); font-size: 13px; }
+.loan-detail-due > strong { display: block; font-size: clamp(30px, 9vw, 42px); line-height: 1.1; font-family: var(--amount-font); overflow-wrap: anywhere; }
 .loan-plan-link, .loan-source-links button { color: var(--blue); background: transparent; padding: 4px 6px; min-height: 34px; }
 .loan-period > summary, .loan-day-heading, .loan-payment-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, max-content); align-items: baseline; gap: 6px; }
 .loan-period > summary { grid-template-columns: minmax(0, 1fr) minmax(0, max-content) 15px; cursor: pointer; }

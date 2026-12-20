@@ -2,16 +2,17 @@
 import { computed } from "vue";
 import type { Row } from "./store";
 
-const props = defineProps<{profile: "revolving" | "loan"; fields: Row; amount: string}>();
+const props = defineProps<{profile: "revolving" | "loan"; fields: Row; amount: string; loanTerms?: Row; verifiedPaid?: number}>();
 const emit = defineEmits<{ amount: [event: Event] }>();
 const days = Array.from({length: 31}, (_, i) => i + 1);
 const methods = ["等额本息", "等额本金"];
-const legacyMethod = computed(() => props.fields.repaymentMethod && !methods.includes(props.fields.repaymentMethod)
-  ? props.fields.repaymentMethod : undefined);
+const terms = computed(() => props.loanTerms ?? props.fields);
+const legacyMethod = computed(() => terms.value.repaymentMethod && !methods.includes(terms.value.repaymentMethod)
+  ? terms.value.repaymentMethod : undefined);
 const value = (event: Event) => (event.target as HTMLInputElement).value;
-function optionalNumber(key: string, event: Event) {
+function optionalNumber(key: string, event: Event, fields = props.fields) {
   const raw = value(event);
-  props.fields[key] = raw === "" ? undefined : Number(raw);
+  fields[key] = raw === "" ? undefined : Number(raw);
 }
 function statementMode(event: Event) {
   const mode = value(event);
@@ -60,20 +61,22 @@ const repaymentCaption = computed(() => props.fields.repaymentMode === "afterSta
         :checked="fields.statementIncludesDay !== false" @change="fields.statementIncludesDay = ($event.target as HTMLInputElement).checked"></label>
     </template>
     <template v-else>
-      <label class="with-unit">贷款年利率<input aria-label="年利率" inputmode="decimal" v-model.trim="fields.loanRate" maxlength="120" placeholder="未设置"><span class="arrow">{{ fields.loanRate && !/[%％]$/.test(fields.loanRate) ? '%' : '' }}</span></label>
-      <label class="with-unit">还款方式<select aria-label="还款方式" :value="fields.repaymentMethod ?? ''" @change="fields.repaymentMethod = value($event)">
+      <label class="with-unit">贷款年利率<input aria-label="年利率" inputmode="decimal" v-model.trim="terms.loanRate" maxlength="120" placeholder="未设置"><span class="arrow">{{ terms.loanRate && !/[%％]$/.test(terms.loanRate) ? '%' : '' }}</span></label>
+      <label class="with-unit">还款方式<select aria-label="还款方式" :value="terms.repaymentMethod ?? ''" @change="terms.repaymentMethod = value($event)">
         <option value="">未设置</option><option v-if="legacyMethod" :value="legacyMethod">{{ legacyMethod }}</option>
         <option v-for="method in methods" :key="method">{{ method }}</option>
       </select><span class="arrow"></span></label>
-      <label v-if="fields.loanTerm != null">原贷款期<input aria-label="原贷款期" v-model.trim="fields.loanTerm" maxlength="120"></label>
-      <label class="with-unit">贷款期数<input type="number" min="1" max="600" step="1" aria-label="总期数"
-        :value="fields.loanTotalPeriods ?? ''" @change="optionalNumber('loanTotalPeriods', $event)" placeholder="未设置"><span v-if="fields.loanTotalPeriods != null">期</span><span class="arrow"></span></label>
-      <label class="with-unit">已还期数<input type="number" min="0" :max="fields.loanTotalPeriods ?? 600" step="1" aria-label="已还期数"
+      <label v-if="!loanTerms && fields.loanTerm != null">原贷款期<input aria-label="原贷款期" v-model.trim="fields.loanTerm" maxlength="120"></label>
+      <label class="with-unit">贷款期数<input type="number" :min="Math.max(verifiedPaid ?? 1, 1)" max="600" step="1" aria-label="总期数"
+        :value="terms.loanTotalPeriods ?? ''" @change="optionalNumber('loanTotalPeriods', $event, terms)" placeholder="未设置"><span v-if="terms.loanTotalPeriods != null">期</span><span class="arrow"></span></label>
+      <label v-if="verifiedPaid != null" class="with-unit">已还期数<input type="number" aria-label="已还期数" readonly :value="verifiedPaid"><span>期</span></label>
+      <label v-else class="with-unit">已还期数<input type="number" min="0" :max="fields.loanTotalPeriods ?? 600" step="1" aria-label="已还期数"
         title="记录实际已还期数，不会创建还款流水" :value="fields.loanPaidPeriods ?? ''" @change="optionalNumber('loanPaidPeriods', $event)" placeholder="未设置"><span v-if="fields.loanPaidPeriods != null">期</span></label>
     </template>
   </section>
   <section v-if="profile === 'loan'">
-    <label class="with-unit">首次还款日<input type="date" aria-label="首次还款日" v-model="fields.firstRepaymentDate"><span class="arrow"></span></label>
+    <label class="with-unit">首次还款日<input type="date" aria-label="首次还款日" v-model="terms.firstRepaymentDate"><span class="arrow"></span></label>
+    <p v-if="loanTerms" class="stage-settings-note">设置不会改写已核实的期表、已还期数或还款流水。</p>
   </section>
   <section aria-label="还款提醒设置">
     <details class="schedule-choice">
@@ -107,4 +110,5 @@ section > label.with-unit {gap:0;font-variant-numeric:tabular-nums}
 .with-unit .arrow {pointer-events:none}
 .with-unit input::-webkit-datetime-edit {text-align:right;padding:0}
 .with-unit input::-webkit-date-and-time-value {text-align:right}
+.stage-settings-note { margin: 0; padding: 5px 12px 10px 0; color: var(--muted); font-size: 12px; }
 </style>

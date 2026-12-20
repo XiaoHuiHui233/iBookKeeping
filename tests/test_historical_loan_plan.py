@@ -6,6 +6,7 @@ import unittest
 from copy import deepcopy
 from pathlib import Path
 from types import ModuleType
+from typing import Any
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -72,7 +73,7 @@ class Fixture(unittest.TestCase):
             events = self.ledger.state["events"]
             payments.append(dict(date=date, principal=principal, interest=interest,
                                  principalEvent=events[-2]["id"], interestEvent=events[-1]["id"]))
-        self.payload = dict(version=1, book=1, account=2, sourceId="synthetic-loan", currency="CNY",
+        self.payload: dict[str, Any] = dict(version=1, book=1, account=2, sourceId="synthetic-loan", currency="CNY",
                             principal=10000, totalPeriods=3, paidPeriods=1, settledOn="2024-01-20", payments=payments,
                             installments=[dict(period=1, date="2024-01-10", status="paid", principal=3000, interest=500, rate="3.5"),
                                           dict(period=3, date="2024-03-10", status="waived", principal=4000, interest=400, rate="3.2")],
@@ -195,6 +196,102 @@ class Fixture(unittest.TestCase):
         projected = self.call("state")[1]["historicalLoanPlans"][0]["totals"]
         self.assertEqual((projected["remainingPrincipal"], projected["remainingInterest"], projected["total"]), (7000,900,11400))
         self.assertEqual(after["events"], state["events"])
+
+    def short_stage(self):
+        for key in ("principalEvent", "interestEvent"):
+            apply(self.user, "deleteEntry", {"id": self.payload["payments"][1][key], "owner": self.user.pk,
+                                             "version": 1, "book": 1}, "stage-remove-" + key)
+        apply(self.user, "repayment", dict(book=1, account=3, to=2, date="2024-02-10", amount="30"), "stage-principal")
+        apply(self.user, "expense", dict(book=1, account=3, date="2024-02-10", amount="2"), "stage-interest")
+        self.ledger.refresh_from_db()
+        p, i = self.ledger.state["events"][-2:]
+        return {**self.payload, "version":2, "principal":7000, "settledOn":None, "adjustments":[],
+                "stage":dict(openingEvent=self.payload["payments"][0]["principalEvent"], balanceEvent=p["id"],
+                             firstRepaymentDate="2024-02-10", rate="2.65", method="等额本息",
+                             remainingPrincipal=4000, remainingInterest=800),
+                "payments":[dict(date=p["date"], principal=3000, interest=200, principalEvent=p["id"], interestEvent=i["id"],
+                                 periods=[1], remainingInterestAfter=800)],
+                "installments":[dict(period=1,date="2024-02-10",status="paid",principal=3000,interest=200,rate="2.65"),
+                                dict(period=3,date="2024-04-10",status="remaining",principal=1900,interest=300,rate="2.65")]}
+
+    def test_short_stage_replays_a_sparse_snapshot_without_moving_money(self):
+        active = self.short_stage()
+        before = deepcopy(self.ledger.state)
+        self.assertEqual(self.operate("--dry-run", active)["status"], "validated")
+        receipt = self.operate("--apply", active)
+        self.assertEqual(self.operate()["digest"], receipt["digest"])
+        self.assertEqual(self.operate("--apply", active)["status"], "unchanged")
+        status, result = self.call("state")
+        self.assertEqual(status, 200)
+        plan, = result["historicalLoanPlans"]
+        self.assertEqual((plan["principal"], plan["paidPeriods"], plan["nextPeriod"]), (7000, 1, 2))
+        self.assertRegex(plan["stage"]["stageKey"], r"^[0-9a-f]{64}$")
+        self.assertEqual({k:v for k,v in plan["stage"].items() if k != "stageKey"},
+                         dict(firstRepaymentDate="2024-02-10", rate="2.65", method="等额本息"))
+        self.assertEqual(plan["totals"], dict(paidPrincipal=3000, paidInterest=200, paidComplete=True,
+                                             remainingPrincipal=4000, remainingInterest=800, total=8000))
+        payment, = plan["payments"]
+        self.assertEqual((payment["balanceBefore"], payment["balanceAfter"], payment["remainingInterestAfter"]), (7000,4000,800))
+        self.assertEqual([p["status"] for p in plan["installments"]], ["paid", "remaining"])
+        self.assertEqual(self.call("state", book=5)[1]["historicalLoanPlans"], [])
+        self.ledger.refresh_from_db()
+        self.assertEqual({k: v for k, v in self.ledger.state.items() if k != "historicalLoanPlans"}, before)
+        native = backup(self.user)
+        self.ledger.delete()
+        restore(self.user, native)
+        self.ledger = Ledger.objects.get(owner=self.user)
+        self.assertEqual(self.call("state")[1]["historicalLoanPlans"], [plan])
+        self.assertEqual({k: v for k, v in self.ledger.state.items() if k != "historicalLoanPlans"}, before)
+
+    def test_short_stage_rejects_mismatched_anchors_and_does_not_infer_payment(self):
+        active = self.short_stage()
+        for key, value in [("openingEvent", 6), ("balanceEvent", 6), ("firstRepaymentDate", "2024-02-11"),
+                           ("remainingPrincipal", 3999), ("remainingInterest", 10)]:
+            with self.subTest(key=key), self.assertRaises(CommandError):
+                self.operate("--apply", {**active, "stage":{**active["stage"], key:value}})
+        with self.assertRaises(CommandError):
+            self.operate("--dry-run", {**active, "payments":[{**active["payments"][0], "periods":[3]}]})
+        with self.assertRaises(CommandError):
+            self.operate("--dry-run", {**active, "paidPeriods":0, "installments":active["installments"][1:]})
+        self.assertEqual(self.operate()["status"], "missing")
+        self.operate("--apply", active)
+        apply(self.user, "repayment", dict(book=1, account=3, to=2, date="2024-03-10", amount="5"), "new-unbound-principal")
+        self.ledger.refresh_from_db()
+        self.assertEqual(self.operate()["status"], "stale")
+        self.assertEqual(self.call("state")[1]["historicalLoanPlans"], [])
+        self.assertEqual(self.ledger.state["accounts"][0]["balance"], -3500)
+
+    def test_stage_settings_save_and_replay_without_editing_verified_plan(self):
+        self.operate("--apply", self.short_stage())
+        plan, = self.call("state")[1]["historicalLoanPlans"]
+        terms = dict(stageKey=plan["stage"].get("stageKey", "a" * 64), loanPrincipal="70.00", loanTotalPeriods=3,
+                     loanRate="2.55", repaymentMethod="等额本息", firstRepaymentDate="2024-02-10")
+        prefs = dict(version=1, loanStageTerms=terms, repaymentReminder=True, reminderTime="08:15")
+        data = dict(owner=self.user.pk, book=1, id=2, editVersion=1, name="Loan", included=True, note="", accountDisplay=prefs)
+        for invalid in ({**terms, "loanPaidPeriods":2}, {**terms, "stageKey":"arbitrary"}, {**terms, "loanRate":"2.5e1"},
+                        {**terms, "loanPrincipal":"0"}):
+            option = dict(data, accountDisplay=dict(prefs, loanStageTerms=invalid))
+            self.assertEqual(self.call("write", dict(action="editAccount", key="invalid-stage-terms", data=option))[0], 400)
+        self.ledger.refresh_from_db()
+        events = deepcopy(self.ledger.state["events"])
+        self.assertEqual(self.call("write", dict(action="editAccount", key="stage-terms", data=data))[0], 200)
+        observed = self.call("state")[1]
+        self.assertEqual(observed["historicalLoanPlans"], [plan])
+        self.assertEqual(next(a for a in observed["accounts"] if a["id"] == 2)["accountDisplay"], prefs)
+        saved = backup(self.user)
+        self.ledger.delete()
+        restore(self.user, saved)
+        state = Ledger.objects.get(owner=self.user).state
+        self.assertEqual(state["events"], events)
+        self.assertEqual(next(a for a in state["accounts"] if a["id"] == 2)["accountDisplay"], prefs)
+
+    def test_backdated_payment_invalidates_remaining_interest_even_with_same_latest_id(self):
+        active = self.short_stage()
+        self.operate("--apply", active)
+        apply(self.user, "repayment", dict(book=1, account=3, to=2, date="2024-02-09", amount="1"), "earlier-principal")
+        self.ledger.refresh_from_db()
+        self.assertEqual(self.operate()["status"], "stale")
+        self.assertEqual(self.call("state")[1]["historicalLoanPlans"], [])
 
 
 if __name__ == "__main__":

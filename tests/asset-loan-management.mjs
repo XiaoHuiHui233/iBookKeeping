@@ -566,7 +566,8 @@ async function mountHiddenAssets(extraAccounts = [], loanFixture = {}) {
       session:{user:'fixture',profileId:19}, 'state-version':{version:String(writes.length+1)},
       state:{books:[{id:7,name:'样本账本'},{id:8,name:'其他账本'}],accounts,events, historicalLoanPlans:loanFixture.plans,
         catalogs:{7:{expense:{其他:{name:'其他',parent:'',hidden:false}}}},
-        accountPresentationGroups:[[101,102,103]],currencyPrefs:fixture.currencyPrefs,settings:{multiBookEnabled:true,assetBooks:{7:saved}}},
+        accountPresentationGroups:[[101,102,103]],currencyPrefs:fixture.currencyPrefs,settings:{multiBookEnabled:true,assetBooks:{7:saved},
+          timePreferences:loanFixture.timePreferences}},
       assetSummary:{balances:{101:700,102:250,103:100},balancesCny:{101:'700',102:'1800',103:'90'},...loanFixture.assetSummary},credit:loanFixture.credit ?? {},
       'fx-quotes':{rows:[]},
     };
@@ -751,6 +752,83 @@ test('verified historical loan receipts and plan share the phone, hidden and wid
     await click('未绑定贷款样本详情');
     assert.match(text(detail()), /未核对本息/);
     assert.deepEqual(v.writes,[]);
+  } finally { v.app.unmount(); phone.value = true; }
+});
+
+test('shortened loan detail presents the next unconfirmed payment, not the balance or a later period', async () => {
+  const stageKey = 'f'.repeat(64);
+  const old = {version:1,loanPrincipal:'100',loanTotalPeriods:24,loanPaidPeriods:15,loanRate:'5',firstRepaymentDate:'2023-01-01'};
+  const account = a(231,'房贷','缩期样本',{balance:-4000,accountDisplay:old});
+  const wallet = a(232,'钱包','还款来源样本');
+  const event = (id,date,kind,postings,extra={}) => ({id,book:7,kind,date,postings,
+    time:'09:00',currency:'CNY',expense:0,income:0,tags:[],canEdit:true,...extra});
+  const events = [event(240,'2025-03-01','opening',[[231,-10000]]),
+    event(241,'2025-03-14','repayment',[[232,-3000],[231,3000]]),
+    event(242,'2025-04-06','repayment',[[232,-3000],[231,3000]]),
+    event(243,'2025-04-06','expense',[[232,-200]],{expense:200})];
+  const plan = {version:2,book:7,account:231,currency:'CNY',principal:7000,totalPeriods:3,paidPeriods:1,settledOn:null,
+    stage:{stageKey,firstRepaymentDate:'2025-04-06',rate:'2.65',method:'等额本息'},nextPeriod:2,
+    installments:[{period:1,date:'2025-04-06',status:'paid',principal:3000,interest:200,rate:'2.65'},
+      {period:2,date:'2025-05-06',status:'remaining',principal:1900,interest:500,rate:'2.65'},
+      {period:3,date:'2025-06-06',status:'remaining',principal:2100,interest:300,rate:'2.65'}],
+    payments:[{principalEvent:242,interestEvent:243,date:'2025-04-06',principal:3000,interest:200,
+      balanceBefore:7000,balanceAfter:4000,remainingInterestAfter:800}],adjustments:[],
+    totals:{total:8000,paidPrincipal:3000,paidInterest:200,paidComplete:true,remainingPrincipal:4000,remainingInterest:800}};
+  const v = await mountHiddenAssets([account,wallet],{events,plans:[plan],timePreferences:{monthStart:10}});
+  const surface = key => v.all().find(el => String(el.props.class).split(' ').includes(key));
+  const detail = () => surface('loan-account-detail'), sheet = () => surface('loan-plan-page');
+  const click = async (name,scope) => { const button = v.click(name,scope && flatten(scope)); await v.settle(); return button; };
+  try {
+    await click('缩期样本详情');
+    assert.match(text(detail()), /第 2 期应还（CNY）¥24(?:\.00)?剩余未还本息 ¥48(?:\.00)?/);
+    assert.match(text(detail()), /还款日 2025-05-06.*未确认还款/);
+    assert.match(text(detail()), /贷款总额（本息） ¥80(?:\.00)?.*已还 1 \/ 3 期/);
+    assert.ok(v.find('button','更多',flatten(detail())));
+    assert.equal(v.find('button','记一笔',flatten(detail())).props.disabled,false);
+    assert.deepEqual(flatten(detail()).filter(n => n.tag === 'summary').map(n => text(n).slice(0,9)), ['2025年 04月','2025年 03月']);
+    assert.match(text(surface('loan-payment-row')), /还款来源样本 → 缩期样本.*¥32(?:\.00)?.*还后本息 ¥48(?:\.00)?/);
+    assert.match(text(detail()), /04-06流入 ¥32(?:\.00)?/);
+    await click('查看贷款计划',detail());
+    assert.match(text(sheet()), /贷款金额（CNY）¥70(?:\.00)?.*已还本息.*剩余本息.*已还本金.*剩余本金.*已还利息.*剩余利息/);
+    assert.equal(v.find('button','按本金',flatten(sheet())).props['aria-pressed'],true);
+    assert.equal(v.find('progress','本金还款进度',flatten(sheet())).props.value,42.9);
+    await click('按利息',sheet());
+    assert.equal(v.find('progress','利息还款进度',flatten(sheet())).props.value,20);
+    assert.deepEqual(flatten(sheet()).filter(n=>n.props['data-status']).map(n=>n.props['data-status']),['paid','remaining','remaining']);
+    assert.match(text(sheet()), /第 2 期.*待还（计划）.*2025-05-06.*本金.*利息.*年利率 2\.65%.*¥24/);
+    await click('编辑贷款设置',sheet());
+    assert.match(text(v.find('button','贷款金额')), /贷款金额70(?:\.00)?/);
+    const rate = v.find('input','年利率');
+    assert.equal(rate.value,'2.65');
+    assert.equal(v.find('select','还款方式').props.value,'等额本息');
+    assert.equal(v.find('input','总期数').props.value,3);
+    assert.equal(v.find('input','已还期数').props.value,1);
+    assert.ok('readonly' in v.find('input','已还期数').props);
+    assert.equal(v.find('input','首次还款日').value,'2025-04-06');
+    assert.match(text(v.find('div','账户币种')), /\(CNY\).*已锁定/);
+    assert.ok(v.find('input','提醒时间'));
+    v.handleWrite = ({action,data}) => {
+      assert.equal(action,'editAccount');
+      assert.equal(data.balanceAdjustment,undefined);
+      assert.equal(data.accountDisplay.loanPaidPeriods,15); // original unrelated schedule untouched
+      assert.deepEqual(data.accountDisplay.loanStageTerms,{stageKey, loanPrincipal:'70.00',loanRate:'2.55',
+        repaymentMethod:'等额本息',loanTotalPeriods:3,firstRepaymentDate:'2025-04-06'});
+      account.accountDisplay = data.accountDisplay;
+      return {ok:true,json:async()=>({id:231})};
+    };
+    rate.value = '2.55';
+    rate.listeners.get('input')({target:rate});
+    await v.all().find(el=>el.props.id==='ledger-editor-form').props.onSubmit({preventDefault(){}});
+    await v.settle();
+    await click('编辑贷款设置',sheet());
+    assert.equal(v.find('input','年利率').value,'2.55');
+    await click('返回',v.find('h2','修改账户').parent);
+    await click('返回',sheet());
+    s.historicalLoanPlans[0].installments.splice(1,1); // exact next period not verified
+    await v.settle();
+    assert.match(text(detail()), /第 2 期应还（CNY）—/);
+    assert.doesNotMatch(text(detail()), /第 3 期应还|2025-06-06/);
+    assert.equal(v.writes.length,1);
   } finally { v.app.unmount(); phone.value = true; }
 });
 

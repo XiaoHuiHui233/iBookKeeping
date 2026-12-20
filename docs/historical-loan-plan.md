@@ -1,8 +1,8 @@
-# 历史贷款期表绑定（v1）
+# 历史贷款期表绑定（v1 与缩期阶段 v2）
 
 这是旧贷款的**只读展示资料**，不是银行扣款、账户余额调整、原生房贷计划或账单导入。由获准的数据操作者在可信主机核对资料和精确流水 ID 后执行。浏览器没有导入或编辑历史绑定的入口；计划页「编辑」打开已有的贷款账户设置，不会改这里的历史凭据。
 
-## 私有载荷
+## 私有载荷（旧计划 v1）
 
 以下是合成示例。`book` 是所属账本 ID；`account` 是贷款账户 ID；`sourceId` 必须与该账户唯一的导入 `source_id` 匹配。账户必须仍是该账本可见范围内的历史贷款（可隐藏但不是占位），没有原生 mortgage。币种必须一致。金额是 iBookKeeping 的整数分（存储单位为原币 × 100）；年利率是**百分数**的十进制字符串，例如 `"3.50"` 表示 3.50%。日期格式为 `YYYY-MM-DD`。
 
@@ -31,6 +31,34 @@
 - 真实还款日的前后欠款按当前账本的账户分录回算，不依赖计划余额说明。只有声明了结清日、该日有已绑定还款且结清日末及当前实际账本余额都为零，才接受结清。只在已核对本金加实际剩余本金等于贷款本金、且能确认剩余利息时显示总本息；原计划取消的未来利息不算真实已还或尚应还。
 
 列表使用 `loanAssetSummary(account)`：`total` 是原币整数分，未核实则缺省（不以本金或余额替代）；`monthlyDay` 是原约定的每月日号，取首还日或旧固定日。原生房贷从已入账及剩余期表读取本息，校验本金合计后再给 `total`。原约定月历提示可以在结清后继续显示；`settled` 只表示实际还款状态，不以它屏蔽参考日历或把参考日历用作实际待还。
+
+## 缩期后在贷阶段（v2）
+
+在同一个已核实的迁入贷款账户上，用缩期后新阶段的本金和重新编号的总期数。保留 v1 的原关联格式、命令和金额单位；把 `version` 改为 `2`、`principal` 改为新阶段起始本金，增加 `stage`。以下仅为合成载荷：
+
+```json
+{
+  "version": 2, "book": 1, "account": 2, "sourceId": "synthetic-stage-loan", "currency": "CNY",
+  "principal": 7000, "totalPeriods": 3, "paidPeriods": 1, "settledOn": null,
+  "stage": {"openingEvent": 11, "balanceEvent": 21, "remainingPrincipal": 4000, "remainingInterest": 800,
+            "firstRepaymentDate": "2024-02-10", "rate": "2.65", "method": "等额本息"},
+  "payments": [
+    {"date": "2024-02-10", "principalEvent": 21, "interestEvent": 22, "principal": 3000, "interest": 200,
+     "periods": [1], "remainingInterestAfter": 800}
+  ],
+  "installments": [
+    {"period": 1, "date": "2024-02-10", "status": "paid", "principal": 3000, "interest": 200, "rate": "2.65"},
+    {"period": 2, "date": "2024-03-10", "status": "remaining", "principal": 1900, "interest": 500, "rate": "2.65"}
+  ],
+  "adjustments": []
+}
+```
+
+- `openingEvent` 是原生账本中标定阶段起点的**既有**本金分录 ID（例如缩期前的部分提前还款）。按本账本、此贷款的日期、时间和原生 ID 顺序累加，起点分录之后须刚好欠新阶段的 `principal`；此分录不能同时计入阶段 `payments`。`balanceEvent` 是取证时该贷款最后一笔使本金变动的分录；阶段尚无还款时可以与 `openingEvent` 相同。`remainingPrincipal` 必须与该锚点及当前账本余额相符。不能为了使锚点匹配而补交易或改原分录。
+- `firstRepaymentDate`、`rate`、`method` 来自新阶段计划，方法限等额本息或等额本金。`paidPeriods` 是银行已证实的**连续已还前缀**，不是扣款笔数，不能用经过月份代替。`installments` 只列已证实的期次，`1..paidPeriods` 可省略、列出的必须为 `paid`；在贷后续期为 `remaining`。本金、利息或利率未知填 `null`；整个期次未知则不填。实际还款可不填 `periods`，有引用时只引用已核实的 `paid` 行。未来计划不是实际付款。
+- `remainingInterest` 是针对同一余额锚点核对的汇总，未知填 `null`。若完整待还表的本金和利息均已核实，可由期表汇总；若同时提供汇总，两者须相符。稀疏待还表的已知部分不能超过汇总。已还总本息和阶段总本息依赖实际本金/利息配对完整，缺失本金或独立利息证据时仅显示已核对明细，不补算。每笔还款可独立填 `remainingInterestAfter`，只在该次还后剩余利息已核实时填写；否则详情只显示还后本金。不得拿后来调整过的余额或利率倒填旧回执。
+- 下期永远是 `paidPeriods+1`，即使已经过计划还款日；只读取该期的日期和本息金额，不从后一期借用或从年利率推算。凭据、当前本金余额或最新本金分录变化后，旧绑定读回 `stale`、不再提供确认数字；原生流水仍照常。以新证据重新 `--dry-run`，再连同原摘要替换。旧 v1 结清计划仍按原约定读回，请勿把它替换成另一账户的在贷阶段。
+- 有效的已认证 `historicalLoanPlans` 读回还有阶段 `nextPeriod`、`stage.{stageKey,firstRepaymentDate,rate,method}`、原币 `totals`、原扣款关联和期表；不返回证据锚点或导入来源。`stageKey` 只标识该账本中此账户的阶段，当下一账期续签同一阶段时不变；不要把它传到私有绑定载荷。图形账户里的「编辑」通过原生 `editAccount` 持久化 `accountDisplay.loanStageTerms`（同阶段的 `stageKey` 与可编辑的账户设置），已还期数只读、币种锁定；账户设置和提醒都不改签名期表、账务或排程。没有外发提醒。
 
 ## 本地操作与读回
 

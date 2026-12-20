@@ -52,9 +52,9 @@ export function accountCreditRowType(account: Row) {
   return creditRowType(account, mortgageLiabilities.value.has(account.id));
 }
 
-export function assetLoanView(account: Row) {
+export function assetLoanView(account: Row, ledgerBook = book.value) {
   if (accountCreditProfile(account) !== "loan") return;
-  return loanView(account, s.historicalLoanPlans?.find(plan => plan.book === book.value &&
+  return loanView(account, s.historicalLoanPlans?.find(plan => plan.book === ledgerBook &&
     plan.account === account.id && plan.currency === account.currency));
 }
 
@@ -72,7 +72,8 @@ export function loanAssetSummary(account: Row): { total?: number; monthlyDay?: n
   const loan = assetLoanView(account);
   if (!loan) return;
   const fields = account.accountDisplay ?? {};
-  return { total: loan.total ?? undefined, monthlyDay: loanCalendarDay(fields.firstRepaymentDate, fields.repaymentDay), settled: loan.settled };
+  return { total: loan.total ?? undefined, monthlyDay: loanCalendarDay(loan.plan?.stage?.firstRepaymentDate ?? fields.firstRepaymentDate,
+    fields.repaymentDay), settled: loan.settled };
 }
 
 const relativeDay = (days: number) => days === 0 ? "今日" : `${days}天后`;

@@ -15,6 +15,8 @@ KEY_PREFIX = ACTION + ":"
 COLLECTION = "historicalLoanPlans"
 FIELDS = {"version", "book", "account", "sourceId", "currency", "principal", "totalPeriods",
           "paidPeriods", "settledOn", "installments", "payments", "adjustments"}
+STAGE_FIELDS = {"openingEvent", "balanceEvent", "firstRepaymentDate", "rate", "method",
+                "remainingPrincipal", "remainingInterest"}
 DIGEST = re.compile(r"[0-9a-f]{64}")
 MAX_AMOUNT = 10**14 - 1  # same limit as service.money; well within JS safe integer range
 
@@ -56,9 +58,14 @@ def receipt_ids(plan):
     return {key for p in plan["payments"] for key in (p["principalEvent"], p["interestEvent"]) if key is not None}
 
 
+def plan_shape(plan):
+    shape(plan, FIELDS, {"stage"})
+    version = integer(plan["version"], 1, 2)
+    check(("stage" in plan) == (version == 2), "历史贷款版本与阶段证据不符")
+
+
 def validate(state, plan, *, events=None):
-    shape(plan, FIELDS)
-    integer(plan["version"], 1, 1)
+    plan_shape(plan)
     book, account = integer(plan["book"]), integer(plan["account"])
     row = target(state, book, account)
     check(row["currency"] == plan["currency"] and row["source_id"] == plan["sourceId"], "历史贷款来源或币种不符")
@@ -69,6 +76,17 @@ def validate(state, plan, *, events=None):
     close = plan["settledOn"]
     if close is not None:
         iso_date(close)
+    stage = plan.get("stage")
+    if "stage" in plan:
+        shape(stage, STAGE_FIELDS)
+        check(not any(m["liability"] == account for m in state.get("mortgages", ())), "原生贷款不能绑定迁入阶段")
+        opening_id, balance_id = integer(stage["openingEvent"]), integer(stage["balanceEvent"])
+        iso_date(stage["firstRepaymentDate"])
+        rate(stage["rate"])
+        check(stage["method"] in ("等额本息", "等额本金"), "历史贷款还款方式无效")
+        snapshot_principal = amount(stage["remainingPrincipal"])
+        quoted_interest = amount(stage["remainingInterest"], unknown=True)
+        check(close is None or quoted_interest in (None, 0), "结清阶段不能有剩余利息")
     for field, limit in (("installments", count), ("payments", 1800), ("adjustments", 1200)):
         check(type(plan[field]) is list and len(plan[field]) <= limit, "历史贷款记录数无效")
 
@@ -80,6 +98,10 @@ def validate(state, plan, *, events=None):
         check(number not in periods and item["status"] in ("paid", "remaining", "waived"), "历史贷款期数或状态无效")
         check((close is None or item["status"] != "remaining") and
               (item["status"] != "waived" or close is not None), "历史贷款结清状态与期表不符")
+        if stage is not None:
+            first = stage["firstRepaymentDate"]
+            check((number <= paid_count) == (item["status"] == "paid"), "期次状态与阶段连续已还期数不符")
+            check(item["date"] >= first and (number != 1 or item["date"] == first), "期表与阶段首次还款日不符")
         amount(item["principal"], unknown=True)
         amount(item["interest"], unknown=True)
         if item["rate"] is not None:
@@ -104,7 +126,8 @@ def validate(state, plan, *, events=None):
     used = set()
     payments = {}
     for item in plan["payments"]:
-        shape(item, {"date", "principal", "interest", "principalEvent", "interestEvent"}, {"periods"})
+        shape(item, {"date", "principal", "interest", "principalEvent", "interestEvent"},
+              {"periods", "remainingInterestAfter"} if stage is not None else {"periods"})
         day = item["date"]
         iso_date(day)
         check(close is None or day <= close, "结清日后不能绑定还款")
@@ -112,6 +135,10 @@ def validate(state, plan, *, events=None):
         linked = item.get("periods", [])
         check(type(linked) is list and len(linked) <= count and
               all(integer(k, 1, count) in periods for k in linked) and len(linked) == len(set(linked)), "历史贷款还款期数引用无效")
+        if stage is not None:
+            check(all(periods[k]["status"] == "paid" for k in linked), "原还款不能关联未还期次")
+            if "remainingInterestAfter" in item:
+                amount(item["remainingInterestAfter"])
         event = source(item["principalEvent"], day, "repayment", used)
         postings = event["postings"]
         check(event["expense"] == event["income"] == 0 and len(postings) == 2
@@ -131,17 +158,38 @@ def validate(state, plan, *, events=None):
     balance = 0
     timeline = {}
     close_balance = None
-    for event in sorted((e for e in events.values() if e["book"] == book and
-                         any(aid == account for aid, _ in e["postings"])),
-                        key=lambda e: (e["date"], e.get("time") or "00:00", e["id"])):
+    loan_events = sorted((e for e in events.values() if e["book"] == book and
+                          any(aid == account and (n or stage is None) for aid, n in e["postings"])),
+                         key=lambda e: (e["date"], e.get("time") or "00:00", e["id"]))
+    stage_started = False
+    for event in loan_events:
         before = balance
         balance += sum(n for aid, n in event["postings"] if aid == account)
+        if stage is not None:
+            if event["id"] == opening_id:
+                check(balance == -principal and event["date"] <= stage["firstRepaymentDate"] and
+                      (close is None or close >= event["date"]), "阶段起始分录与本金或日期不符")
+                check(event["id"] not in payments, "阶段起始分录不能算入本阶段已还")
+                stage_started = True
+            elif event["id"] in payments:
+                check(stage_started, "阶段前的还款不能算入本阶段已还")
+            if stage_started:
+                check(-principal <= balance <= 0, "阶段本金变动超出阶段本金")
         if event["id"] in payments:
             timeline[event["id"]] = dict(payments[event["id"]], balanceBefore=max(0, -before), balanceAfter=max(0, -balance))
         if close is not None and event["date"] <= close:
             close_balance = balance
     if close is not None:
         check(balance == close_balance == 0 and any(p["date"] == close for p in payments.values()), "结清日期或实际欠款余额不符")
+    if stage is not None:
+        check(stage_started and loan_events[-1]["id"] == balance_id, "阶段余额锚点不是当前贷款最后一笔本金分录")
+        check(balance == -snapshot_principal, "阶段汇总与当前账本剩余本金不符")
+        after = payments.get(balance_id, {}).get("remainingInterestAfter")
+        check(after is None or quoted_interest is None or after == quoted_interest, "末笔还后利息与阶段汇总不符")
+        if quoted_interest is None:
+            quoted_interest = after
+        check(close is not None or (balance < 0 and paid_count < count and
+                                    (paid_count == 0 or snapshot_principal < principal)), "在贷阶段余额或剩余期数不符")
 
     adjustments = set()
     close_count = 0
@@ -179,14 +227,34 @@ def validate(state, plan, *, events=None):
     complete = paid_principal + remaining_principal == principal
     remaining = [r for r in periods.values() if r["status"] == "remaining"]
     remaining_interest = 0 if close is not None else None
+    if stage is not None:
+        check(paid_principal + remaining_principal <= principal, "已核对还款及剩余本金超过阶段本金")
+        if close is None:
+            remaining_interest = quoted_interest
+            check(sum(r["principal"] or 0 for r in remaining) <= remaining_principal and
+                  (quoted_interest is None or sum(r["interest"] or 0 for r in remaining) <= quoted_interest),
+                  "已核对待还期表超过阶段余额")
     if close is None and len(remaining) == count - paid_count and all(
             r["principal"] is not None and r["interest"] is not None for r in remaining):
         check(sum(r["principal"] for r in remaining) == remaining_principal, "历史贷款剩余本金与期表不符")
-        remaining_interest = amount(sum(r["interest"] for r in remaining))
+        full_interest = amount(sum(r["interest"] for r in remaining))
+        check(remaining_interest is None or remaining_interest == full_interest, "阶段剩余利息与完整期表不符")
+        remaining_interest = full_interest
+    if stage is not None:
+        if remaining_interest is not None:
+            amount(remaining_principal + remaining_interest)
+        for p in timeline.values():
+            if "remainingInterestAfter" in p:
+                amount(p["balanceAfter"] + p["remainingInterestAfter"])
     totals = dict(paidPrincipal=paid_principal, paidInterest=paid_interest, paidComplete=complete,
                   remainingPrincipal=remaining_principal, remainingInterest=remaining_interest,
                   total=amount(principal + paid_interest + remaining_interest) if complete and remaining_interest is not None else None)
-    return {**{k: v for k, v in plan.items() if k not in ("sourceId", "installments", "payments", "adjustments")},
+    stage_view = {} if stage is None else dict(
+        stage={**{k: stage[k] for k in ("firstRepaymentDate", "rate", "method")},
+               "stageKey": digest([book, account, stage["openingEvent"]])},
+        nextPeriod=None if close is not None else paid_count + 1)
+    return {**{k: v for k, v in plan.items() if k not in ("sourceId", "installments", "payments", "adjustments", "stage")},
+            **stage_view,
             "installments": [periods[k] for k in sorted(periods)], "payments": list(timeline.values()),
             "adjustments": sorted(plan["adjustments"], key=lambda a: (a["date"], a["id"])), "totals": totals}
 
@@ -313,7 +381,7 @@ def read(ledger, book, account):
 @transaction.atomic
 def operate(ledger, book, account, plan, previous=None, *, commit=False):
     locked = Ledger.objects.select_for_update().get(pk=ledger.pk)
-    shape(plan, FIELDS)
+    plan_shape(plan)
     check((plan["book"], plan["account"]) == (book, account), "载荷与指定账本或账户不符")
     check(previous is None or type(previous) is str and DIGEST.fullmatch(previous), "原计划摘要无效")
     old = current(locked.state, book, account)

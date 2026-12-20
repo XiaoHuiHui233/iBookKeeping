@@ -6,6 +6,7 @@ export type LoanFlows = Record<string, LoanPosting[]>;
 export type LoanPayment = {
   date: string; principal: number; interest: number; principalEvent: number;
   interestEvent: number | null; balanceBefore: number; balanceAfter: number; periods?: number[];
+  remainingInterestAfter?: number;
 };
 export type LoanInstallment = {
   period: number; date: string; status: "paid" | "remaining" | "waived";
@@ -17,12 +18,15 @@ export type LoanAdjustment = {
   balanceBefore?: number; balanceAfter?: number; principalEvent?: number;
 };
 export type HistoricalLoanPlan = {
-  version: 1; book: number; account: number; currency: string; principal: number;
+  book: number; account: number; currency: string; principal: number;
   totalPeriods: number; paidPeriods: number; settledOn: string | null;
   installments: LoanInstallment[]; payments: LoanPayment[]; adjustments: LoanAdjustment[];
   totals: { paidPrincipal: number; paidInterest: number; paidComplete: boolean;
     remainingPrincipal: number; remainingInterest: number | null; total: number | null };
-};
+} & ({version: 1; stage?: never; nextPeriod?: never} | {
+  version: 2; nextPeriod: number | null;
+  stage: {stageKey: string; firstRepaymentDate: string; rate: string; method: "等额本息" | "等额本金"};
+});
 export const adjustmentTitles = {rate: "利率调整", custom: "自定义贷款", settlement: "提前结清"} as const;
 const integer = (n: unknown, min: number, max: number): n is number =>
   typeof n === "number" && Number.isSafeInteger(n) && n >= min && n <= max;
@@ -73,9 +77,19 @@ export function loanView(account: Row, plan?: HistoricalLoanPlan) {
 }
 export type LoanView = ReturnType<typeof loanView>;
 
+export function stageDue(view: LoanView) {
+  const plan = view.plan;
+  if (plan?.version !== 2 || view.settled || view.remainingPrincipal <= 0 || plan.nextPeriod == null) return;
+  const row = plan.installments.find(row => row.period === plan.nextPeriod && row.status === "remaining");
+  return {period: plan.nextPeriod, date: row?.date,
+    amount: row?.principal == null || row.interest == null ? null : row.principal + row.interest};
+}
+
 export function loanReminder(view: LoanView, account: Row, asOf: string) {
   if (view.settled || view.remainingPrincipal === 0) return "";
-  if (view.plan) return view.plan.installments.find(row => row.status === "remaining" && row.date >= asOf)?.date ?? "";
+  const plan = view.plan;
+  if (plan?.version === 2) return stageDue(view)?.date ?? "";
+  if (plan) return plan.installments.find(row => row.status === "remaining" && row.date >= asOf)?.date ?? "";
   const {repayment} = nextCreditDates(account.accountDisplay ?? {}, asOf, "loan");
   return repayment === undefined ? "" : repayment === 0 ? "今日" : `${repayment} 天后`;
 }
@@ -94,7 +108,7 @@ export function loanMonths(flows: LoanFlows, plan: HistoricalLoanPlan | undefine
   const payments = new Map(plan?.payments.map(row => [row.principalEvent, row]));
   for (const [period, postings] of Object.entries(flows)) for (const posting of postings) {
     const {event, delta} = posting;
-    const day = add(period, event.date), payment = payments.get(event.id);
+    const day = add(plan?.version === 2 ? event.date.slice(0, 7) : period, event.date), payment = payments.get(event.id);
     day.rows.push({posting, payment});
     // No money is moved by an opening balance or a plan-only change. A verified
     // interest leg is shown as part of the debit's account-side inflow only.

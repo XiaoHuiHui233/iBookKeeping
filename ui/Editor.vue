@@ -18,7 +18,7 @@ import { phone } from "./appearance";
 import SavingForm from "./SavingForm.vue";
 import EntrySheet from "./EntrySheet.vue";
 import Icon from "./Icon.vue";
-import {accountCreditProfile,accountType,loanIcons,bookAccounts,preferences} from "./assetPreferences";
+import {accountCreditProfile,accountType,assetLoanView,loanIcons,bookAccounts,preferences} from "./assetPreferences";
 import catalogs from "./bankCatalogs.json";
 import { accountGroups } from "./accountTemplates";
 import { iconForPlan } from "./iconTokens";
@@ -214,6 +214,16 @@ function balanceText(minor: number) {
     (fractionDigits(f.currency) || minor % 100 ? "." + digits.slice(-2) : "");
 }
 const balanceBasis = ref(editAccount ? currentBalance() : undefined);
+const loanPlan = editAccount ? assetLoanView(props.seed, f.book)?.plan : undefined;
+const boundStage = loanPlan?.version === 2 ? loanPlan : undefined;
+const stageKeys = ["loanPrincipal", "loanRate", "repaymentMethod", "loanTotalPeriods", "firstRepaymentDate"] as const;
+const savedStage = displayFields.loanStageTerms;
+const originalStage: Row = !boundStage ? {} : savedStage?.stageKey === boundStage.stage.stageKey
+  ? Object.fromEntries(stageKeys.map(key => [key, savedStage[key]]))
+  : {loanPrincipal:balanceText(boundStage.principal), loanRate:boundStage.stage.rate, repaymentMethod:boundStage.stage.method,
+    loanTotalPeriods:boundStage.totalPeriods, firstRepaymentDate:boundStage.stage.firstRepaymentDate};
+const stageTerms = reactive<Row>({...originalStage});
+const stageEdited = () => !!boundStage && stageKeys.some(key => originalStage[key] !== stageTerms[key]);
 const canAdjust = computed(() => !archived.value && !props.seed.placeholder &&
   !!balanceBasis.value && Number.isSafeInteger(balanceBasis.value.balance));
 const targetBalance = ref<{amount: string; time: string}>();
@@ -228,10 +238,10 @@ const amountValue = computed(() => {
 });
 const originalLimit = computed(() => editAccount && Number.isSafeInteger(props.seed.limit) ? balanceText(props.seed.limit) : "");
 const limitDraft = ref<string>();
-const creditAmount = computed(() => scheduleProfile.value === "loan" ? displayFields.loanPrincipal ?? "" : limitDraft.value ?? originalLimit.value);
+const creditAmount = computed(() => scheduleProfile.value === "loan" ? (boundStage ? stageTerms : displayFields).loanPrincipal ?? "" : limitDraft.value ?? originalLimit.value);
 function confirmAmount(value: string) {
   if (activeSheet.value === "limit") { limitDraft.value = value; return; }
-  if (activeSheet.value === "principal") { displayFields.loanPrincipal = value; return; }
+  if (activeSheet.value === "principal") { (boundStage ? stageTerms : displayFields).loanPrincipal = value; return; }
   if (!editAccount) {
     if (creditCreate.value) openingDebt.value = value;
     else f.amount = value;
@@ -246,7 +256,7 @@ function confirmAmount(value: string) {
   error.value = "";
 }
 watch(targetBalance, () => { key.value = randomUUID(); }, {flush:"sync"});
-watch([displayFields, openingDebt, limitDraft], () => { key.value = randomUUID(); }, {deep:true, flush:"sync"});
+watch([displayFields, stageTerms, openingDebt, limitDraft], () => { key.value = randomUUID(); }, {deep:true, flush:"sync"});
 let pickerScroll = 0;
 const directory = ref(false);
 const search = ref("");
@@ -447,8 +457,12 @@ function accountDisplayPayload() {
   if (scheduleProfile.value) keys.push("repaymentReminder", "reminderTime");
   if (scheduleProfile.value === "revolving") keys.push("statementMode", "statementDay", "repaymentMode",
     "repaymentDay", "repaymentOffsetDays", "statementIncludesDay");
-  if (scheduleProfile.value === "loan") keys.push("loanPrincipal", "loanRate", "repaymentMethod", "loanTerm",
-    "loanTotalPeriods", "loanPaidPeriods", "firstRepaymentDate");
+  if (scheduleProfile.value === "loan") {
+    if (!boundStage) keys.push(...stageKeys, "loanTerm", "loanPaidPeriods");
+    else if (stageEdited()) fields.loanStageTerms = {stageKey:boundStage.stage.stageKey,
+      ...Object.fromEntries(stageKeys.filter(key => stageTerms[key] != null && stageTerms[key] !== "")
+        .map(key => [key, stageTerms[key]]))};
+  }
   for (const key of keys) {
     if (displayFields[key] != null && displayFields[key] !== "") fields[key] = displayFields[key];
     else delete fields[key];
@@ -466,7 +480,7 @@ function accountEditData() {
   if (showVisibility.value && !archived.value && f.visible !== (props.seed.visible !== false)) data.visible = f.visible;
   const original = props.seed.accountDisplay ?? {version: 1};
   // Keep untouched versioned presentation data out of a name/notes-only write.
-  if (Object.keys(displayFields).some(key => displayFields[key] !== original[key])) data.accountDisplay = accountDisplayPayload();
+  if (stageEdited() || Object.keys(displayFields).some(key => displayFields[key] !== original[key])) data.accountDisplay = accountDisplayPayload();
   if (scheduleProfile.value === "revolving" && limitDraft.value !== undefined &&
       (Boolean(limitDraft.value) !== Boolean(originalLimit.value) || Number(limitDraft.value) !== Number(originalLimit.value)))
     data.limit = limitDraft.value || null;
@@ -639,9 +653,10 @@ async function submit() {
               </div>
               <label><span>账户名称</span><input v-model="f.name" aria-label="名称" :placeholder="createAccount && debit && rawBank ? `如：${rawBank}储蓄卡 6688` : '请输入账户名称'" required pattern=".*\S.*" maxlength="120"></label>
               <button type="button" @click="openField('note', $event)">账户备注<span class="tail" :class="{ muted: !f.note }">{{ f.note || '点击填写备注（可不填）' }}</span></button>
-              <button v-if="scheduleProfile === 'loan' && !archivedAsset" type="button" @click="openField('principal', $event)">贷款金额<span class="tail arrow" :class="{muted: !creditAmount}">{{ creditAmount || '未设置' }}</span></button>
+              <button v-if="scheduleProfile === 'loan' && !archivedAsset" type="button" aria-label="贷款金额" @click="openField('principal', $event)">贷款金额<span class="tail arrow" :class="{muted: !creditAmount}">{{ creditAmount || '未设置' }}</span></button>
             </section>
             <CreditAccountFields v-if="scheduleProfile && !archivedAsset" :profile="scheduleProfile" :fields="displayFields" :amount="creditAmount"
+              :loan-terms="boundStage ? stageTerms : undefined" :verified-paid="boundStage?.paidPeriods"
               @amount="openField('limit', $event)">
               <template #balance><AccountBalanceField :label="amountLabel" :value="amountValue" :archived="!!archived"
                 :blocked="editAccount && !canAdjust" @open="openField('amount', $event)" /></template>

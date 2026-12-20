@@ -18,7 +18,8 @@ const metrics = computed(() => {
   ];
 });
 const bases = ["本息", "本金", "利息", "期数"] as const;
-const basis = ref<typeof bases[number]>("本息");
+const stage = computed(() => props.model.plan?.version === 2);
+const basis = ref<typeof bases[number]>(stage.value ? "本金" : "本息");
 const progress = computed(() => {
   const loan = props.model;
   if (basis.value !== "期数" && (props.masked || !loan.paidComplete)) return;
@@ -39,7 +40,7 @@ const status = { paid: "已还款", remaining: "待还（计划）", waived: "�
       <button v-if="editable" type="button" aria-label="编辑贷款设置" :disabled="disabled" @click="emit('edit', $event.currentTarget as HTMLButtonElement)">编辑</button>
     </header>
     <section class="loan-plan-summary">
-      <p>{{ accountName }} · 贷款本金（{{ currency }}）</p>
+      <p>{{ accountName }} · {{ stage ? '贷款金额' : '贷款本金' }}（{{ currency }}）</p>
       <strong class="loan-plan-principal">{{ money(model.principal) }}</strong>
       <dl><div v-for="{label, value} in metrics" :key="label"><dt>{{ label }}</dt><dd>{{ money(value) }}</dd></div></dl>
       <p v-if="model.plan && !model.paidComplete" class="loan-plan-help">已还本金和利息仅包含已核对的原流水。</p>
@@ -47,7 +48,7 @@ const status = { paid: "已还款", remaining: "待还（计划）", waived: "�
         <button v-for="item in bases" :key="item" type="button" :aria-label="`按${item}`" :aria-pressed="basis === item" @click="basis = item">{{ item }}</button>
       </div>
       <div class="loan-plan-progress">
-        <progress :value="progress ?? 0" max="100" :aria-label="`${basis}还款进度`" :aria-hidden="progress === undefined || undefined" />
+        <progress :class="{'stage-progress': stage}" :value="progress ?? 0" max="100" :aria-label="`${basis}还款进度`" :aria-hidden="progress === undefined || undefined" />
         <span>{{ progress === undefined ? '—' : `${progress}%` }}</span>
       </div>
       <p v-if="model.periods !== null" class="loan-plan-help">计划 {{ model.periods }} 期 · 已还 {{ model.paid ?? '未记录' }} 期<template v-if="model.plan"> · 已核对 {{ model.plan.payments.length }} 笔实际扣款</template></p>
@@ -88,6 +89,7 @@ const status = { paid: "已还款", remaining: "待还（计划）", waived: "�
 .loan-plan-toggle button[aria-pressed=true] { color: var(--blue); box-shadow: inset 0 0 0 1px currentColor; }
 .loan-plan-progress { display: flex; align-items: center; gap: 8px; margin: 8px 0; }
 .loan-plan-progress progress { flex: 1; min-width: 0; accent-color: var(--blue); }
+.loan-plan-progress progress.stage-progress { accent-color: #dba500; }
 .loan-plan-sheet > h2 { margin: 0 0 8px; font-size: 15px; }
 .loan-plan-sheet > h2:not(:first-child) { margin-top: 18px; }
 .loan-plan-installment { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; padding: 12px 0; border-top: 1px solid var(--line); overflow-wrap: anywhere; }

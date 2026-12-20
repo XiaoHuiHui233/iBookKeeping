@@ -290,6 +290,27 @@ def apply_account_limit(account, value):
     account["limit"] = amount
 
 
+def validate_loan_stage_terms(value, currency):
+    from .credit_accounts import iso_date, month_day
+    from .historical_loan_plan import DIGEST, rate
+    keys = {"stageKey", "loanPrincipal", "loanRate", "repaymentMethod", "loanTotalPeriods", "firstRepaymentDate"}
+    require(type(value) is dict and value.keys() <= keys and isinstance(value.get("stageKey"), str)
+            and DIGEST.fullmatch(value["stageKey"]), "贷款阶段设置无效")
+    if "loanPrincipal" in value:
+        require(type(value["loanPrincipal"]) is str and money(value["loanPrincipal"], currency=currency) > 0, "贷款本金无效")
+    if "loanRate" in value:
+        rate(value["loanRate"])
+    if "repaymentMethod" in value:
+        require(value["repaymentMethod"] in ("等额本息", "等额本金"), "贷款还款方式无效")
+    count = value.get("loanTotalPeriods")
+    if "loanTotalPeriods" in value:
+        require(type(count) is int and 1 <= count <= 600, "总期数须在 1 至 600 之间")
+    if "firstRepaymentDate" in value:
+        first = iso_date(value["firstRepaymentDate"])
+        if count is not None:
+            month_day(first, count - 1, first.day)
+
+
 def apply_account_display(account, p, mortgages=()):
     if "accountDisplay" not in p:
         return
@@ -316,7 +337,7 @@ def apply_account_display(account, p, mortgages=()):
         allowed.update(("statementMode", "statementDay", "repaymentMode", "repaymentDay",
                         "repaymentOffsetDays", "statementIncludesDay"))
     if profile == "loan":
-        allowed.update(("loanPrincipal", "loanTotalPeriods", "loanPaidPeriods", "firstRepaymentDate"))
+        allowed.update(("loanPrincipal", "loanTotalPeriods", "loanPaidPeriods", "firstRepaymentDate", "loanStageTerms"))
     require(value.keys() <= allowed, "账户展示参数无效")
     statement_mode = value.get("statementMode", "fixed")
     repayment_mode = value.get("repaymentMode", "fixed")
@@ -340,6 +361,8 @@ def apply_account_display(account, p, mortgages=()):
         elif key == "loanPrincipal":
             require(type(item) is str, "贷款本金格式无效")
             money(item, currency=account["currency"])
+        elif key == "loanStageTerms":
+            validate_loan_stage_terms(item, account["currency"])
         elif key == "loanTotalPeriods":
             require(type(item) is int and 1 <= item <= 600, "总期数须在 1 至 600 之间")
         elif key == "loanPaidPeriods":
