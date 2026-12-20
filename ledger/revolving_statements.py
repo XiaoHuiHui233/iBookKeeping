@@ -1,10 +1,27 @@
 """Read-only revolving statements from canonical, account-currency postings."""
 from collections import defaultdict, deque
+from datetime import timedelta
 
-from .credit_accounts import billing_cycle
+from .credit_accounts import billing_cycle, iso_date
 
 
-def statements(fields, active, charges, transfers, posting_dates, as_of):
+def detail_calendar(fields, as_of, since=None):
+    """Separate the actual issue date from the transaction cutoff window."""
+    cycle = billing_cycle(fields, as_of)
+    if cycle is None:
+        return None, None, set()
+    calendar = billing_cycle({**fields, "statementIncludesDay": True}, as_of)
+    one_day = timedelta(days=1)
+    prior = (iso_date(cycle["start"]) - one_day).isoformat()
+    following = (iso_date(cycle["end"]) + one_day).isoformat()
+    # Keep latest issued and not-yet-issued statements even without any
+    # postings. Include no older cycle outside a confirmed calendar's window.
+    seed = prior if cycle["statementDate"] > as_of else following
+    return (cycle if not since or cycle["start"] >= since else None,
+            calendar["statementDate"], {seed})
+
+
+def statements(fields, active, charges, transfers, posting_dates, as_of, *, since=None):
     periods = {active["statementDate"]: active}
     net = defaultdict(int)
     payments = defaultdict(int)
@@ -16,7 +33,7 @@ def statements(fields, active, charges, transfers, posting_dates, as_of):
         except (ValueError, OverflowError):
             # An extreme historical date can lack a representable adjacent month.
             continue
-        if period is None:
+        if period is None or (since and period["start"] < since):
             continue
         issue = period["statementDate"]
         periods[issue] = period

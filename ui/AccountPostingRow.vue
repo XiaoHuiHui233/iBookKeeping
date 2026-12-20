@@ -10,6 +10,8 @@ const props = defineProps<{
   route?: string;
   amount: string;
   balance: string;
+  balanceTitle?: string;
+  progress?: string;
   originalAmount?: string;
   discount?: string;
   initialBalance?: string;
@@ -37,8 +39,9 @@ function open(event: MouseEvent) {
       <PostingBadges :event="event" />
       <small v-if="initialBalance">初始余额为 {{ initialBalance }}</small>
       <small v-if="discount" class="account-posting-discount">优惠 {{ discount }}</small>
+      <small v-if="progress">{{ progress }}</small>
     </LedgerCategory>
-    <b class="account-posting-amount"><del v-if="originalAmount">{{ originalAmount }}</del>{{ amount }}<small>余额 {{ balance }}</small></b>
+    <b class="account-posting-amount"><del v-if="originalAmount">{{ originalAmount }}</del>{{ amount }}<small>{{ balanceTitle ?? '余额' }} {{ balance }}</small></b>
   </button>
 </template>
 

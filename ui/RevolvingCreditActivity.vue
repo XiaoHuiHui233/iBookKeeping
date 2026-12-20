@@ -1,81 +1,69 @@
 <script setup lang="ts">
 import { computed, ref } from "vue";
 import AccountPostingRow from "./AccountPostingRow.vue";
-import { statementCovering, statementMonth, type RevolvingStatement } from "./revolvingCredit";
-import type { Row } from "./store";
+import { calendarMonthRange, groupPeriods, type CreditActivityRow } from "./creditGroupDetail";
+import { statementMonth, type RevolvingStatement, type CreditMinor } from "./revolvingCredit";
 
-type Posting = { event: Row; delta: number; balance: number };
-type Group = { statement?: RevolvingStatement; date: string; days: Map<string, Posting[]>; incoming: number; outgoing: number };
 const props = defineProps<{
-  flows: Record<string, Posting[]>;
-  statements?: Record<string, RevolvingStatement>;
-  money: (n: number) => string;
-  fallbackRange: (day: string) => string;
-  dayHeading: (day: string) => string;
-  posting: (row: Posting) => InstanceType<typeof AccountPostingRow>["$props"];
+  rows: CreditActivityRow[]; asOf: string; statements?: Record<string, RevolvingStatement>;
+  money: (n: CreditMinor | bigint | undefined) => string;
+  blocked?: boolean; archived?: boolean;
 }>();
 const emit = defineEmits<{ transaction: [id: number, trigger: HTMLButtonElement] }>();
-const groups = computed(() => {
-  const periods = Object.values(props.statements ?? {}).sort((a, b) => a.start.localeCompare(b.start));
-  const result = new Map<string, Group>();
-  // The shared detail already computes balance and visibility on the original
-  // postings. Re-bucket only the displayed rows; amounts come from the server.
-  for (const [month, rows] of Object.entries(props.flows)) {
-    for (const row of rows) {
-      const date = row.event.date;
-      const statement = statementCovering(periods, date);
-      const key = statement?.statementDate ?? month;
-      let group = result.get(key);
-      if (!group) {
-        group = { statement, date, days: new Map(), incoming: 0, outgoing: 0 };
-        result.set(key, group);
-      }
-      let day = group.days.get(date);
-      if (!day) { day = []; group.days.set(date, day); }
-      day.push(row);
-      group.incoming += Math.max(0, row.delta);
-      group.outgoing -= Math.min(0, row.delta);
-    }
-  }
-  return result;
-});
+const groups = computed(() => groupPeriods(props.rows, props.statements));
 const expanded = ref(new Map<string, boolean>());
 const isOpen = (key: string, index: number) => expanded.value.get(key) ?? index === 0;
 function toggle(key: string, index: number, event: Event) {
   const {open} = event.currentTarget as HTMLDetailsElement;
   if (open !== isOpen(key, index)) expanded.value.set(key, open);
 }
+const alternate = ref(false);
+const showDebt = computed(() => props.archived ? alternate.value : !alternate.value);
+function dayHeading(date: string) {
+  const day = new Date(`${date}T00:00:00Z`).getUTCDay();
+  return `${date.slice(5)} 星期${"日一二三四五六"[day]}`;
+}
 </script>
 
 <template>
   <p v-if="!groups.size" class="revolving-empty" role="status">暂无交易</p>
+  <button v-else type="button" class="revolving-mode" aria-label="切换逐笔欠款或余额" :aria-pressed="showDebt"
+    @click="alternate = !alternate">逐笔{{ showDebt ? '欠款' : '余额' }} ⇄</button>
   <details v-for="([key, group], index) in groups" :key="key" class="revolving-period"
     :data-statement-date="group.statement?.statementDate" :open="isOpen(key, index)" @toggle="toggle(key, index, $event)">
     <summary class="revolving-period-heading">
-      <span><strong>{{ statementMonth(key) }}{{ group.statement ? '账单' : '' }}</strong>
-        <small>{{ group.statement ? `${group.statement.start} 至 ${group.statement.end}` : fallbackRange(group.date) }}</small>
+      <span class="revolving-period-main"><strong>{{ statementMonth(key) }}{{ group.statement ? '账单' : '' }}</strong>
+        <small>{{ group.statement ? `${group.statement.start} 至 ${group.statement.end}` : calendarMonthRange(group.date) }}</small>
+        <small v-if="group.statement">{{ group.statement.statementDate > asOf ? '未出账' : '账单金额' }} {{ money(group.statement.total) }}</small>
       </span>
       <span class="revolving-period-totals">
-        <span v-if="group.statement">账单金额 {{ money(group.statement.total) }}</span>
-        <span>流出 {{ money(group.outgoing) }}</span>
-        <span>流入 {{ money(group.incoming) }}</span>
+        <span class="account-flow-out">流出 {{ money(group.outgoing) }}</span>
+        <span class="account-flow-in">流入 {{ money(group.incoming) }}</span>
       </span>
     </summary>
-    <details v-for="[date, postings] in group.days" :key="date" class="revolving-posting-day" open>
-      <summary>{{ dayHeading(date) }}</summary>
-      <AccountPostingRow v-for="row in postings" :key="row.event.id" v-bind="posting(row)"
+    <details v-for="[date, day] in group.days" :key="date" class="revolving-posting-day" open>
+      <summary><span>{{ dayHeading(date) }}</span><span class="revolving-day-totals"><span class="account-flow-out">流出 {{ money(day.outgoing) }}</span><span class="account-flow-in">流入 {{ money(day.incoming) }}</span></span></summary>
+      <AccountPostingRow v-for="row in day.rows" :key="row.event.id" v-bind="row.posting" :disabled="blocked || row.posting.disabled"
+        :balance-title="showDebt ? '欠款' : '余额'" :balance="showDebt ? row.debt : row.posting.balance"
         @transaction="(id, trigger) => emit('transaction', id, trigger)" />
     </details>
   </details>
 </template>
 
 <style scoped>
-.revolving-period { margin-block: 0 10px; background: var(--card); border-radius: 17px; }
-.revolving-period-heading { padding: 12px 14px; overflow-wrap: anywhere; }
-.revolving-period-heading > span:first-of-type { display: inline-grid; gap: 3px; vertical-align: middle; }
-.revolving-period-heading small, .revolving-posting-day > summary { color: var(--muted); font-size: 11px; }
-.revolving-period-totals { display: grid; gap: 2px; padding-top: 4px; text-align: end; font-size: 12px; }
-.revolving-posting-day { margin: 0; padding: 5px 14px; border-top: 1px solid var(--line); }
-.revolving-posting-day > summary { padding-block: 4px; }
-.revolving-empty { margin: 30px 0; color: var(--muted); text-align: center; }
+.revolving-mode { display:block; margin: 0 0 8px auto; padding:0 10px; min-height:32px; font-size:12px; border-radius:99px; }
+.revolving-period { margin-block: 0 10px; background: var(--detail-card, var(--card)); border-radius: 17px; }
+.revolving-period-heading { display:flex; justify-content:space-between; gap:8px; padding:12px 14px; list-style:none; overflow-wrap:anywhere; cursor:pointer; }
+.revolving-period-heading::-webkit-details-marker { display:none; }
+.revolving-period-main { display:grid; gap:3px; }
+.revolving-period-main strong::after { content:' ▸'; color:var(--muted); }
+.revolving-period[open] > .revolving-period-heading .revolving-period-main strong::after { content:' ▾'; }
+.revolving-period-main small, .revolving-posting-day > summary { color:var(--muted); font-size:12px; }
+.revolving-period-totals { display:grid; align-content:start; gap:3px; text-align:end; font-size:12px; }
+.revolving-posting-day { margin:0; padding:5px 14px; border-top:1px solid var(--detail-line, var(--line)); }
+.revolving-posting-day > summary { padding-block:5px; cursor:pointer; overflow-wrap:anywhere; }
+.revolving-day-totals { display:inline-flex; justify-content:flex-end; flex-wrap:wrap; gap:3px 10px; float:inline-end; }
+.revolving-empty { margin:30px 0; color:var(--muted); text-align:center; }
+.account-flow-out { color:light-dark(#aa332a, #ff756b); }
+.account-flow-in { color:light-dark(#237543, #72d69c); }
 </style>

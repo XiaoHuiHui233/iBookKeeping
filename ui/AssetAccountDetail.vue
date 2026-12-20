@@ -10,10 +10,12 @@ import LoanAccountDetail from "./LoanAccountDetail.vue";
 import LoanPlanView from "./LoanPlanView.vue";
 import Icon from "./Icon.vue";
 import { accountCreditProfile, assetLoanView } from "./assetPreferences";
-import type { RevolvingCredit } from "./revolvingCredit";
+import { creditPostingBadge, creditRowDecorations, type CreditMinor, type RevolvingCredit } from "./revolvingCredit";
+import { nextCreditDates } from "./creditSchedule";
+import type { CreditActivityRow } from "./creditGroupDetail";
 import { describe } from "./currencyCatalog";
 import { bounds } from "./ledgerRange";
-import { billClock, book, month, profileId, s, timePrefs, type Row } from "./store";
+import { billClock, book, month, profileId, s, timePrefs, today, type Row } from "./store";
 import { isTopUpAccount, topUpPosting, transferLegs } from "./topUpAccount";
 import { unassignedEndpoints, unassignedTransferRoute } from "./transferProjection";
 import { accountOpening } from "./historicalOpening";
@@ -109,7 +111,7 @@ function openEditor(action: "adjust" | "entry" | "repayment" | "topUp", event: M
   else if (action === "topUp") emit("topUp", button);
   else emit("repayment", button);
 }
-const nativeLayout = computed(() => props.archived || props.mobile || topUp.value);
+const nativeLayout = computed(() => props.archived || props.mobile || topUp.value || revolving.value);
 const writeDisabled = computed(() => props.archived || props.blocked);
 const entryDisabled = computed(() => writeDisabled.value || !props.canEnter);
 function money(amount: number, positiveSign = false, withSymbol = true, currency = props.account.currency) {
@@ -183,6 +185,30 @@ function postingView({event, delta, balance}: Posting) {
     initialBalance: create ? money(delta) : undefined,
   };
 }
+const creditAsOf = computed(() => props.credit?.statementAsOf ?? today());
+const datedCredit = computed(() => props.credit?.assetDisplay?.asOf === creditAsOf.value ? props.credit.assetDisplay : undefined);
+const creditView = computed(() => datedCredit.value?.statements ? datedCredit.value : props.credit);
+const creditAvailable = computed(() => datedCredit.value ? datedCredit.value.available : props.credit?.available);
+const creditHint = computed(() => {
+  const days = nextCreditDates(datedCredit.value?.schedule ?? props.account.accountDisplay ?? {}, creditAsOf.value, "revolving");
+  if (days.statement !== undefined) return days.statement ? `${days.statement}天后出账` : "今日出账";
+  if (days.repayment !== undefined) return days.repayment ? `${days.repayment}天后还款` : "今日还款";
+});
+function creditMoney(value: CreditMinor | bigint | undefined) {
+  if (props.masked) return "••••";
+  return value == null ? "—" : money(Number(value));
+}
+const creditRows = computed<CreditActivityRow[]>(() => {
+  if (!revolving.value) return [];
+  const rows = Object.values(props.flows).flat();
+  const decorations = creditRowDecorations(creditView.value, new Set(rows.map(row => row.event.id)));
+  return rows.map(row => {
+    const view = postingView(row);
+    const extra = creditPostingBadge(view.event, row.delta > 0, decorations, (amount, code) => money(amount, false, true, code));
+    return {event:row.event, flow:row.delta, incoming:row.delta > 0, outgoing:row.delta < 0, debt:money(Math.max(0, -row.balance)),
+      posting:{...view, ...extra, systemIcon:extra.systemIcon ?? view.systemIcon, discount:extra.discount ?? view.discount}};
+  });
+});
 </script>
 
 <template>
@@ -199,16 +225,18 @@ function postingView({event, delta, balance}: Posting) {
       <template #actions><slot name="actions" /></template>
     </LoanAccountDetail>
   </template>
-  <div v-else-if="nativeLayout || revolving" :class="{'mobile-account-detail': nativeLayout, 'wide-top-up-detail': topUp && !mobile}">
+  <div v-else-if="nativeLayout" :class="{'mobile-account-detail': nativeLayout, 'wide-top-up-detail': topUp && !mobile, 'wide-revolving-detail': revolving && !mobile}">
     <header v-if="nativeLayout" class="account-detail-header">
-      <button v-if="mobile || archived" type="button" aria-label="返回" @click="emit('back')"><Icon name="back" :size="23" /></button>
+      <button v-if="mobile || archived || revolving" type="button" aria-label="返回" @click="emit('back')"><Icon name="back" :size="23" /></button>
       <h1 :id="titleId" ref="summary" tabindex="-1">账户详情</h1>
       <button type="button" aria-label="记一笔" :disabled="entryDisabled"
         :title="archived ? '请先恢复账户' : canEnter ? '记一笔' : '此账户当前不可用于记账'" @click="openEditor('entry', $event)"><Icon name="plus" :size="23" /></button>
     </header>
-    <RevolvingCreditCards v-if="revolving" :key="account.id" :account="account" :credit="credit" :money="money"
+    <RevolvingCreditCards v-if="revolving" :key="account.id" :account="account" :view="creditView" :money="creditMoney"
+      :as-of="creditAsOf" :currency="account.currency" :debt="creditMoney(archived ? account.balance : creditView?.debt ?? credit?.debt)"
+      :available="creditMoney(creditAvailable)" :hint="creditHint" :masked="masked"
       :repay="repay && !archived" :blocked="writeDisabled" :archived="archived" @adjust="openEditor('adjust', $event)" @repayment="openEditor('repayment', $event)">
-      <template v-if="mobile || archived" #more><slot name="more" /></template>
+      <template #more><slot name="more" /></template>
     </RevolvingCreditCards>
     <section v-else class="account-balance-card">
       <div class="account-balance-identity">
@@ -225,7 +253,7 @@ function postingView({event, delta, balance}: Posting) {
       <div v-if="account.subtype || account.note || account.accountDisplay || credit || repay" class="account-balance-meta">
         <p v-if="account.subtype">{{ account.subtype }} {{ account.accountDisplay?.bank }}</p>
         <p v-if="account.note">{{ account.note }}</p>
-        <CreditScheduleDetails :account="account" :cycle="credit?.billingCycle" :money="money" />
+        <CreditScheduleDetails :account="account" :cycle="credit?.billingCycle ?? undefined" :money="money" />
         <p v-if="credit">欠款 {{ money(credit.debt) }} · {{ month }} 账单 {{ money(credit.statement) }}</p>
         <p v-if="credit?.available != null">可用额度 {{ money(credit.available) }}</p>
         <button v-if="repay" type="button" :disabled="blocked" @click="openEditor('repayment', $event)">本期还款</button>
@@ -233,8 +261,8 @@ function postingView({event, delta, balance}: Posting) {
     </section>
     <slot name="actions" />
     <p v-if="transactionError" class="account-flow-error" role="alert">{{ transactionError }}</p>
-    <RevolvingCreditActivity v-if="revolving && !archived" :key="account.id" :flows="flows" :statements="credit?.statements" :money="money"
-      :day-heading="dayHeading" :fallback-range="monthRange" :posting="postingView" @transaction="viewTransaction" />
+    <RevolvingCreditActivity v-if="revolving" :key="account.id" :rows="creditRows" :statements="creditView?.statements" :money="creditMoney"
+      :as-of="creditAsOf" :blocked="blocked" :archived="archived" @transaction="viewTransaction" />
     <template v-else>
       <p v-if="!months.length" class="account-flow-empty" role="status">暂无交易</p>
       <details v-for="({month: period, rows, days}, index) in months" :key="period" class="account-period"
@@ -271,7 +299,7 @@ function postingView({event, delta, balance}: Posting) {
     <strong>{{ display(account.balance, account.currency) }}</strong>
     <p v-if="account.subtype">{{ account.subtype }} {{ account.accountDisplay?.bank }}</p>
     <p v-if="account.note">{{ account.note }}</p>
-    <CreditScheduleDetails :account="account" :cycle="credit?.billingCycle" :money="money" />
+    <CreditScheduleDetails :account="account" :cycle="credit?.billingCycle ?? undefined" :money="money" />
     <p v-if="compact && credit">欠款 {{ display(credit.debt, account.currency) }} · {{ month }} 账单 {{ display(credit.statement, account.currency) }}</p>
     <p v-if="credit?.available != null">可用额度 {{ display(credit.available, account.currency) }}</p>
     <button v-if="repay" @click="emit('repayment', $event.currentTarget)">本期还款</button>
@@ -316,7 +344,7 @@ function postingView({event, delta, balance}: Posting) {
 }
 .account-detail-header h1 { margin: 0; text-align: center; font-size: 17px; font-weight: 650; line-height: 1.25; }
 .account-detail-header h1:focus { outline: none; }
-.wide-top-up-detail { --detail-left: 0px; --detail-right: 0px; }
+.wide-top-up-detail, .wide-revolving-detail { --detail-left: 0px; --detail-right: 0px; }
 .wide-top-up-detail .account-detail-header { grid-template-columns: minmax(0, 1fr) 44px; }
 .wide-top-up-detail .account-detail-header h1 { text-align: start; }
 .account-detail-header button {

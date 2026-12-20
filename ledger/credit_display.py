@@ -15,7 +15,7 @@ COLLECTION = "creditDisplayEvidence"
 SCHEDULE_FIELDS = frozenset(("statementMode", "statementDay", "statementIncludesDay",
                              "repaymentMode", "repaymentDay", "repaymentOffsetDays"))
 REQUIRED = {"version", "book", "account", "sourceId", "currency", "validFrom", "validThrough"}
-OPTIONAL = {"schedule", "limit", "observation", "holds", "groupQuota"}
+OPTIONAL = {"schedule", "limit", "observation", "holds", "groupQuota", "repaymentBenefits"}
 
 
 def shape(row, required, optional=None):
@@ -51,6 +51,60 @@ def hold_matches(state, plan, hold, account, book, currency):
     return (historical_purchase(plan) and plan["id"] == hold["plan"] and plan.get("sourceKey") == hold["sourceKey"]
             and (p["book"], p["account"], p["currency"]) == (book, account, currency)
             and batch.get("book") == book and sum(c.get("key") == hold["sourceKey"] for c in batch.get("cards", [])) == 1)
+
+
+def _benefit_matches(events, profile, item, members):
+    account, book, currency = (profile[k] for k in ("account", "book", "currency"))
+
+    def receipt(endpoint, kinds):
+        e = events.get(endpoint["event"])
+        if (not e or e["book"] != book or e["kind"] not in kinds or e.get("revisions") or
+                e.get("historical", {}).get("source_ids") != endpoint["sourceIds"]):
+            return None
+        if any(i in members and i != account for i, _ in e["postings"]):
+            return None  # not an external payment (or benefit) for this card
+        legs = [n for i, n in e["postings"] if i == account]
+        if len(legs) != 1 or legs[0] <= 0:
+            return None
+        if e["kind"] == "income" and (e["currency"] != currency or e["postings"] != [[account, legs[0]]]
+                                      or e.get("income") != legs[0] or e.get("expense", 0) != 0):
+            return None
+        return legs[0]
+
+    return (receipt(item["payment"], ("transfer", "repayment")) is not None and
+            receipt(item["bonus"], ("income", "transfer", "repayment")) == item["amount"])
+
+
+def repayment_benefits(state, profiles, members):
+    """Live event IDs and amounts, never private source identifiers."""
+    profiles = [p for p in profiles if p and p.get("repaymentBenefits")]
+    if not profiles:
+        return {}
+    events = {e["id"]: e for e in state["events"]}
+    return {item["payment"]["event"]: dict(bonus=item["bonus"]["event"], amount=item["amount"], currency=p["currency"])
+            for p in profiles for item in p["repaymentBenefits"] if _benefit_matches(events, p, item, members)}
+
+
+def validate_benefits(state, profile, items):
+    from .transfer_endpoints import source_id
+
+    check(type(items) is list and len(items) <= 1000, "历史还款优惠清单无效")
+    if not items:
+        return
+    events = {e["id"]: e for e in state["events"]}
+    used = set()
+    for item in items:
+        shape(item, {"payment", "bonus", "amount"})
+        integer(item["amount"], 1, MAX_AMOUNT)
+        for name in ("payment", "bonus"):
+            endpoint = item[name]
+            shape(endpoint, {"event", "sourceIds"})
+            ident = integer(endpoint["event"])
+            sources = endpoint["sourceIds"]
+            check(type(sources) is list and 0 < len(sources) <= 100 and all(source_id(s) for s in sources)
+                  and ident not in used, "历史还款优惠来源缺失或重复")
+            used.add(ident)
+        check(_benefit_matches(events, profile, item, {profile["account"]}), "历史还款优惠来源、账本、账户或入账额不符")
 
 
 def group_quota_accounts(state, book, anchor, quota):
@@ -136,9 +190,11 @@ def validate(state, profile):
         integer(observation["available"], -MAX_AMOUNT, MAX_AMOUNT)
     if "groupQuota" in profile:
         validate_group_quota(state, book, account, profile["groupQuota"], start, end)
+    benefits = profile.get("repaymentBenefits", [])
+    validate_benefits(state, profile, benefits)
     holds = profile.get("holds", [])
     check(type(holds) is list and len(holds) <= 1000, "历史分期占额资料无效")
-    check(profile.keys() & {"schedule", "limit", "observation", "groupQuota"} or holds, "没有可绑定的信用展示资料")
+    check(profile.keys() & {"schedule", "limit", "observation", "groupQuota"} or holds or benefits, "没有可绑定的信用展示资料")
     plans = {p["id"]: p for p in state["installments"]}
     used = set()
     for hold in holds:
@@ -155,9 +211,9 @@ def current(state, book, account):
     return next((p for p in state.get(COLLECTION, ()) if (p["book"], p["account"]) == (book, account)), None)
 
 
-def active(state, book, account, as_of):
+def verified_profile(state, book, account):
     profile = current(state, book, account["id"])
-    if profile and profile["validFrom"] <= as_of <= profile["validThrough"]:
+    if profile:
         try:
             # Evidence for the schedule/limit survives ordinary transactions;
             # observations and installment evidence are checked individually.
@@ -167,6 +223,11 @@ def active(state, book, account, as_of):
         if (row["currency"], row["source_id"]) == (profile["currency"], profile["sourceId"]):
             return profile
     return None
+
+
+def active(state, book, account, as_of):
+    profile = verified_profile(state, book, account)
+    return profile if profile and profile["validFrom"] <= as_of <= profile["validThrough"] else None
 
 
 def status(state, profile):

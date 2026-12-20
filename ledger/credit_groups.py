@@ -4,12 +4,13 @@ from decimal import Decimal, InvalidOperation
 from functools import lru_cache
 
 from .asset_preferences import archived_account_ids, book_state, settings_for, visible_events
-from .credit import _activity, credit_display_schedule
+from .credit import _activity, at_date, credit_display_schedule, installment_display
 from .credit_accounts import billing_cycle, credit_profile, iso_date
-from .credit_display import active
+from .credit_display import active, repayment_benefits, verified_profile
 from .currency_catalog import converted_minor, resolve
-from .revolving_statements import statements
+from .revolving_statements import detail_calendar, statements
 from .service import lookup, require
+from .valuation import converted_balances
 
 
 def members_in_scope(state, book, ids: list[int], surface):
@@ -157,10 +158,20 @@ def group_detail(state, request):
     def period_at(day):
         return _period(fields, since, day)
 
-    active_cycle = period_at(as_of)
+    active_cycle, next_issue, dates = detail_calendar(fields, as_of, since)
+    dated = at_date(scoped, as_of)
+    def cny_sum(amounts):
+        converted = converted_balances(dated, members.values(), amounts, "CNY", as_of)
+        return None if None in converted.values() else str(sum(converted.values()))
+
+    net_debt = cny_sum({i: _activity(dated, i, signed_debt=True)[0]["debt"] for i in ids})
+    debt = None if net_debt is None else str(max(0, int(net_debt)))
+    pending, progress = installment_display(dated, members)
+    pending = {key: cny_sum({i: row[key] for i, row in pending.items()}) for key in ("total", "interest")} if pending else None
+    benefits = repayment_benefits(dated, (verified_profile(dated, book, a) for a in members.values()), members)
+    bonus_ids = {row["bonus"] for row in benefits.values()}
     convert = _valuation(scoped, members)
     flows = {}
-    dates = set()
     payments = defaultdict(int)
     net = defaultdict(int)
     unknown_charges = set()
@@ -181,7 +192,7 @@ def group_detail(state, request):
     def record(ident, day, amount, event):
         if day > as_of or not (period := period_at(day)):
             return
-        paid = amount < 0 and event and event["kind"] in ("transfer", "repayment")
+        paid = amount < 0 and event and (event["kind"] in ("transfer", "repayment") or event["id"] in bonus_ids)
         value = convert(day, ident, -amount, event)
         if value is not None:
             net[day] -= value
@@ -193,7 +204,7 @@ def group_detail(state, request):
     if active_cycle:
         for ident in ids:
             _activity(scoped, ident, record_charge=lambda day, amount, event: record(ident, day, amount, event))
-    periods = statements(fields, active_cycle, net, payments, dates, as_of) if active_cycle else {}
+    periods = statements(fields, active_cycle, net, payments, dates, as_of, since=since) if active_cycle else {}
     known_payment_periods = {period_at(day)["statementDate"] for day, amount in payments.items() if amount}
     first_unknown_charge = min(unknown_charges, default="9999")
     first_unknown_payment = min(unknown_payments, default="9999")
@@ -210,4 +221,7 @@ def group_detail(state, request):
         if issue in unknown_charges:
             period["hasCharges"] = None
     return dict(book=book, members=ids, asOf=as_of, currency="CNY", schedule=fields,
+                debt=debt, nextIssue=next_issue, pendingInstallments=pending,
+                installmentProgress={i: row for i, row in progress.items() if i in flows},
+                repaymentBenefits={i: row for i, row in benefits.items() if i in flows and row["bonus"] in flows},
                 billingCycle=active_cycle, statements=periods, flowsCny=flows)

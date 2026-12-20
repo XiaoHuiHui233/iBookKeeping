@@ -1468,15 +1468,17 @@ function nativeAssetBalances(cutoff?: string) {
 const hiddenAssetNativeBalances = computed(() =>
   nativeAssetBalances(prefs.value.enabled && prefs.value.throughToday ? today() : undefined));
 
-type AdjustmentView = "visible" | "hidden" | "loan";
+type AdjustmentView = "visible" | "hidden" | "loan" | "creditGroup";
 type AdjustmentConfirmation = Parameters<InstanceType<typeof BalanceAdjustmentSheet>["$props"]["confirm"]>[0];
 const balanceAdjustment = shallowRef<{
   view: AdjustmentView; route: string; scope: string; owner: number; book: number; account: number; currency: string;
-  initial: {balance: number; date: string; throughToday: boolean}; trigger?: HTMLElement; scroll: number;
+  initial: {balance: number; date: string; throughToday: boolean}; trigger?: HTMLElement; scroll: number; groupToken?: string;
 }>();
 function adjustmentAccount(view: AdjustmentView, id: number) {
   if (view === "hidden") return hiddenAssetsDialog.value?.open ? hiddenAccount.value : undefined;
   if (archivedIds.value.has(id)) return;
+  if (view === "creditGroup") return activeAssetCreditGroup.value?.surface === "archive" ? undefined :
+    creditGroupMembers.value?.find(a => a.id === id && creditGroupChoices.value.adjust.includes(a.currency));
   if (view === "loan") return loanPage.value?.panel === "detail" && loanPage.value.accountId === id
     ? listedAccounts.value.find(a => a.id === id && a.kind === loanPage.value?.kind && isPersonalLoan(a)) : undefined;
   return route.value === "assets" && !hiddenAssetsOpen.value ? selectedAccount.value : undefined;
@@ -1484,6 +1486,7 @@ function adjustmentAccount(view: AdjustmentView, id: number) {
 const selectedAdjustmentAccount = computed(() => {
   const draft = balanceAdjustment.value;
   if (!draft || draft.scope !== hiddenScope.value || draft.route !== route.value || editor.value || detail.value) return;
+  if (draft.view === "creditGroup" && draft.groupToken !== activeAssetCreditGroup.value?.token) return;
   const account = adjustmentAccount(draft.view, draft.account);
   if (account?.id === draft.account && account.currency === draft.currency) return account;
 });
@@ -1500,8 +1503,9 @@ function openBalanceAdjustment(view: AdjustmentView, account: Row, trigger: Even
   }
   balanceAdjustment.value = { view, route: route.value, scope: hiddenScope.value, owner: profileId.value,
     book: book.value, account: account.id, currency: account.currency, initial: { balance, date, throughToday },
+    groupToken: view === "creditGroup" ? activeAssetCreditGroup.value?.token : undefined,
     trigger: trigger instanceof HTMLElement ? trigger : undefined,
-    scroll: view === "hidden" ? hiddenAssetsDialog.value?.scrollTop ?? 0 : window.scrollY };
+    scroll: view === "creditGroup" ? creditGroupDialog.value?.scrollTop ?? 0 : view === "hidden" ? hiddenAssetsDialog.value?.scrollTop ?? 0 : window.scrollY };
 }
 async function confirmBalanceAdjustment(fields: AdjustmentConfirmation, key: string) {
   const draft = balanceAdjustment.value;
@@ -1516,8 +1520,9 @@ async function closeBalanceAdjustment() {
   await nextTick();
   if (balanceAdjustment.value || draft.route !== route.value || draft.scope !== hiddenScope.value ||
       adjustmentAccount(draft.view, draft.account)?.id !== draft.account) return;
-  if (draft.view === "hidden") {
-    const dialog = hiddenAssetsDialog.value;
+  if (draft.view === "creditGroup" && draft.groupToken !== activeAssetCreditGroup.value?.token) return;
+  if (draft.view === "hidden" || draft.view === "creditGroup") {
+    const dialog = draft.view === "creditGroup" ? creditGroupDialog.value : hiddenAssetsDialog.value;
     if (dialog?.open) dialog.scrollTop = draft.scroll;
   } else window.scrollTo(0, draft.scroll);
   if (draft.trigger?.isConnected) draft.trigger.focus({preventScroll: true});
@@ -1703,7 +1708,7 @@ async function finishCreditGroup(restore: boolean) {
 }
 function closeAssetCreditGroup() {
   const group = activeAssetCreditGroup.value;
-  if (!group || editor.value || detail.value || groupReturning) return;
+  if (!group || editor.value || detail.value || balanceAdjustment.value || groupReturning) return;
   if (history.state?.assetCreditGroup === group.token) {
     groupReturning = true;
     history.back();
@@ -1739,8 +1744,14 @@ const creditGroupChoices = computed(() => {
     .map(a => a.currency as string).sort();
   const archived = activeAssetCreditGroup.value?.surface === "archive";
   return {entry:archived ? [] : codes(a => canPostToAccount(book.value, a)),
+    adjust:archived ? [] : codes(() => true),
     repayment:archived ? [] : codes(canRepayAsset), archive:archived ? codes(() => true) : []};
 });
+function adjustCreditGroupMember(code: string, trigger?: HTMLElement) {
+  if (!creditGroupDialog.value?.open || !creditGroupChoices.value.adjust.includes(code)) return;
+  const account = creditGroupMembers.value?.find(a => a.currency === code);
+  if (account) openBalanceAdjustment("creditGroup", account, trigger ?? null);
+}
 function openCreditGroupEntry(kind: "entry" | "repayment", code: string, trigger?: HTMLElement) {
   const group = activeAssetCreditGroup.value, members = creditGroupMembers.value;
   if (!group || !members || !creditGroupDialog.value?.open || editor.value || detail.value || !creditGroupChoices.value[kind].includes(code)) return;
@@ -3472,7 +3483,7 @@ window.addEventListener("keydown", (e) => {
       :debt="creditGroupDebt" :quota="creditGroup.quota" :fallback-hint="creditGroup.schedule?.hint"
       :choices="creditGroupChoices" :account-name="id => creditGroupNames.get(id)" :native-money="creditAssetMoney" :cny-money="formatCnyMoney"
       :transaction-error="accountTransactionError" @back="closeAssetCreditGroup" @transaction="openCreditGroupTransaction"
-      @entry="openCreditGroupEntry" @manage-archive="manageArchivedGroupMember" />
+      @entry="openCreditGroupEntry" @adjust="adjustCreditGroupMember" @manage-archive="manageArchivedGroupMember" />
   </dialog>
   <dialog v-if="deletion" ref="deleteDialog" class="delete-dialog" :class="{'receipt-delete':deletingReceipt}" role="alertdialog" aria-modal="true"
     aria-labelledby="delete-title" @cancel="deleting && $event.preventDefault()" @close="deletion = undefined">

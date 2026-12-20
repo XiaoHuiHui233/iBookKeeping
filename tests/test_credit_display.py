@@ -85,6 +85,35 @@ class CreditDisplay(TestCase):
         self.assertEqual(status, 200)
         return response[str(account)]
 
+    def test_empty_statement_and_cutoff_on_issue_day(self):
+        state = self.ledger.state
+        state["events"].clear()
+        state["installments"].clear()
+        for a in state["accounts"][:2]:
+            a.update(balance=0, visible=True, accountDisplay=dict(statementDay=24, statementIncludesDay=False,
+                     repaymentMode="afterStatement", repaymentOffsetDays=18))
+        self.ledger.save(update_fields=["state"])
+        day = "2026-12-24"
+        status, group = self.api("creditGroup", dict(book=1, members=[3, 4], surface="visible", asOf=day))
+        self.assertEqual(status, 200)
+        solo = self.credit(day)["assetDisplay"]
+        for projection, zero in ((group, "0"), (solo, 0)):
+            self.assertEqual(projection["nextIssue"], day)
+            self.assertEqual(projection["billingCycle"]["statementDate"], "2027-01-24")
+            issued = projection["statements"][day]
+            self.assertEqual((issued["start"], issued["end"], issued["repaymentDate"], issued["remaining"]),
+                             ("2026-11-24", "2026-12-23", "2027-01-11", zero))
+            self.assertEqual(projection["debt"], zero)
+        apply(self.user, "expense", dict(book=1, date=day, account=3, amount="1"), "issue-date-charge")
+        result = self.credit(day)["assetDisplay"]
+        self.assertEqual((result["statements"][day]["remaining"], result["statements"]["2027-01-24"]["total"]), (0, 100))
+        state = Ledger.objects.get(pk=self.ledger.pk).state
+        for a in state["accounts"][:2]:
+            a["accountDisplay"]["statementIncludesDay"] = True
+        self.ledger.state = state
+        self.ledger.save(update_fields=["state"])
+        self.assertEqual(self.credit(day)["assetDisplay"]["statements"][day]["remaining"], 100)
+
     def test_group_uses_one_calendar_and_dated_rates_or_actual_settlement(self):
         state = self.ledger.state
         state["installments"] = []
@@ -175,6 +204,62 @@ class CreditDisplay(TestCase):
         self.assertEqual([(r["id"], r["postings"]) for r in restored["events"] if r["kind"] == "transfer"],
                          [(result["id"], [[funding, -7100], [3, 1062]])])
 
+    def test_verified_repayment_benefit_replays_and_credits_only_real_postings(self):
+        def benefit_fixture(ledger, entry):
+            fixture(ledger, entry)
+            state = ledger.state
+            state["installments"] = []
+            for a in state["accounts"][:2]:
+                a.update(visible=True, accountDisplay=dict(statementDay=24, repaymentDay=12))
+            def row(i, day, kind, postings, source, income=0):
+                return dict(id=i, book=1, kind=kind, date=day, time="12:00", currency="USD", expense=0,
+                            income=income, postings=postings, tags=[], note="not a matching key",
+                            historical=dict(source_ids=[source]))
+            state["events"] += [row(20, "2026-12-20", "expense", [[3, -1500]], "sample-charge"),
+                                row(21, "2027-01-02", "transfer", [[5, -1000], [3, 1000]], "sample-payment"),
+                                row(22, "2027-01-02", "income", [[3, 200]], "sample-benefit", 200),
+                                row(23, "2027-01-02", "income", [[3, 200]], "unlinked-source", 200)]
+            state["seq"] = 23
+            ledger.save(update_fields=["state"])
+
+        sys.modules["ledger.historical"].replay = benefit_fixture
+        self.ledger.command_set.all().delete()
+        benefit_fixture(self.ledger, dict(action="fixture-baseline", key="fixture-baseline", payload={}))
+        link = dict(payment=dict(event=21, sourceIds=["sample-payment"]), bonus=dict(event=22, sourceIds=["sample-benefit"]), amount=200)
+        payload = {k: v for k, v in self.payload.items() if k not in ("holds", "schedule")}
+        payload["repaymentBenefits"] = [link]
+        before = deepcopy(self.ledger.state)
+        for invalid in ({**link, "amount":201}, {**link, "bonus":dict(event=23, sourceIds=["sample-benefit"])}, {**link, "payment":link["bonus"]}):
+            with self.assertRaises(CommandError):
+                self.operate("--dry-run", {**payload, "repaymentBenefits":[invalid]})
+        with self.assertRaises(CommandError):
+            self.operate("--dry-run", {**payload, "repaymentBenefits":[link, link]})
+        self.assertEqual(self.operate("--dry-run", payload)["status"], "validated")
+        self.assertEqual(self.operate("--apply", payload)["status"], "applied")
+        self.ledger.refresh_from_db()
+        self.assertEqual({k: v for k, v in self.ledger.state.items() if k != "creditDisplayEvidence"}, before)
+        group_params = dict(book=1, members=[3, 4], surface="visible", asOf="2027-01-04")
+        def readback():
+            solo = self.credit(group_params["asOf"])["assetDisplay"]
+            _, group = self.api("creditGroup", group_params)
+            for row in (solo, group):
+                self.assertEqual(row["repaymentBenefits"], {"21":dict(bonus=22, amount=200, currency="USD")})
+                self.assertNotIn("sample-benefit", json.dumps(row))
+            self.assertEqual(solo["statements"]["2026-12-24"]["remaining"], 300)
+            self.assertEqual(group["statements"]["2026-12-24"]["remaining"], "2138")
+        readback()
+        native = backup(self.user)
+        self.user.delete()
+        self.user = get_user_model().objects.create(username=self._testMethodName)
+        restore(self.user, native)
+        readback()
+        expired = self.credit("2027-03-02")["assetDisplay"]
+        self.assertEqual(expired["repaymentBenefits"]["21"]["bonus"], 22, "the historical pair does not expire with a quota quote")
+        live = Ledger.objects.get(owner=self.user)
+        next(e for e in live.state["events"] if e["id"] == 22)["revisions"] = [dict(kind="income")]
+        live.save(update_fields=["state"])
+        self.assertEqual(self.credit(group_params["asOf"])["assetDisplay"]["repaymentBenefits"], {})
+
     def operate(self, mode=None, payload=None, previous=None):
         dest = io.StringIO()
         args = ["--ledger", str(self.ledger.pk), "--book", "1", "--account", "3"]
@@ -200,8 +285,12 @@ class CreditDisplay(TestCase):
             row = self.credit(day)
             return row["debt"], row["assetDisplay"]["reserved"], row["assetDisplay"]["available"]
         self.assertEqual(figures("2027-01-04"), (2000, 12000, 16000))
+        self.assertEqual(self.credit("2027-01-04")["assetDisplay"]["pendingInstallments"], dict(total=12000, interest=0))
         apply(self.user, "tick", dict(group="installments", id=7, due="2027-01-05"), "tick", executed_at="2027-01-05T00:00:00+00:00")
         self.assertEqual(figures("2027-01-05"), (6000, 8000, 16000))
+        display = self.credit("2027-01-05")["assetDisplay"]
+        self.assertEqual(display["pendingInstallments"], dict(total=8000, interest=0))
+        self.assertEqual(list(display["installmentProgress"].values()), [dict(ordinal=1, count=3)])
         apply(self.user, "repayment", dict(book=1, date="2027-01-06", account=5, to=3, amount="40"), "pay")
         self.assertEqual(figures("2027-01-06"), (2000, 8000, 20000))
         self.assertEqual(self.credit("2027-01-04")["assetDisplay"]["available"], 16000, "future posts must not change historical availability")
@@ -209,6 +298,32 @@ class CreditDisplay(TestCase):
         apply(self.user, "expense", dict(book=1, date="2027-01-21", account=3, amount="7"), "new-charge")
         self.assertEqual(self.credit("2027-02-01")["assetDisplay"]["due"], "2027-02-06")
         self.assertIsNone(self.credit("2027-03-02")["assetDisplay"]["available"])
+
+    def test_mixed_card_pending_interest_and_statement_debt_are_not_double_charged(self):
+        from ledger.installments import build
+
+        state = self.ledger.state
+        plan = state["installments"][0]
+        plan["params"]["interest"] = "3"
+        plan["rows"] = build(state, plan["params"])
+        state["accounts"][0]["visible"] = state["accounts"][1]["visible"] = True
+        self.ledger.save(update_fields=["state"])
+        quota = dict(mode="shared", limitCny=200000, members=[dict(account=3, sourceId="card-a", currency="USD"),
+                     dict(account=4, sourceId="card-b", currency="CNY")])
+        self.operate("--apply", {**self.payload, "groupQuota":quota})
+        def read(day):
+            _, group = self.api("creditGroup", dict(book=1, members=[3, 4], surface="visible", asOf=day))
+            return group["debt"], group["pendingInstallments"], self.credit(day)["assetDisplay"]["groupQuota"]["availableCny"]
+        self.assertEqual(read("2027-01-04"), ("14250", dict(total="87638", interest="2138"), "100250"))
+        apply(self.user, "tick", dict(group="installments", id=7, due="2027-01-05"), "credit-group-tick", executed_at="2027-01-05T00:00:00+00:00")
+        self.assertEqual(read("2027-01-05"), ("43463", dict(total="58425", interest="1425"), "99537"))
+        apply(self.user, "repayment", dict(book=1, date="2027-01-06", account=5, to=3, amount="41"), "credit-group-repay")
+        self.assertEqual(read("2027-01-06"), ("14250", dict(total="58425", interest="1425"), "128750"))
+        state = Ledger.objects.get(owner=self.user).state
+        state["settings"]["rates"].clear()
+        self.ledger.state = state
+        self.ledger.save(update_fields=["state"])
+        self.assertEqual(read("2027-01-06"), (None, dict(total=None, interest=None), None))
 
     def test_observation_stays_an_observation_and_unknown_holds_never_imply_zero(self):
         payload = {**self.payload, "holds":[], "observation":dict(date="2026-12-29", balance=-2000, available=999)}

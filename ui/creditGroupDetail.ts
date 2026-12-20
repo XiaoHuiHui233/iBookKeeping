@@ -1,49 +1,61 @@
+import { statementCovering, type CreditMinor, type RevolvingStatement, type RevolvingView } from "./revolvingCredit";
 import type { Row } from "./store";
 
 type Period = { statementDate: string; repaymentDate: string | null; start: string; end: string };
-export type GroupStatement = Period & { total: string | null; remaining: string | null; hasCharges: boolean | null };
-export type CreditGroupProjection = {
+export type CreditGroupProjection = RevolvingView<string | null> & {
   book: number; members: number[]; asOf: string; currency: "CNY"; schedule: Row;
-  billingCycle: Period | null; statements: Record<string, GroupStatement>; flowsCny: Record<number, string | null>;
+  billingCycle: Period | null; statements: Record<string, RevolvingStatement<string | null>>; flowsCny: Record<number, string | null>;
 };
 export type CreditGroupPosting = { event: Row; legs: {account: Row; amount: number; balance: number}[] };
 export type CreditGroupSurface = "visible" | "hidden" | "archive";
 export type CreditGroupEntry = {members: number[]; surface: Exclude<CreditGroupSurface, "archive">; currency: string; side: "from" | "to"};
 
-export function groupPeriods(rows: CreditGroupPosting[], projection?: CreditGroupProjection) {
-  const periods = Object.values(projection?.statements ?? {}).sort((a, b) => a.start.localeCompare(b.start));
-  const groups = new Map<string, {
-    statement?: GroupStatement; days: Map<string, CreditGroupPosting[]>; incoming: bigint | null; outgoing: bigint | null;
+export type Flow = { incoming: bigint | null; outgoing: bigint | null };
+export type CreditActivityRow = { event: Row; flow: CreditMinor; incoming: boolean; outgoing: boolean; debt: string;
+  posting: {event: Row; time: string; amount: string; balance: string; progress?: string;
+    route?: string; discount?: string; originalAmount?: string; initialBalance?: string; systemIcon?: string; mobile?: boolean; disabled?: boolean} };
+const emptyFlow = () => ({incoming:0n, outgoing:0n});
+function addFlow(totals: Flow, row: CreditActivityRow) {
+  if (row.event.kind === "opening") return;
+  if (row.flow === null) {
+    if (row.incoming) totals.incoming = null;
+    if (row.outgoing) totals.outgoing = null;
+  } else {
+    const cents = BigInt(row.flow);
+    if (cents > 0n && totals.incoming !== null) totals.incoming += cents;
+    if (cents < 0n && totals.outgoing !== null) totals.outgoing -= cents;
+  }
+}
+
+export function groupPeriods(rows: CreditActivityRow[], statements?: Record<string, RevolvingStatement>) {
+  const periods = Object.values(statements ?? {}).sort((a, b) => a.start.localeCompare(b.start));
+  const groups = new Map<string, Flow & {
+    statement?: RevolvingStatement; date: string; days: Map<string, Flow & {rows: CreditActivityRow[]}>;
   }>();
   for (const row of rows) {
     const date = row.event.date;
-    let lo = 0, hi = periods.length;
-    while (lo < hi) {
-      const mid = (lo + hi) >>> 1;
-      if (periods[mid].end < date) lo = mid + 1;
-      else hi = mid;
-    }
-    const statement = periods[lo]?.start <= date ? periods[lo] : undefined;
+    const statement = statementCovering(periods, date);
     const key = statement?.statementDate ?? date.slice(0, 7);
     let group = groups.get(key);
     if (!group) {
-      group = {statement, days:new Map(), incoming:0n, outgoing:0n};
+      group = {statement, date, days:new Map(), ...emptyFlow()};
       groups.set(key, group);
     }
-    const day = group.days.get(date);
-    if (day) day.push(row);
-    else group.days.set(date, [row]);
-    if (row.event.kind === "opening") continue;
-    const amount = projection?.flowsCny[row.event.id];
-    if (amount == null) {
-      // The sign of an inter-member fee or other composite row may be unknown.
-      if (row.legs.some(leg => leg.amount > 0)) group.incoming = null;
-      if (row.legs.some(leg => leg.amount < 0)) group.outgoing = null;
-    } else {
-      const cents = BigInt(amount);
-      if (cents > 0n && group.incoming !== null) group.incoming += cents;
-      if (cents < 0n && group.outgoing !== null) group.outgoing -= cents;
+    let day = group.days.get(date);
+    if (!day) {
+      day = {rows:[], ...emptyFlow()};
+      group.days.set(date, day);
     }
+    day.rows.push(row);
+    addFlow(day, row);
+    addFlow(group, row);
   }
   return groups;
+}
+
+export function calendarMonthRange(day: string) {
+  const month = day.slice(0, 7);
+  const end = new Date(`${month}-01T00:00:00Z`);
+  end.setUTCMonth(end.getUTCMonth() + 1, 0);
+  return `${month}-01 至 ${month}-${end.getUTCDate()}`;
 }

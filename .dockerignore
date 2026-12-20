@@ -544,9 +544,6 @@
 !dist/account-logos/reference-preset-ea67a1b7c3f9067d.png
 !dist/account-logos/reference-preset-ef536bfde409d07b.png
 !dist/account-logos/reference-preset-fc97e90df18bcc95.png
-!dist/assets/BillMap-DiJSumzR.js
-!dist/assets/index-CEvQLP9r.js
-!dist/assets/index-DXTJZY8U.css
 !dist/category-art/color/三明治.png
 !dist/category-art/color/元宵.png
 !dist/category-art/color/包子.png
@@ -7338,3 +7335,6 @@
 !ledger/transfer_endpoints.py
 !dist/assets/BillMap-B_2XlUEk.css
 !ui/transferProjection.ts
+!dist/assets/BillMap-D-9ym1hC.js
+!dist/assets/index-CUf4jmVG.css
+!dist/assets/index-DOWKGTQx.js

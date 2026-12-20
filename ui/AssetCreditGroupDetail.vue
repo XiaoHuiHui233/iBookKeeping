@@ -1,16 +1,15 @@
 <script setup lang="ts">
 import { computed, nextTick, ref } from "vue";
-import AccountBadge from "./AccountBadge.vue";
-import AccountPostingRow from "./AccountPostingRow.vue";
 import Icon from "./Icon.vue";
+import RevolvingCreditCards from "./RevolvingCreditCards.vue";
+import RevolvingCreditActivity from "./RevolvingCreditActivity.vue";
 import { assetGroupQuotaAmounts } from "./assetPreferences";
-import { calendarDaysBetween } from "./creditSchedule";
-import { groupPeriods, type CreditGroupPosting, type CreditGroupProjection } from "./creditGroupDetail";
-import { statementMonth } from "./revolvingCredit";
+import type { CreditActivityRow, CreditGroupPosting, CreditGroupProjection } from "./creditGroupDetail";
+import { creditPostingBadge, creditRowDecorations, type CreditMinor } from "./revolvingCredit";
 import { unassignedTransferRoute } from "./transferProjection";
 import { billClock, type Row } from "./store";
 
-type Action = "entry" | "repayment" | "archive";
+type Action = "entry" | "repayment" | "archive" | "adjust";
 const props = defineProps<{
   members: Row[]; asOf: string; debt: string; quota?: Row; fallbackHint?: string;
   projection?: CreditGroupProjection; loadFailed: boolean; rows: CreditGroupPosting[];
@@ -23,19 +22,25 @@ const props = defineProps<{
 const emit = defineEmits<{
   back: []; transaction: [id: number, button: HTMLButtonElement];
   entry: [kind: "entry" | "repayment", currency: string, button?: HTMLButtonElement];
+  adjust: [currency: string, button?: HTMLButtonElement];
   manageArchive: [currency: string, button?: HTMLButtonElement];
 }>();
 const backButton = ref<HTMLButtonElement>();
 const chooserTitle = ref<HTMLElement>();
 const action = ref<Action>();
+const more = ref<HTMLButtonElement>();
+const moreOpen = ref(false);
 let actionTrigger: HTMLButtonElement | undefined;
 function focusBack() { backButton.value?.focus({preventScroll:true}); }
 function choose(next: Action, trigger: HTMLButtonElement) {
   if (!props.choices[next].length) return;
   action.value = next;
+  moreOpen.value = false;
   actionTrigger = trigger;
   void nextTick(() => chooserTitle.value?.focus({preventScroll:true}));
 }
+function adjust(event: MouseEvent) { choose("adjust", event.currentTarget as HTMLButtonElement); }
+function repay(event: MouseEvent) { choose("repayment", event.currentTarget as HTMLButtonElement); }
 function closeChoice(restore = true) {
   const target = actionTrigger;
   action.value = undefined;
@@ -45,46 +50,25 @@ function closeChoice(restore = true) {
 function confirmChoice(code: string) {
   if (!action.value || !props.choices[action.value].includes(code)) return;
   if (action.value === "archive") emit("manageArchive", code, actionTrigger);
+  else if (action.value === "adjust") emit("adjust", code, actionTrigger);
   else emit("entry", action.value, code, actionTrigger);
   closeChoice(false);
 }
 function back() {
   if (action.value) closeChoice();
+  else if (moreOpen.value) { moreOpen.value = false; more.value?.focus({preventScroll:true}); }
   else emit("back");
 }
 defineExpose({focusBack, back});
 const availability = computed(() => assetGroupQuotaAmounts(props.quota, props.asOf, props.cnyMoney));
-const groups = computed(() => groupPeriods(props.rows, props.projection));
-const expanded = ref(new Map<string, boolean>());
-const isOpen = (key: string, i: number) => expanded.value.get(key) ?? i === 0;
-function toggle(key: string, i: number, event: Event) {
-  const {open} = event.currentTarget as HTMLDetailsElement;
-  if (open !== isOpen(key, i)) expanded.value.set(key, open);
-}
-const issued = computed(() => Object.values(props.projection?.statements ?? {}).filter(p => p.statementDate <= props.asOf));
-const current = computed(() => {
-  const issuedSorted = issued.value.slice().sort((a, b) => b.statementDate.localeCompare(a.statementDate));
-  return issuedSorted.find(p => p.hasCharges !== false && p.remaining !== "0") ?? issuedSorted[0] ??
-    props.projection?.statements[props.projection.billingCycle?.statementDate ?? ""];
-});
-const scheduleHint = computed(() => {
-  const cycle = props.projection?.billingCycle;
-  if (!cycle) return props.fallbackHint;
-  const pending = issued.value.filter(p => p.repaymentDate && p.remaining !== null && BigInt(p.remaining) > 0n)
-    .map(p => p.repaymentDate!).sort()[0];
-  const date = pending ?? cycle.statementDate;
-  const days = calendarDaysBetween(props.asOf, date);
-  if (days === undefined) return;
-  if (pending && days < 0) return `还款已逾期 · ${date}`;
-  return `${days === 0 ? "今日" : `${days}天后`}${pending ? "还款" : "出账"} · ${date}`;
-});
-function cny(cents: string | bigint | null | undefined) {
+const decorations = computed(() => creditRowDecorations(props.projection, new Set(props.rows.map(row => row.event.id))));
+function cny(cents: CreditMinor | bigint | undefined) {
   if (props.masked) return "••••";
   if (cents === undefined) return "—";
   return cents === null ? "缺少汇率" : props.cnyMoney(BigInt(cents));
 }
-function posting(row: CreditGroupPosting) {
-  const {event, legs} = row;
+function flowMoney(cents: CreditMinor | bigint | undefined) { return cny(props.projection ? cents : undefined); }
+const activity = computed<CreditActivityRow[]>(() => props.rows.map(({event, legs}) => {
   const name = props.accountName;
   const debit = event.postings.find(([, n]: number[]) => n < 0);
   const credit = event.postings.find(([, n]: number[]) => n > 0);
@@ -93,13 +77,18 @@ function posting(row: CreditGroupPosting) {
     (pair ? [name(debit[0]), name(credit[0])].filter(Boolean).join(" → ") : undefined);
   const money = ({account, amount}: CreditGroupPosting["legs"][number], n = amount, sign = false) =>
     `${account.currency} ${props.masked ? "••••" : (sign && n > 0 && props.showSigns ? "+" : "") + props.nativeMoney(n, account.currency)}`;
-  return {
-    event, mobile:true, route:context ?? [...new Set(legs.map(leg => leg.account.name))].join(" · "),
-    time:[event.date.slice(5), billClock(event.time)].filter(Boolean).join(" "),
-    amount:legs.map(leg => money(leg, leg.amount, event.kind !== "opening")).join(" / "),
-    balance:legs.map(leg => money(leg, leg.balance)).join(" / "),
-  };
-}
+  const incoming = legs.some(leg => leg.amount > 0), outgoing = legs.some(leg => leg.amount < 0);
+  const inbound = incoming && !outgoing && (!debit || !props.members.some(a => a.id === debit[0]));
+  return {event, incoming, outgoing, flow:props.projection?.flowsCny[event.id] ?? null,
+    debt:legs.map(leg => money(leg, Math.max(0, -leg.balance))).join(" / "),
+    posting:{...creditPostingBadge(event, inbound, decorations.value, props.nativeMoney), mobile:true,
+      route:context ?? [...new Set(legs.map(leg => leg.account.name))].join(" · "),
+      time:[event.date.slice(5), billClock(event.time)].filter(Boolean).join(" "),
+      amount:legs.map(leg => money(leg, leg.amount, event.kind !== "opening")).join(" / "),
+      balance:legs.map(leg => money(leg, leg.balance)).join(" / "),
+    }};
+}));
+const titles: Record<Action, string> = {entry:"选择金额币种", repayment:"选择入账金额币种", archive:"管理归档记录", adjust:"选择要调整的原币余额"};
 </script>
 
 <template>
@@ -107,60 +96,45 @@ function posting(row: CreditGroupPosting) {
     <header class="account-detail-header">
       <button type="button" ref="backButton" aria-label="返回" @click="back"><Icon name="back" :size="23" /></button>
       <h1>账户详情</h1>
-      <button v-if="!archived" type="button" aria-label="记一笔" :disabled="!choices.entry.length"
+      <button type="button" :aria-label="archived ? '归档账户不可记账' : '记一笔'" :disabled="archived || !choices.entry.length"
         @click="choose('entry', $event.currentTarget as HTMLButtonElement)"><Icon name="plus" :size="23" /></button>
-      <button v-else type="button" aria-label="管理归档" @click="choose('archive', $event.currentTarget as HTMLButtonElement)">管理</button>
     </header>
     <section v-if="action" class="credit-group-entry" aria-label="选择金额币种">
-      <h2 ref="chooserTitle" tabindex="-1">{{ action === 'archive' ? '管理归档记录' : action === 'repayment' ? '选择入账金额币种' : '选择金额币种' }}</h2>
+      <h2 ref="chooserTitle" tabindex="-1">{{ titles[action] }}</h2>
       <p v-if="action === 'repayment'">请选择这笔还款在信用账户上的实际入账币种。</p>
+      <p v-if="action === 'adjust'">仅调整所选币种的实际账面余额，不按折合人民币金额改账。</p>
       <button v-for="code in choices[action]" :key="code" type="button" @click="confirmChoice(code)">{{ code }}</button>
       <button type="button" @click="closeChoice()">取消</button>
     </section>
-    <section class="credit-group-summary">
-      <AccountBadge :account="members[0]" :members="members" />
-      <h2>{{ members[0].name }}</h2>
-      <span>当前欠款 (CNY)</span><strong class="asset-row-balance">{{ debt }}</strong>
-      <small class="asset-row-secondary" :title="masked ? undefined : availability.availableTitle">可用额度: {{ masked ? '••••' : availability.availableText }}</small>
-      <small v-if="scheduleHint">{{ scheduleHint }}</small>
-      <button v-if="!archived && choices.repayment.length" type="button" @click="choose('repayment', $event.currentTarget as HTMLButtonElement)">还款</button>
+    <RevolvingCreditCards :account="members[0]" :members="members" :view="projection" :as-of="asOf" currency="CNY"
+      :debt="projection?.debt === undefined ? (loadFailed ? cny(undefined) : debt) : cny(projection.debt)" :available="masked ? '••••' : availability.availableText"
+      :available-title="availability.availableTitle" :hint="fallbackHint" :money="cny" :repay="!!choices.repayment.length"
+      :blocked="archived" :adjust-blocked="!choices.adjust.length" :archived="archived" :masked="masked" @adjust="adjust" @repayment="repay">
+      <template #more>
+        <slot name="more">
+          <button v-if="archived" type="button" aria-label="管理归档" @click="choose('archive', $event.currentTarget as HTMLButtonElement)">更多</button>
+          <button v-else ref="more" type="button" aria-label="更多" :aria-expanded="moreOpen" @click="moreOpen = !moreOpen">更多</button>
+        </slot>
+      </template>
+    </RevolvingCreditCards>
+    <section v-if="moreOpen" class="credit-group-entry" aria-label="账户操作">
+      <button type="button" :disabled="!choices.adjust.length" @click="more && choose('adjust', more)">调整原币余额</button>
     </section>
     <p v-if="loadFailed" role="status">暂无法读取整卡账单；下方仍显示原币流水。</p>
     <p v-else-if="!projection" role="status">正在读取整卡账单…</p>
     <p v-else-if="!projection.billingCycle" role="status">暂无已核实的统一账期，流水按自然月排列。</p>
-    <section v-if="current" class="credit-group-current" aria-label="整卡账单">
-      <strong>{{ statementMonth(current.statementDate) }}账单</strong>
-      <small>{{ current.start }} 至 {{ current.end }}</small>
-      <span>{{ current.statementDate > asOf ? '未出账' : '账单金额' }} {{ cny(current.total) }}</span>
-      <span v-if="current.statementDate <= asOf">{{ !masked && current.remaining === '0' ? '已还清' : `剩余应还 ${cny(current.remaining)}` }}</span>
-    </section>
     <p v-if="transactionError" role="alert">{{ transactionError }}</p>
-    <p v-if="!rows.length" role="status">暂无交易</p>
-    <details v-for="([key, group], i) in groups" :key="key" class="revolving-period" :open="isOpen(key, i)"
-      :data-statement-date="group.statement?.statementDate" @toggle="toggle(key, i, $event)">
-      <summary>
-        <strong>{{ statementMonth(key) }}{{ group.statement ? '账单' : '' }}</strong>
-        <small v-if="group.statement">{{ group.statement.start }} 至 {{ group.statement.end }}</small>
-        <small v-if="group.statement">{{ group.statement.statementDate > asOf ? '未出账' : '账单金额' }} {{ cny(group.statement.total) }}</small>
-        <small>流出 {{ cny(projection ? group.outgoing : undefined) }} · 流入 {{ cny(projection ? group.incoming : undefined) }}</small>
-      </summary>
-      <section v-for="[date, postings] in group.days" :key="date" class="revolving-posting-day">
-        <h3>{{ date }}</h3>
-        <AccountPostingRow v-for="row in postings" :key="row.event.id" v-bind="posting(row)" @transaction="(id, button) => emit('transaction', id, button)" />
-      </section>
-    </details>
+    <RevolvingCreditActivity :rows="activity" :statements="projection?.statements" :as-of="asOf" :money="flowMoney"
+      :archived="archived" @transaction="(id, button) => emit('transaction', id, button)" />
   </article>
 </template>
 
 <style scoped>
-.credit-group-summary, .credit-group-current, .credit-group-entry { display:grid; justify-items:start; gap:6px; margin:10px 0; padding:14px; border-radius:17px; background:var(--card); }
-.credit-group-summary h2 { margin:0; }
-.credit-group-summary .asset-row-balance { font: 400 25px var(--amount-font); }
-.credit-group-entry { display:flex; flex-wrap:wrap; align-items:center; }
+.credit-group-detail { --detail-quiet: var(--muted); --detail-line: var(--line); }
+.account-detail-header { position:sticky; top:0; z-index:3; display:grid; grid-template-columns:44px minmax(0, 1fr) 44px; gap:10px; align-items:center; margin-bottom:12px; padding:6px 0 10px; background:var(--detail-bg, var(--bg)); }
+.account-detail-header h1 { margin:0; text-align:center; font-size:17px; font-weight:650; }
+.account-detail-header button { display:grid; place-items:center; width:44px; height:44px; min-height:44px; padding:0; border:1px solid var(--line); border-radius:50%; }
+.credit-group-entry { display:flex; flex-wrap:wrap; gap:6px; align-items:center; margin:10px 0; padding:14px; border-radius:17px; background:var(--card); }
 .credit-group-entry h2, .credit-group-entry p { flex-basis:100%; margin:0; }
-.credit-group-detail .revolving-period { margin:10px 0; border-radius:17px; background:var(--card); }
-.revolving-period summary, .revolving-posting-day { padding:10px 14px; }
-.revolving-period summary small { display:block; color:var(--muted); }
-.revolving-posting-day { border-top:1px solid var(--line); }
-.revolving-posting-day h3 { margin:0; font-size:13px; }
+.credit-group-entry button { min-height:34px; padding-inline:10px; }
 </style>

@@ -6,7 +6,7 @@ from .credit_accounts import billing_cycle, credit_profile
 from .service import lookup
 
 
-def _activity(state, ident, *, cycle_details=False, held=(), record_charge=None):
+def _activity(state, ident, *, cycle_details=False, held=(), record_charge=None, bonus_ids=(), signed_debt=False):
     account = lookup(state["accounts"], ident)
     deferred = 0
     unrecognized_bill_principal = 0
@@ -58,15 +58,16 @@ def _activity(state, ident, *, cycle_details=False, held=(), record_charge=None)
         delta = sum(legs)
         if cycle_details and legs:
             posting_dates.add(e["date"])
-            if delta > 0 and e["kind"] in ("transfer", "repayment"):
+            if delta > 0 and (e["kind"] in ("transfer", "repayment") or e["id"] in bonus_ids):
                 transfers[e["date"]] += delta
         if e["id"] in partial:
             charge(e["date"], e["expense"] - partial[e["id"]], e)
         elif delta and e["id"] not in originals and e["kind"] not in ("installment", "principal", "opening"):
             charge(e["date"], -delta, e)
     limit = account.get("limit")
+    booked_debt = -account["balance"] - unrecognized_bill_principal
     return dict(
-        debt=max(0, -account["balance"] - unrecognized_bill_principal),
+        debt=booked_debt if signed_debt else max(0, booked_debt),
         reserved=deferred,
         available=None if limit is None else limit + account["balance"] - deferred,
     ), statements, transfers, posting_dates
@@ -101,15 +102,38 @@ def credit_display_schedule(account, profile):
     return schedule, native_schedule
 
 
+def installment_display(state, ids):
+    """Scheduled but unposted terms, distinct from current debt and quota holds."""
+    pending = {}
+    progress = {}
+    for plan in state["installments"]:
+        params = plan["params"]
+        ident = params["account"]
+        if ident not in ids:
+            continue
+        count = params.get("count", len(plan["rows"]))
+        for index, term in enumerate(plan["rows"], 1):
+            if term.get("posted"):
+                progress[term["posted"]] = dict(ordinal=term.get("ordinal", index), count=count)
+            elif not term.get("skipped"):
+                totals = pending.setdefault(ident, dict(total=0, interest=0))
+                interest = term["interest"]
+                totals["total"] += (0 if params.get("upfront") else term["principal"]) + interest
+                totals["interest"] += interest
+    return pending, progress
+
+
 def asset_display(state, ident, book, as_of):
-    from .credit_display import active, historical_purchase, hold_matches
-    from .revolving_statements import statements
+    from .credit_display import historical_purchase, hold_matches, repayment_benefits, verified_profile
+    from .revolving_statements import detail_calendar, statements
 
     account = lookup(state["accounts"], ident)
-    profile = active(state, book, account, as_of) or {}
+    verified = verified_profile(state, book, account)
+    profile = verified if verified and verified["validFrom"] <= as_of <= verified["validThrough"] else {}
     currency = account["currency"]
     schedule, native_schedule = credit_display_schedule(account, profile)
-    cycle = billing_cycle(schedule, as_of)
+    since = None if native_schedule else profile.get("validFrom")
+    cycle, next_issue, dates = detail_calendar(schedule, as_of, since)
     holds = {h["plan"]: h for h in profile.get("holds", ())}
     held = set()
     unknown = False
@@ -123,16 +147,22 @@ def asset_display(state, ident, book, as_of):
             unknown = True
         elif hold["occupies"]:
             held.add(plan["id"])
-    balance, days, transfers, posting_dates = _activity(state, ident, cycle_details=cycle is not None, held=held)
+    benefits = repayment_benefits(state, [verified], {ident})
+    pending, progress = installment_display(state, {ident})
+    balance, days, transfers, posting_dates = _activity(state, ident, cycle_details=cycle is not None, held=held,
+                                                       bonus_ids={row["bonus"] for row in benefits.values()})
     limit = account.get("limit", profile.get("limit"))
-    row = dict(asOf=as_of, book=book, currency=currency, schedule=schedule,
+    row = dict(asOf=as_of, book=book, currency=currency, schedule=schedule, nextIssue=next_issue,
+               debt=balance["debt"], billingCycle=cycle, statements={}, repaymentBenefits=benefits,
+               pendingInstallments=pending.get(ident), installmentProgress=progress,
                reserved=None if unknown else balance["reserved"],
                available=None if unknown or limit is None else limit + account["balance"] - balance["reserved"])
     observation = profile.get("observation")
     if observation and observation["date"] == as_of and observation["balance"] == account["balance"] and "limit" not in account:
         row.update(available=observation["available"], observed=True)
     if cycle:
-        issues = statements(schedule, cycle, days, transfers, posting_dates, as_of)
+        issues = statements(schedule, cycle, days, transfers, posting_dates | dates, as_of, since=since)
+        row["statements"] = issues
         issued = [i for i in issues.values() if i["hasCharges"] and i["statementDate"] <= as_of and i["repaymentDate"]
                   and (native_schedule or i["start"] >= profile.get("validFrom", as_of))]
         due = [i["repaymentDate"] for i in issued if i["remaining"]]
