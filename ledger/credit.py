@@ -3,24 +3,28 @@
 from collections import defaultdict
 
 from .credit_accounts import billing_cycle, credit_profile
+from .revolving_statements import period_at, settles_balance
 from .service import lookup
 
 
-def _activity(state, ident, *, cycle_details=False, held=(), record_charge=None, bonus_ids=(), signed_debt=False):
+def _activity(state, ident, *, statement_fields=None, held=(), record_charge=None, bonus_ids=(), signed_debt=False):
     account = lookup(state["accounts"], ident)
     deferred = 0
     unrecognized_bill_principal = 0
     statements = defaultdict(int)
     transfers = defaultdict(int)
+    openings = defaultdict(int)
     posting_dates = set()
     partial = {}
     originals = set()
-    by_id = {e["id"]: e for e in state["events"]} if record_charge else {}
+    by_id = {e["id"]: e for e in state["events"]} if statement_fields else {}
 
-    def charge(day, amount, event):
+    def charge(day, amount, event, settlement=False):
         statements[day] += amount
+        if settlement:
+            transfers[day] -= amount
         if record_charge and amount:
-            record_charge(day, amount, event)
+            record_charge(day, amount, event, settlement)
 
     for plan in state["installments"]:
         p = plan["params"]
@@ -56,25 +60,38 @@ def _activity(state, ident, *, cycle_details=False, held=(), record_charge=None,
     for e in state["events"]:
         legs = [n for aid, n in e["postings"] if aid == ident]
         delta = sum(legs)
-        if cycle_details and legs:
+        settlement = False
+        if statement_fields and legs:
             posting_dates.add(e["date"])
-            if delta > 0 and (e["kind"] in ("transfer", "repayment") or e["id"] in bonus_ids):
-                transfers[e["date"]] += delta
-        if e["id"] in partial:
+            settlement = delta > 0 and settles_balance(e, bonus_ids)
+            if settlement and e["kind"] == "refund" and (original := by_id.get(e.get("original"))):
+                # A known refund of this same cycle's purchase reduces that
+                # cycle's charge, not what was due on an older statement.
+                if any(i == ident and n < 0 for i, n in original["postings"]):
+                    refund_period = period_at(statement_fields, e["date"])
+                    if refund_period and refund_period == period_at(statement_fields, original["date"]):
+                        settlement = False
+
+        if e["kind"] == "opening" and delta:
+            if statement_fields:
+                openings[e["date"]] -= delta
+            if record_charge:
+                record_charge(e["date"], -delta, e, False)
+        elif e["id"] in partial:
             charge(e["date"], e["expense"] - partial[e["id"]], e)
-        elif delta and e["id"] not in originals and e["kind"] not in ("installment", "principal", "opening"):
-            charge(e["date"], -delta, e)
+        elif delta and e["id"] not in originals and e["kind"] not in ("installment", "principal"):
+            charge(e["date"], -delta, e, settlement)
     limit = account.get("limit")
     booked_debt = -account["balance"] - unrecognized_bill_principal
     return dict(
         debt=booked_debt if signed_debt else max(0, booked_debt),
         reserved=deferred,
         available=None if limit is None else limit + account["balance"] - deferred,
-    ), statements, transfers, posting_dates
+    ), statements, transfers, posting_dates, openings
 
 
 def totals(state, ident):
-    balance, days, _, _ = _activity(state, ident)
+    balance, days, *_ = _activity(state, ident)
     return balance, days
 
 
@@ -125,7 +142,7 @@ def installment_display(state, ids):
 
 def asset_display(state, ident, book, as_of):
     from .credit_display import historical_purchase, hold_matches, repayment_benefits, verified_profile
-    from .revolving_statements import detail_calendar, statements
+    from .revolving_statements import current_bill, detail_calendar, statements
 
     account = lookup(state["accounts"], ident)
     verified = verified_profile(state, book, account)
@@ -149,8 +166,9 @@ def asset_display(state, ident, book, as_of):
             held.add(plan["id"])
     benefits = repayment_benefits(state, [verified], {ident})
     pending, progress = installment_display(state, {ident})
-    balance, days, transfers, posting_dates = _activity(state, ident, cycle_details=cycle is not None, held=held,
-                                                       bonus_ids={row["bonus"] for row in benefits.values()})
+    balance, days, transfers, posting_dates, openings = _activity(
+        state, ident, statement_fields=schedule if cycle else None, held=held,
+        bonus_ids={row["bonus"] for row in benefits.values()})
     limit = account.get("limit", profile.get("limit"))
     row = dict(asOf=as_of, book=book, currency=currency, schedule=schedule, limit=limit, nextIssue=next_issue,
                debt=balance["debt"], billingCycle=cycle, statements={}, repaymentBenefits=benefits,
@@ -161,8 +179,14 @@ def asset_display(state, ident, book, as_of):
     if observation and observation["date"] == as_of and observation["balance"] == account["balance"] and "limit" not in account:
         row.update(available=observation["available"], observed=True)
     if cycle:
-        issues = statements(schedule, cycle, days, transfers, posting_dates | dates, as_of, since=since)
+        issues, opening_due = statements(schedule, cycle, days, transfers, posting_dates | dates, as_of,
+                                        since=since, openings=openings if native_schedule else None)
         row["statements"] = issues
+        bill = current_bill(schedule, issues, as_of, opening_due)
+        # The dated native balance is a ceiling on today's payable amount,
+        # never a replacement for the original amounts or per-period history.
+        bill["remaining"] = min(balance["debt"], bill["remaining"])
+        row["currentBill"] = bill
         issued = [i for i in issues.values() if i["hasCharges"] and i["statementDate"] <= as_of and i["repaymentDate"]
                   and (native_schedule or i["start"] >= profile.get("validFrom", as_of))]
         due = [i["repaymentDate"] for i in issued if i["remaining"]]
@@ -260,7 +284,7 @@ def summary(state, ident, month, *, as_of=None):
     cycle = None
     if as_of is not None and credit_profile(account, state.get("mortgages", ())) == "revolving":
         cycle = billing_cycle(fields, as_of)
-    balance, days, transfers, posting_dates = _activity(state, ident, cycle_details=cycle is not None)
+    balance, days, transfers, posting_dates, _ = _activity(state, ident, statement_fields=fields if cycle else None)
     result = {**balance, "statement": max(0, sum(n for day, n in days.items() if day.startswith(month)))}
     if cycle:
         from .revolving_statements import statements
@@ -270,7 +294,7 @@ def summary(state, ident, month, *, as_of=None):
         total = max(0, sum(n for day, n in days.items() if start <= day <= as_of))
         result["billingCycle"] = {**cycle, "total": total}
         result["statementAsOf"] = as_of
-        result["statements"] = statements(fields, cycle, days, transfers, posting_dates, as_of)
+        result["statements"], _ = statements(fields, cycle, days, transfers, posting_dates, as_of)
     return result
 
 

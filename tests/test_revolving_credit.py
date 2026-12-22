@@ -49,9 +49,10 @@ class BillingPeriods(TestCase):
         self.serial += 1
         return apply(self.user, action, dict(book=self.book, owner=self.user.pk, **data), f"fixture-{self.serial}")
 
-    def accounts(self, *, date="2023-07-30", kind="借入", **schedule):
+    def accounts(self, *, date="2023-07-30", kind="借入", amount="0", **schedule):
         card = self.write("account", date=date, kind=kind, subtype="其他信用", visible=False,
-                          name="Synthetic card", currency="USD", limit="300", accountDisplay={"version": 1, **schedule})["id"]
+                          name="Synthetic card", currency="USD", limit="300", amount=amount,
+                          accountDisplay={"version": 1, **schedule})["id"]
         wallet = self.write("account", date=date, kind="钱包", name="Synthetic wallet", currency="USD")["id"]
         return card, wallet
 
@@ -135,6 +136,86 @@ class BillingPeriods(TestCase):
         target = get_user_model().objects.create(username="synthetic-restore")
         restore(target, json.loads(json.dumps(backup(self.user))))
         self.assertEqual(self.read("2023-09-12", target), response)
+
+    def test_excess_repayment_reduces_the_later_statement_and_carries_across_empty_cycles(self):
+        card, wallet = self.accounts(date="2026-08-01", statementDay=20, repaymentDay=14)
+        self.write("expense", account=card, date="2026-09-15", amount="900")
+        self.write("repayment", account=wallet, to=card, date="2026-10-18", amount="1000")
+        self.write("expense", account=card, date="2026-10-21", amount="230")
+        # This recorded future payment cannot settle a December read.
+        self.write("repayment", account=wallet, to=card, date="2027-01-02", amount="130")
+        view = self.read("2026-12-22")[str(card)]["assetDisplay"]
+        history = view["statements"]
+        self.assertEqual((history["2026-09-20"]["total"], history["2026-09-20"]["remaining"]), (90000, 0))
+        self.assertEqual((history["2026-11-20"]["total"], history["2026-11-20"]["remaining"]), (13000, 13000))
+        self.assertEqual(view["debt"], 13000)
+        self.assertEqual(view.get("currentBill"), dict(month="2026-12", remaining=13000))
+
+    def test_refund_and_balance_adjustment_clear_issued_debt_without_erasing_new_spend(self):
+        card, _ = self.accounts(date="2026-10-01", statementDay=2,
+                                repaymentMode="afterStatement", repaymentOffsetDays=20)
+        purchase = self.write("expense", account=card, date="2026-11-29", amount="100")["id"]
+        self.write("expense", account=card, date="2026-12-03", amount="35")
+        self.write("refund", account=card, event=purchase, date="2026-12-04", amount="99")
+        self.write("adjust", account=card, date="2026-12-05", amount="-35", assetScope=True)
+        view = self.read("2026-12-22")[str(card)]["assetDisplay"]
+        past = view["statements"]["2026-12-02"]
+        self.assertEqual((past["total"], past["remaining"]), (10000, 0))
+        self.assertEqual(view["statements"]["2027-01-02"]["total"], 3500)
+        self.assertEqual(view["debt"], 3500)
+        self.assertEqual(view.get("currentBill"), dict(month="2026-12", remaining=0))
+
+    def test_recorded_opening_debt_consumes_only_excess_after_actual_prior_bills(self):
+        card, wallet = self.accounts(date="2026-10-01", statementDay=20, repaymentDay=14, amount="-900")
+        before = self.read("2026-10-22")[str(card)]["assetDisplay"]
+        self.assertEqual(before["statements"]["2026-10-20"]["total"], 0, "opening is not an original bill")
+        self.assertEqual(before.get("currentBill"), dict(month="2026-10", remaining=90000))
+        self.write("expense", account=card, date="2026-11-04", amount="230")
+        self.write("repayment", account=wallet, to=card, date="2026-11-14", amount="1000")
+        after = self.read("2026-12-22")[str(card)]["assetDisplay"]
+        self.assertEqual(after["statements"]["2026-11-20"]["total"], 13000)
+        self.assertEqual(after.get("currentBill"), dict(month="2026-12", remaining=13000))
+
+    def test_refund_of_unbilled_purchase_nets_against_its_own_cycle(self):
+        card, _ = self.accounts(date="2026-10-01", statementDay=20, repaymentDay=14)
+        self.write("expense", account=card, date="2026-11-18", amount="400")
+        purchase = self.write("expense", account=card, date="2026-12-17", amount="100")["id"]
+        self.write("refund", account=card, event=purchase, date="2026-12-18", amount="99")
+        view = self.read("2026-12-22")[str(card)]["assetDisplay"]
+        self.assertEqual(view["statements"]["2026-11-20"]["remaining"], 40000)
+        self.assertEqual(view["statements"]["2026-12-20"]["total"], 100)
+        self.assertEqual(view.get("currentBill"), dict(month="2026-12", remaining=40100))
+
+    def test_summary_window_changes_month_without_a_historical_transaction(self):
+        expected = [
+            (dict(statementDay=28, repaymentDay=15), "2026-12"),
+            (dict(statementDay=2, repaymentMode="afterStatement", repaymentOffsetDays=20), "2026-12"),
+            (dict(statementDay=20, repaymentDay=14), "2026-12"),
+            (dict(statementDay=12, repaymentDay=21), "2027-01"),
+            (dict(statementDay=10, repaymentMode="afterStatement", repaymentOffsetDays=5), "2027-01"),
+        ]
+        for schedule, month in expected:
+            for include in (True, False):
+                with self.subTest(schedule=schedule, includes=include):
+                    card, _ = self.accounts(date="2026-10-01", statementIncludesDay=include, **schedule)
+                    view = self.read("2026-12-22")[str(card)]["assetDisplay"]
+                    self.assertEqual(view["currency"], "USD")
+                    self.assertEqual(view.get("currentBill"), dict(month=month, remaining=0))
+
+    def test_issued_due_excludes_a_booked_installment_in_the_next_statement(self):
+        card, _ = self.accounts(date="2026-10-01", statementDay=2,
+                                repaymentMode="afterStatement", repaymentOffsetDays=20)
+        self.write("expense", account=card, date="2026-11-26", amount="400")
+        plan = self.write("createInstallment", account=card, name="Synthetic installment", mode="purchase",
+                          currency="USD", count=2, digits=2, startOrdinal=1, amount="100", interest="0",
+                          date="2026-12-04", upfront=False, interestFirst=False, interestQuotaFirst=False,
+                          releaseAmount="0", roundFirst=False, rounding="half")["id"]
+        self.write("tick", group="installments", id=plan, due="2026-12-04")
+        view = self.read("2026-12-22")[str(card)]["assetDisplay"]
+        self.assertEqual(view["debt"], 45000)
+        self.assertEqual(view["pendingInstallments"], dict(total=5000, interest=0))
+        self.assertEqual(view["statements"]["2027-01-02"]["total"], 5000)
+        self.assertEqual(view.get("currentBill"), dict(month="2026-12", remaining=40000))
 
     def test_short_month_year_boundary_and_statement_day_toggle(self):
         for include in (True, False):

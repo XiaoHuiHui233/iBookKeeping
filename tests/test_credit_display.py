@@ -169,6 +169,32 @@ class CreditDisplay(TestCase):
         self.assertEqual(snapshot(target), snapshot(self.user))
         self.assertEqual(self.api("creditGroup", read | {"owner": target.pk}, owner=target)[1]["configuration"], config)
 
+    def test_group_current_bill_keeps_credit_carry_and_does_not_guess_missing_fx(self):
+        state = self.ledger.state
+        state["events"] = []
+        state["installments"] = []
+        state["settings"]["rates"] = {"USD/CNY": {"2026-09-01": "5"}}
+        for account in state["accounts"][:2]:
+            account.update(balance=0, visible=True, accountDisplay=dict(statementDay=20, repaymentDay=14))
+        self.ledger.save(update_fields=["state"])
+        apply(self.user, "expense", dict(book=1, date="2026-09-17", account=3, amount="180"), "old-debt")
+        apply(self.user, "transfer", dict(book=1, date="2026-10-10", account=5, to=3, amount="200"), "first-payment")
+        apply(self.user, "expense", dict(book=1, date="2026-10-28", account=4, amount="230"), "recent-expense")
+        apply(self.user, "transfer", dict(book=1, date="2027-01-01", account=5, to=3, amount="26"), "future-payment")
+        params = dict(book=1, members=[3, 4], surface="visible", asOf="2026-12-22")
+        status, view = self.api("creditGroup", params)
+        self.assertEqual(status, 200)
+        self.assertEqual(view["flowsCny"][str(snapshot(self.user)["events"][2]["id"])], "-23000")
+        self.assertEqual(view["statements"]["2026-11-20"]["total"], "13000")
+        self.assertEqual(view.get("currentBill"), dict(month="2026-12", remaining="13000"))
+        self.ledger.refresh_from_db()
+        self.ledger.state["settings"]["rates"].clear()
+        self.ledger.save(update_fields=["state"])
+        status, missing = self.api("creditGroup", params)
+        self.assertEqual(status, 200)
+        self.assertIsNone(missing["statements"]["2026-11-20"]["total"])
+        self.assertEqual(missing.get("currentBill"), dict(month="2026-12", remaining=None))
+
     def test_group_uses_one_calendar_and_dated_rates_or_actual_settlement(self):
         state = self.ledger.state
         state["installments"] = []
@@ -314,6 +340,37 @@ class CreditDisplay(TestCase):
         next(e for e in live.state["events"] if e["id"] == 22)["revisions"] = [dict(kind="income")]
         live.save(update_fields=["state"])
         self.assertEqual(self.credit(group_params["asOf"])["assetDisplay"]["repaymentBenefits"], {})
+
+    def test_real_payment_and_separate_verified_bonus_settle_without_using_future_payment(self):
+        state = self.ledger.state
+        state["events"] = []
+        state["installments"] = []
+        for a in state["accounts"][:2]:
+            a.update(visible=True, accountDisplay=dict(statementDay=2, repaymentDay=22))
+        state["settings"]["rates"] = {"USD/CNY": {"2026-11-01": "5"}}
+
+        def event(i, day, kind, legs, sid, **details):
+            return dict(id=i, book=1, kind=kind, date=day, time="12:00", currency="USD",
+                        postings=legs, tags=[], note="", historical=dict(source_ids=[sid]),
+                        **(dict(expense=0, income=0) | details))
+
+        state["events"] = [event(20, "2026-12-01", "expense", [[3, -10000]], "sample-bill", expense=10000),
+                           event(21, "2026-12-10", "repayment", [[5, -9900], [3, 9900]], "sample-repayment"),
+                           event(22, "2026-12-10", "income", [[3, 100]], "sample-credit", income=100),
+                           event(23, "2027-01-21", "repayment", [[5, -10000], [3, 10000]], "sample-future")]
+        self.ledger.save(update_fields=["state"])
+        payload: dict = {k: v for k, v in self.payload.items() if k not in ("holds", "schedule")}
+        payload["repaymentBenefits"] = [dict(payment=dict(event=21, sourceIds=["sample-repayment"]),
+                                             bonus=dict(event=22, sourceIds=["sample-credit"]), amount=100)]
+        self.operate("--apply", payload)
+        for day, before in (("2026-12-09", True), ("2026-12-22", False)):
+            solo = self.credit(day)["assetDisplay"]
+            status, group = self.api("creditGroup", dict(book=1, members=[3, 4], surface="visible", asOf=day))
+            self.assertEqual(status, 200)
+            for view, original, zero in ((solo, 10000, 0), (group, "50000", "0")):
+                self.assertEqual(view.get("currentBill"), dict(month="2026-12", remaining=original if before else zero))
+                self.assertEqual(view["statements"]["2026-12-02"]["total"], original)
+                self.assertEqual(view["statements"]["2026-12-02"]["remaining"], original if before else zero)
 
     def operate(self, mode=None, payload=None, previous=None):
         dest = io.StringIO()

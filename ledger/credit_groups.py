@@ -5,10 +5,10 @@ from functools import lru_cache
 
 from .asset_preferences import archived_account_ids, book_state, settings_for, visible_events
 from .credit import _activity, at_date, credit_display_schedule, installment_display
-from .credit_accounts import billing_cycle, credit_profile, iso_date
+from .credit_accounts import credit_profile, iso_date
 from .credit_display import SCHEDULE_FIELDS, active, group_quota_accounts, repayment_benefits, verified_profile
 from .currency_catalog import converted_minor, resolve
-from .revolving_statements import detail_calendar, statements
+from .revolving_statements import current_bill, detail_calendar, period_at, statements
 from .service import apply_account_display, lookup, money, require
 from .valuation import converted_balances
 
@@ -224,14 +224,6 @@ def _valuation(state, members):
     return convert
 
 
-def _period(fields, since, day):
-    try:
-        cycle = billing_cycle(fields, day)
-        return cycle if cycle and (not since or cycle["start"] >= since) else None
-    except (ValueError, OverflowError):
-        return None
-
-
 def group_detail(state, request):
     book, ids, surface, as_of = (request.get(k) for k in ("book", "members", "surface", "asOf"))
     require(2 <= iso_date(as_of).year <= 9997, "账单日期无效")
@@ -241,8 +233,8 @@ def group_detail(state, request):
     scoped = book_state(state, book)
     fields, since = _schedule(scoped, book, members, as_of)
     @lru_cache(maxsize=None)
-    def period_at(day):
-        return _period(fields, since, day)
+    def period_for(day):
+        return period_at(fields, day, since)
 
     active_cycle, next_issue, dates = detail_calendar(fields, as_of, since)
     dated = at_date(scoped, as_of)
@@ -260,8 +252,11 @@ def group_detail(state, request):
     flows = {}
     payments = defaultdict(int)
     net = defaultdict(int)
+    openings = defaultdict(int)
     unknown_charges = set()
     unknown_payments = set()
+    unknown_credit = set()
+    unknown_opening_debt = set()
     permitted = {e["id"] for e in visible_events(scoped)} if surface == "visible" else None
 
     for event in scoped["events"]:
@@ -272,43 +267,72 @@ def group_detail(state, request):
         if permitted is None or event["id"] in permitted:
             amounts = [convert(day, i, n, event) for i, n in legs]
             flows[event["id"]] = None if None in amounts else str(sum(amounts))
-        if active_cycle and period_at(day):
+        if active_cycle and period_for(day):
             dates.add(day)
 
-    def record(ident, day, amount, event):
-        if day > as_of or not (period := period_at(day)):
+    def record(ident, day, amount, event, paid):
+        if day > as_of or not (period := period_for(day)):
             return
-        paid = amount < 0 and event and (event["kind"] in ("transfer", "repayment") or event["id"] in bonus_ids)
+        issue = period["statementDate"]
+        opening = event and event["kind"] == "opening"
+        if opening and since:
+            return  # A signed schedule does not certify the imported opening as billed.
         value = convert(day, ident, -amount, event)
+        if opening:
+            if value is not None:
+                openings[day] -= value
+            else:
+                (unknown_opening_debt if amount > 0 else unknown_payments).add(issue)
+            return
         if value is not None:
             net[day] -= value
             if paid:
                 payments[day] += value
         else:
-            (unknown_payments if paid else unknown_charges).add(period["statementDate"])
+            (unknown_payments if paid else unknown_credit if amount < 0 else unknown_charges).add(issue)
 
     if active_cycle:
         for ident in ids:
-            _activity(scoped, ident, record_charge=lambda day, amount, event: record(ident, day, amount, event))
-    periods = statements(fields, active_cycle, net, payments, dates, as_of, since=since) if active_cycle else {}
-    known_payment_periods = {period_at(day)["statementDate"] for day, amount in payments.items() if amount}
+            _activity(dated, ident, statement_fields=fields, bonus_ids=bonus_ids,
+                      record_charge=lambda day, amount, event, paid: record(ident, day, amount, event, paid))
+    periods, opening_due = (statements(fields, active_cycle, net, payments, dates, as_of, since=since, openings=openings)
+                            if active_cycle else ({}, 0))
+    known_payment_periods = {period_for(day)["statementDate"] for day in payments.keys() | openings.keys()
+                             if payments.get(day, 0) > 0 or openings.get(day, 0) < 0}
     first_unknown_charge = min(unknown_charges, default="9999")
     first_unknown_payment = min(unknown_payments, default="9999")
+    # If a payment may have been absorbed by an unknown earlier debit, the
+    # uncertainty can carry into a later cycle, not just the day of payment.
+    first_unknown_debit = min(first_unknown_charge, min(unknown_opening_debt, default="9999"))
+    first_uncertain_carry = min((issue for issue in known_payment_periods if issue >= first_unknown_debit), default="9999")
+    first_unknown_credit = min(unknown_credit, default="9999")
+    first_uncertain_total = min(first_unknown_payment, first_unknown_credit, first_uncertain_carry)
     last_payment = max(known_payment_periods | unknown_payments, default="")
     for issue, period in periods.items():
         # Earlier uncertain debt can consume a payment that would otherwise
         # lower this cycle. Never present the known-only calculation as exact.
-        uncertain_total = (issue in unknown_charges or issue >= first_unknown_payment
-                           or (issue > first_unknown_charge and issue in known_payment_periods))
+        uncertain_total = issue in unknown_charges or issue >= first_uncertain_total
         uncertain_remaining = (uncertain_total or last_payment > issue >= first_unknown_charge
                                or (bool(unknown_payments) and period["remaining"] > 0))
         period["total"] = None if uncertain_total else str(period["total"])
         period["remaining"] = None if uncertain_remaining else str(period["remaining"])
-        if issue in unknown_charges:
+        if issue in unknown_charges or issue in unknown_credit:
             period["hasCharges"] = None
+    bill = None
+    if active_cycle:
+        if any(issue <= as_of for issue in unknown_opening_debt) or (opening_due and unknown_payments):
+            opening_due = None
+        bill = current_bill(fields, periods, as_of, opening_due)
+        # Historical postings may use different FX rates. Do not cap a nonzero
+        # historical sum at a mark-to-market figure, but honor a proven zero.
+        if debt == "0":
+            bill["remaining"] = "0"
+        elif bill["remaining"] is not None:
+            bill["remaining"] = str(bill["remaining"])
     return dict(book=book, members=ids, asOf=as_of, currency="CNY", schedule=fields,
                 configuration=configuration(scoped, book, members, as_of, fields),
                 debt=debt, nextIssue=next_issue, pendingInstallments=pending,
                 installmentProgress={i: row for i, row in progress.items() if i in flows},
                 repaymentBenefits={i: row for i, row in benefits.items() if i in flows and row["bonus"] in flows},
-                billingCycle=active_cycle, statements=periods, flowsCny=flows)
+                billingCycle=active_cycle, statements=periods, flowsCny=flows,
+                **({"currentBill": bill} if bill is not None else {}))
