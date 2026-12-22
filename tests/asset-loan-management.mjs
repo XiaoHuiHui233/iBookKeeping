@@ -607,7 +607,8 @@ test('credit header and phone, hidden and wide rows display remaining loan princ
   const events = [201,202,205,206].map((id,i) => ({id:id+100,book:7,date:past,kind:'opening',time:'00:00', tags:[],
     currency:id===206 ? 'USD' : 'CNY', expense:0, income:0, postings:[[id,i<2 ? -9000 : -1000]]}));
   const v = await mountHiddenAssets(accounts,{events,plans,assetSummary:{date,
-    balances:{201:-9000,202:-9000,205:-1000,206:-1000}, balancesCny:{201:'-9000',202:'-9000',205:'-1000',206:'-7000'},
+    balances:{201:-9000,202:-9000,205:-1000,206:-1000}, balancesCny:{201:'-10000',202:'-10000',205:'-1000',206:'-7000'},
+    native:{assets:0, debt:11000, net:-11000}, assets:0, debt:18000, net:-18000,
     loanDisplay:{201:{balance:-10000,cny:'-10000'},202:{balance:-10000,cny:'-10000'}}}});
   const classes = (key, scope=v.all()) => scope.filter(el => String(el.props.class).split(' ').includes(key));
   const row = name => classes('asset-row-content').find(el => text(el).includes(name));
@@ -680,7 +681,8 @@ test('verified historical loan receipts and plan share the phone, hidden and wid
         {id:'close',kind:'settlement',date:'2025-04-20',balanceBefore:7000,balanceAfter:0}],
       totals:{total:10600,paidPrincipal:10000,paidInterest:600,paidComplete:true,remainingPrincipal:0,remainingInterest:0}});
   }
-  const v = await mountHiddenAssets(accounts,{events,plans});
+  events.push({id:230,book:7,kind:'opening',date:'2025-04-01',currency:'CNY',postings:[[203,-8800]]});
+  const v = await mountHiddenAssets(accounts,{events,plans,assetSummary:{balances:{201:0,202:0,203:-8800}}});
   const byClass = key => v.all().find(el => String(el.props.class).split(' ').includes(key));
   const detail = () => byClass('loan-account-detail'), plan = () => byClass('loan-plan-page');
   const tagText = el => flatten(el).filter(n => n.props.class === 'transaction-tag').map(text);
@@ -764,7 +766,7 @@ test('verified historical loan receipts and plan share the phone, hidden and wid
     await openDetail('固定贷款样本');
     await checkPlan();
     await click('未绑定贷款样本详情');
-    assert.match(text(detail()), /剩余未还 —.*贷款总额 —/);
+    assert.match(text(detail()), /剩余未还（仅本金） 88\.00.*贷款总额 —/);
     assert.ok(flatten(detail()).some(node => node.props.title === '未核对本息'));
     assert.deepEqual(v.writes,[]);
   } finally { v.app.unmount(); phone.value = true; }
@@ -794,7 +796,8 @@ test('shortened loan detail presents the next unconfirmed payment, not the balan
     constructor(...args) { super(...(args.length ? args : ['2026-12-22T04:00:00Z'])); }
     static now() { return RealDate.parse('2026-12-22T04:00:00Z'); }
   };
-  const v = await mountHiddenAssets([account,wallet],{events,plans:[plan],timePreferences:{monthStart:10}})
+  const v = await mountHiddenAssets([account,wallet],{events,plans:[plan],timePreferences:{monthStart:10},
+    assetSummary:{date:'2026-12-22',balances:{231:-4000},balancesCny:{231:'-4800'},loanDisplay:{231:{balance:-4800,cny:'-4800'}}}})
     .catch(error => { globalThis.Date = RealDate; throw error; });
   const surface = key => v.all().find(el => String(el.props.class).split(' ').includes(key));
   const detail = () => surface('loan-account-detail'), sheet = () => surface('loan-plan-page');

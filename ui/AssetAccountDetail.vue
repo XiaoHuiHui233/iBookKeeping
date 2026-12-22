@@ -20,6 +20,7 @@ import { billClock, book, month, profileId, s, timePrefs, today, type Row } from
 import { isTopUpAccount, topUpPosting, transferLegs } from "./topUpAccount";
 import { unassignedEndpoints, unassignedTransferRoute } from "./transferProjection";
 import { accountOpening } from "./historicalOpening";
+import type { LoanValuation } from "./loanPlan";
 
 type Posting = { event: Row; delta: number; balance: number };
 const props = defineProps<{
@@ -40,6 +41,7 @@ const props = defineProps<{
   masked?: boolean;
   transactionError?: string;
   loanSettings?: boolean;
+  loanValuation?: LoanValuation;
   lookupTransaction?: (id: number, accountId: number) => Row | undefined;
 }>();
 const emit = defineEmits<{
@@ -52,6 +54,8 @@ const summary = ref<HTMLElement>();
 const creditNav = ref<InstanceType<typeof CreditDetailNav>>();
 const revolving = computed(() => accountCreditProfile(props.account) === "revolving");
 const loan = computed(() => assetLoanView(props.account));
+const valuedBalance = computed(() => props.loanValuation?.balance ?? props.account.balance);
+const remainingLabel = computed(() => props.loanValuation?.verified || valuedBalance.value >= 0 ? "剩余未还" : "剩余未还（仅本金）");
 const loanDetail = ref<InstanceType<typeof LoanAccountDetail>>();
 const loanPlan = ref<InstanceType<typeof LoanPlanView>>();
 const planOpen = ref(false);
@@ -229,7 +233,7 @@ const creditRows = computed<CreditActivityRow[]>(() => {
     <LoanPlanView v-if="planOpen" ref="loanPlan" :account-name="account.name" :currency="account.currency" :title-id="titleId"
       :model="loan" :money="loanMoney" :editable="loanSettings && !archived" :disabled="blocked" :masked="masked"
       @back="closePlan" @edit="!writeDisabled && emit('planEdit', $event)" />
-    <LoanAccountDetail v-else ref="loanDetail" :account="account" :model="loan" :flows="flows" :posting-view="postingView"
+    <LoanAccountDetail v-else ref="loanDetail" :account="account" :model="loan" :valuation="loanValuation" :flows="flows" :posting-view="postingView"
       :mobile="mobile || archived" :title-id="titleId" :money="loanMoney" :blocked="blocked" :can-enter="canEnter" :archived="archived"
       :masked="masked" :transaction-error="transactionError" :lookup-transaction="lookupTransaction" @transaction="viewTransaction" @plan="openPlan"
       @back="emit('back')" @entry="!writeDisabled && emit('entry', $event)">
@@ -261,9 +265,10 @@ const creditRows = computed<CreditActivityRow[]>(() => {
       </div>
       <div class="account-balance-caption">账户余额 ({{ account.currency }})</div>
       <div class="account-balance-display">
-        <strong><AssetHeadline :text="money(account.balance)" /></strong>
+        <strong><AssetHeadline :text="money(valuedBalance)" /></strong>
         <button type="button" aria-label="调整余额" :disabled="writeDisabled" :title="archived ? '请先恢复账户' : undefined" @click="openEditor('adjust', $event)"><Icon name="edit" :size="17" /></button>
       </div>
+      <p v-if="loanValuation" class="account-balance-meta">{{ remainingLabel }} {{ money(Math.max(0, -valuedBalance)) }}</p>
       <div v-if="account.subtype || account.note || account.accountDisplay || credit || repay" class="account-balance-meta">
         <p v-if="account.subtype">{{ account.subtype }} {{ account.accountDisplay?.bank }}</p>
         <p v-if="account.note">{{ account.note }}</p>
@@ -310,7 +315,8 @@ const creditRows = computed<CreditActivityRow[]>(() => {
     <small tabindex="-1" ref="summary">{{ account.name }} · 当前余额 · {{ account.currency }}
       <span v-if="account.included === false" class="asset-row-excluded" title="不计入总资产">不计入</span>
     </small>
-    <strong>{{ display(account.balance, account.currency) }}</strong>
+    <strong>{{ display(valuedBalance, account.currency) }}</strong>
+    <p v-if="loanValuation">{{ remainingLabel }} {{ money(Math.max(0, -valuedBalance)) }}</p>
     <p v-if="account.subtype">{{ account.subtype }} {{ account.accountDisplay?.bank }}</p>
     <p v-if="account.note">{{ account.note }}</p>
     <CreditScheduleDetails :account="account" :cycle="credit?.billingCycle ?? undefined" :money="money" />

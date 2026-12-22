@@ -276,34 +276,125 @@ def projection(state, book=None):
     return result
 
 
-def asset_balances(state, book, balances):
-    """Signed remaining principal and interest for the asset list, not the journal."""
-    result = {}
+def balance_projection(state, books=None):
+    """Prepare dated, read-only loan valuations for a book, or a set of books.
 
-    def include(ident, principal, interest):
-        if (type(principal) is int and principal >= 0 and type(interest) is int and interest >= 0
-                and principal + interest <= MAX_AMOUNT and balances.get(ident) == -principal):
-            result[ident] = -(principal + interest)
+    An account's raw balance is never replaced in the journal. Unknown or
+    stale interest is left out rather than predicted from the current rate.
+    """
+    from bisect import bisect_right
 
-    for plan in projection(state, book):
-        totals = plan["totals"]
-        include(plan["account"], totals["remainingPrincipal"], totals["remainingInterest"])
+    signed = state.get(COLLECTION, ())
+    native = state.get("mortgages", ())
+    candidates = {p["account"] for p in signed if not books or p["book"] in books}
+    candidates.update(p["liability"] for p in native if not books or p["book"] in books)
+    if not candidates:
+        return lambda balances, day, **kwargs: {}
+    accounts = {a["id"]: a for a in state["accounts"] if a["id"] in candidates}
+    events = {e["id"]: e for e in state["events"]}
+    movements = {}
+    for e in events.values():
+        if books and e["book"] not in books:
+            continue
+        for ident, delta in e["postings"]:
+            if ident in accounts and delta:
+                movements.setdefault(ident, {}).setdefault(e["book"], []).append(
+                    (e["date"], e.get("time") or "00:00", e["id"]))
+    for by_book in movements.values():
+        for rows in by_book.values():
+            rows.sort()
+    quotes = {}
 
-    scope = {a["id"]: a["currency"] for a in state["accounts"] if a["id"] in balances}
-    native = {}
-    for plan in state.get("mortgages", ()):
-        ident = plan["liability"]
-        if plan["book"] == book and plan["currency"] == scope.get(ident) and plan["remaining"] > 0:
-            native.setdefault(ident, []).append(plan)
-    for ident, plans in native.items():
+    def quote(ident, book, principal, interest, since, *, until=None, anchor=None):
+        if (type(principal) is int and principal > 0 and type(interest) is int and interest >= 0
+                and principal + interest <= MAX_AMOUNT):
+            quotes.setdefault(ident, []).append((book, principal, interest, since, until, anchor))
+
+    for plan in signed:
+        book, ident = plan["book"], plan["account"]
+        if books and book not in books:
+            continue
+        try:
+            view = validate(state, plan, events=events)
+        except ValueError:
+            continue
+        totals = view["totals"]
+        rows = movements.get(ident, {}).get(book, ())
+        if not rows:
+            continue
+        adjustments = {row["date"] for row in view["adjustments"]}
+        payments = view["payments"]
+        # A full future schedule has a known end. A sparse signed snapshot
+        # can still prove the interest sum, but its last known row is not its end.
+        remaining = [row for row in view["installments"] if row["status"] == "remaining"]
+        until = None
+        if remaining and len(remaining) == view["totalPeriods"] - view["paidPeriods"]:
+            until = max(row["date"] for row in remaining)
+        if "stage" in plan:
+            anchor = plan["stage"]["balanceEvent"]
+            # Earlier receipts prove the amount on that receipt date only.
+            # They do not prove the schedule stayed unchanged until the next one.
+            for payment in payments:
+                if payment["principalEvent"] == anchor:
+                    continue
+                cutoff = payment["date"]
+                if cutoff not in adjustments:
+                    quote(ident, book, payment["balanceAfter"], payment.get("remainingInterestAfter"), cutoff,
+                          until=cutoff, anchor=payment["principalEvent"])
+        else:
+            anchor = rows[-1][2]
+            if not any(p["principalEvent"] == anchor for p in payments) and not (len(rows) == 1 and not payments):
+                continue
+        evidence = [events[anchor]["date"], *adjustments]
+        evidence.extend(events[i]["date"] for i in receipt_ids(plan))
+        quote(ident, book, totals["remainingPrincipal"], totals["remainingInterest"], max(evidence), until=until, anchor=anchor)
+
+    active = {}
+    for plan in native:
+        ident, book = plan["liability"], plan["book"]
+        account = accounts.get(ident)
+        if ((not books or book in books) and account and account.get("assetBook") in (None, book)
+                and plan["currency"] == account["currency"] and plan["remaining"] > 0):
+            active.setdefault(ident, []).append(plan)
+    for ident, plans in active.items():
         if len(plans) != 1:
             continue
         plan = plans[0]
-        rows = plan["rows"]
+        rows = plan.get("rows")
         if (rows and all(type(r.get(field)) is int and r[field] >= 0 for r in rows for field in ("principal", "interest"))
-                and sum(r["principal"] for r in rows) == plan["remaining"]):
-            include(ident, plan["remaining"], sum(r["interest"] for r in rows))
-    return result
+                and sum(r["principal"] for r in rows) == plan["remaining"]
+                and all(isinstance(r.get("date"), str) for r in rows)):
+            quote(ident, plan["book"], plan["remaining"], sum(r["interest"] for r in rows),
+                  plan["lastDate"], until=max(r["date"] for r in rows))
+
+    def at(balances, day, *, include_future=False):
+        result = {}
+        for ident, options in quotes.items():
+            if balances.get(ident, 0) >= 0:
+                continue
+            by_book = movements.get(ident, {})
+            matching = []
+            for book, principal, interest, since, until, anchor in options:
+                if balances[ident] != -principal or since > day or (until and until < day):
+                    continue
+                rows = by_book.get(book, ())
+                end = bisect_right(rows, day, key=lambda row: row[0])
+                if not end or (include_future and end != len(rows)):
+                    continue
+                last_day, _, last_event = rows[end - 1]
+                if last_day > since or (anchor is not None and last_event != anchor):
+                    continue
+                # A shared account with postings in another selected book is
+                # not the same liability as the quoted book-only balance.
+                if any(other != book and (include_future or changes[0][0] <= day)
+                       for other, changes in by_book.items()):
+                    continue
+                matching.append(-(principal + interest))
+            if len(matching) == 1:
+                result[ident] = matching[0]
+        return result
+
+    return at
 
 
 def canonical(value):

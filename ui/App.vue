@@ -730,18 +730,13 @@ watch([() => s.events, month, assetDisplayDay, assetSummaryRoute, currency, user
 const prefs = computed(()=>preferences(book.value));
 const accounts = computed(() => bookAccounts(book.value)),
   included = computed(() => accounts.value.filter((a) => a.included && a.currency===currency.value).map((a):Row=>({...a,balance:valuation.value?.balances?.[a.id] ?? 0}))),
-  assets = computed(() =>
-    included.value.reduce((a, x) => a + Math.max(0, x.balance), 0),
-  ),
-  debt = computed(() =>
-    included.value.reduce((a, x) => a - Math.min(0, x.balance), 0),
-  );
+  nativeTotals = computed(() => valuation.value?.native);
 const budgetEnabled = computed(() => s.settings.budgetConfig?.[book.value]?.enabled ?? (summaryData.value.budget != null || Object.keys(s.settings.budgets || {}).some(key => key.startsWith(book.value + "/"))));
 const homeMetrics = computed(() => [
   { label:"总支出", icon:"receipt", value:summaryData.value.expense, rows:[["收入",income.value],["结余",income.value-expense.value]] },
   { label:"剩余预算", icon:"target", value:budget.value == null ? null : budget.value-summaryData.value.budgetExpense, rows:[["总预算",budget.value],["剩余日均",budget.value!=null && daysLeft.value ? (budget.value-summaryData.value.budgetExpense)/daysLeft.value : null]] },
   { label:"待报销", icon:"wallet", value:summaryData.value.pending, rows:[["已报销",summaryData.value.allocated],["报销入账",received.value]] },
-  { label:"净资产", icon:"layers", value:assets.value-debt.value, rows:[["总资产",assets.value],["总负债",debt.value]] },
+  { label:"净资产", icon:"layers", value:nativeTotals.value?.net, rows:[["总资产",nativeTotals.value?.assets],["总负债",nativeTotals.value?.debt]] },
 ].filter(item => (item.label !== "剩余预算" || budgetEnabled.value) && (item.label !== "待报销" || s.settings.claims)));
 const lastDay = computed(() =>
   new Date(
@@ -1909,7 +1904,8 @@ function sectionSubtotal(section: string) {
   if (section === creditSection) {
     // Display grouping (including collapse and visibility) does not alter the
     // ordinary subtotal's inclusion/ledger scope or add a combined row twice.
-    return creditGroupSubtotal(listedAccounts.value.filter(a => a.included && groupFor(a) === section));
+    const members = listedAccounts.value.filter(a => groupFor(a) === section && accountGroup(a) === creditSection);
+    return creditGroupSubtotal(members, true);
   }
   if (section === fundsSection) {
     // Use the subtotal's account scope, independent of display currency or
@@ -1922,14 +1918,14 @@ function sectionSubtotal(section: string) {
     const totals = new Map<string, number>();
     for (const a of listedAccounts.value) {
       if (a.included && groupFor(a) === section)
-        totals.set(a.currency, (totals.get(a.currency) ?? 0) + a.balance);
+        totals.set(a.currency, (totals.get(a.currency) ?? 0) + (assetLoanValuation(a)?.balance ?? a.balance));
     }
     if (totals.size)
       return [...totals].map(([code, amount]) => code + " " + display(amount, code)).join(" · ");
   }
   const total = included.value
     .filter(a => !archivedIds.value.has(a.id) && groupFor(a) === section)
-    .reduce((sum, a) => sum + a.balance, 0);
+    .reduce((sum, a) => sum + (assetLoanValuation(a)?.balance ?? a.balance), 0);
   return currency.value + " " + display(total);
 }
 function loanTotal(kind: string) {
@@ -1948,20 +1944,25 @@ function creditAssetMoney(amount: number, code: string) {
 function withCurrencySign(formatted: string, symbol: string) {
   return formatted.startsWith("-") ? `-${symbol}${formatted.slice(1)}` : symbol + formatted;
 }
-function phoneAssetSummary(amount: number) {
-  return hidden.value ? "* * *" : assetMoney(amount, currency.value);
+function assetSummaryText(amount: number | undefined, mobile: boolean) {
+  if (hidden.value) return mobile ? "* * *" : "••••";
+  if (amount == null) return valuationFailed.value ? "不可用" : "读取中";
+  return mobile ? assetMoney(amount, currency.value) : display(amount);
 }
+const phoneAssetSummary = (amount: number) => assetSummaryText(amount, true);
 const yuanSymbol = computed(() => describe("CNY").symbol);
 function nativeAssetBalance(member: Row) {
   return valuation.value?.balances?.[member.id] ?? hiddenAssetNativeBalances.value.get(member.id) ?? 0;
 }
-function assetLoanAmount(member: Row) {
-  if (valuation.value?.date === assetDisplayDay.value) return valuation.value?.loanDisplay?.[member.id];
+function assetLoanValuation(member: Row) {
+  if (!["loan", "mortgage"].includes(accountCreditProfile(member) ?? "")) return;
+  const quoted = valuation.value?.loanDisplay?.[member.id];
+  return {balance: quoted?.balance ?? nativeAssetBalance(member), verified: quoted != null};
 }
-function nativeCreditAssetBalance(member: Row) {
-  return assetLoanAmount(member)?.balance ?? nativeAssetBalance(member);
+function assetValuedBalance(member: Row) {
+  return assetLoanValuation(member)?.balance ?? nativeAssetBalance(member);
 }
-function cnyAssetBalance(members: Row[], debtsOnly = false, creditDisplay = debtsOnly) {
+function cnyAssetBalance(members: Row[], debtsOnly = false) {
   if (hidden.value) return "••••";
   if (!valuation.value || !hasActiveBookState.value) return valuationFailed.value ? "不可用" : "读取中";
   let cents = 0n;
@@ -1969,9 +1970,8 @@ function cnyAssetBalance(members: Row[], debtsOnly = false, creditDisplay = debt
   for (const member of members) {
     if (seen.has(member.id)) continue;
     seen.add(member.id);
-    if (debtsOnly && nativeCreditAssetBalance(member) >= 0) continue;
-    const projected = creditDisplay ? assetLoanAmount(member) : undefined;
-    const value = projected ? projected.cny : valuation.value.balancesCny?.[member.id];
+    if (debtsOnly && assetValuedBalance(member) >= 0) continue;
+    const value = valuation.value.balancesCny?.[member.id];
     if (value === null) return "缺少汇率";
     if (typeof value !== "string" || !/^-?\d+$/.test(value)) return "不可用";
     const amount = BigInt(value);
@@ -1979,8 +1979,17 @@ function cnyAssetBalance(members: Row[], debtsOnly = false, creditDisplay = debt
   }
   return cents;
 }
-function creditGroupSubtotal(members: Row[]) {
-  const cents = cnyAssetBalance(members.filter(a => accountGroup(a) === creditSection), true);
+function creditGroupSubtotal(members: Row[], includedOnly = false) {
+  const scoped = members.filter(a => accountGroup(a) === creditSection);
+  const debts = scoped.filter(a => !includedOnly || a.included);
+  const code = scoped[0]?.currency ?? "CNY";
+  if (scoped.every(a => a.currency === code)) {
+    const text = hidden.value ? "••••" : !valuation.value || !hasActiveBookState.value
+      ? valuationFailed.value ? "不可用" : "读取中"
+      : creditAssetMoney(debts.reduce((total, a) => total - Math.min(0, assetValuedBalance(a)), 0), code);
+    return `欠款: ${text}`;
+  }
+  const cents = cnyAssetBalance(debts, true);
   return `欠款: ${typeof cents === "bigint" ? yuanSymbol.value + formatCnyCents(cents) : cents}`;
 }
 function formatCnyCents(cents: bigint) {
@@ -2003,10 +2012,10 @@ function assetRowBalance(members: Row[]) {
   // A row only needs FX if its confirmed presentation group contains
   // different currencies. Native balances must remain usable without FX.
   if (members.every(member => member.currency === first.currency)) {
-    if (creditRow) return creditAssetMoney(members.reduce((sum, member) => sum + nativeCreditAssetBalance(member), 0), first.currency);
-    return assetMoney(members.reduce((sum, member) => sum + member.balance, 0), first.currency);
+    if (creditRow) return creditAssetMoney(members.reduce((sum, member) => sum + assetValuedBalance(member), 0), first.currency);
+    return assetMoney(members.reduce((sum, member) => sum + (assetLoanValuation(member)?.balance ?? member.balance), 0), first.currency);
   }
-  const balance = cnyAssetBalance(members, false, creditRow);
+  const balance = cnyAssetBalance(members);
   if (typeof balance !== "bigint") return balance === "不可用" ? "余额不可用" : balance;
   return creditRow ? formatCnyMoney(balance) : `${yuanSymbol.value} ${formatCnyCents(balance)}`;
 }
@@ -2022,7 +2031,7 @@ function hiddenAssetBalance(members: Row[]) {
     const result = hiddenAssetSubtotal(members);
     return result === "不可用" ? "余额不可用" : result;
   }
-  return hiddenAssetMoney(members.reduce((total, a) => total + nativeAssetBalance(a), 0), code);
+  return hiddenAssetMoney(members.reduce((total, a) => total + assetValuedBalance(a), 0), code);
 }
 // This is the subtotal of all rows shown in the hidden funds card, even
 // when a row is not counted toward the ordinary assets/net-assets summary.
@@ -2033,7 +2042,7 @@ function hiddenAssetSubtotal(members: Row[]) {
 const assetValuationText = computed(() => accounts.value.some(a => a.currency !== currency.value)
   ? `全账户估值 · ${currency.value} · ${valuation.value?.missing?.length
     ? "缺少汇率：" + valuation.value.missing.join("、")
-    : valuation.value ? display(valuation.value.net) : "读取中"}`
+    : assetSummaryText(valuation.value?.net, false)}`
   : "");
 const archivedAccounts = computed(() => accounts.value.filter(a => archivedIds.value.has(a.id)));
 const archivedGroups = computed(() => orderedGroupNames(archivedAccounts.value));
@@ -2047,6 +2056,8 @@ function isArchivedAccount(id: unknown) {
   return archivedAccounts.value.some(account => account.id === id);
 }
 function archivedAssetBalance(account: Row) {
+  const loan = assetLoanValuation(account);
+  if (loan) return creditAssetMoney(loan.balance, account.currency);
   const amount = display(account.balance, account.currency);
   return hidden.value ? amount : describe(account.currency).symbol + amount;
 }
@@ -2725,7 +2736,7 @@ window.addEventListener("keydown", (e) => {
           :account="archiveAccount" :anchor="archiveMore" :busy="false" error="" @change="$event === 'delete' ? chooseArchiveAction('delete') : dismissArchiveAction()"
           @edit="chooseArchiveAction('edit')" @restore="chooseArchiveAction('restore')" />
       </section>
-      <AssetAccountDetail v-else-if="archiveAccount" :key="archiveAccount.id" ref="archiveDetail" :account="archiveAccount"
+      <AssetAccountDetail v-else-if="archiveAccount" :key="archiveAccount.id" ref="archiveDetail" :account="archiveAccount" :loan-valuation="assetLoanValuation(archiveAccount)"
         :flows="accountFlows(archiveAccount, true)" :credit="credit[archiveAccount.id]" :display="display"
         :show-signs="personal.showSigns" :masked="hidden" :title-id="titleId" archived mobile
         :transaction-error="accountTransactionError" :lookup-transaction="(id, account) => accountTransactionEvent(id, account, 'archive')"
@@ -2773,7 +2784,7 @@ window.addEventListener("keydown", (e) => {
       :active="hasActiveBookState" :blocked="!!editor || !!detail" :balance="a => assetRowBalance([a])" :save="saveLoanPreferences"
       @navigate="navigateLoan" @back="back" @add="data => open('account', data)">
       <template #detail="{ account }">
-        <AssetAccountDetail ref="assetDetail" :account="account" :flows="accountFlows(account)" :display="display" :show-signs="personal.showSigns" editable
+        <AssetAccountDetail ref="assetDetail" :account="account" :loan-valuation="assetLoanValuation(account)" :flows="accountFlows(account)" :display="display" :show-signs="personal.showSigns" editable
           :transaction-error="accountTransactionError" :lookup-transaction="accountTransactionEvent" @transaction="(id, trigger) => openAccountTransaction(id, trigger, account.id)"
           @edit="open('editAccount',{...account})" @adjust="openBalanceAdjustment('loan', account, $event)" />
       </template>
@@ -2894,8 +2905,8 @@ window.addEventListener("keydown", (e) => {
               <article v-for="item in homeMetrics" :key="item.label">
                 <small><Icon :name="item.icon" :size="16"/> {{ item.label }}</small>
                 <button v-if="item.label!=='总支出'" class="metric-link" :aria-label="item.label" @click="item.label==='剩余预算' ? nav('budgetManage') : nav(item.label==='待报销'?'claims':'assets')"><Icon name="right" :size="14"/></button>
-                <strong :data-flow="item.label==='总支出'?'expense':undefined">{{ item.value == null ? '未设置' : fmt(item.value, currency) }}</strong>
-                <small>{{ currency }}</small><div class="metric-secondary"><span v-for="[label,value] in item.rows">{{ label }}<b :data-flow="label==='收入'?'income':undefined">{{ value==null ? "—" : fmt(Number(value), currency) }}</b></span></div>
+                <strong :data-flow="item.label==='总支出'?'expense':undefined">{{ item.label === '净资产' ? assetSummaryText(item.value ?? undefined, false) : item.value == null ? '未设置' : fmt(item.value, currency) }}</strong>
+                <small>{{ currency }}</small><div class="metric-secondary"><span v-for="[label,value] in item.rows">{{ label }}<b :data-flow="label==='收入'?'income':undefined">{{ item.label === '净资产' && hidden ? '••••' : value==null ? '—' : fmt(Number(value), currency) }}</b></span></div>
               </article>
             </div>
             <Reports home/>
@@ -3111,13 +3122,13 @@ window.addEventListener("keydown", (e) => {
           </div>
           <small v-else>{{ tablet ? "净资产" : "纳入汇总的净资产" }} · {{ currency }}</small>
           <button v-if="tablet" class="asset-eye" :aria-label="hidden?'显示金额':'遮蔽金额'" @click="hidden=!hidden"><Icon name="eye" :size="19"/></button>
-          <strong v-if="phoneAssetHome" :class="{ 'asset-net-masked': hidden }"><AssetHeadline :text="phoneAssetSummary(assets - debt)" /></strong>
-          <strong v-else>{{ display(assets - debt) }}</strong>
+          <strong v-if="phoneAssetHome" :class="{ 'asset-net-masked': hidden }"><AssetHeadline :text="assetSummaryText(nativeTotals?.net, true)" /></strong>
+          <strong v-else>{{ assetSummaryText(nativeTotals?.net, false) }}</strong>
           <div class="submetrics">
             <span
-              >总资产<b>{{ phoneAssetHome ? phoneAssetSummary(assets) : display(assets) }}</b></span
+              >总资产<b>{{ assetSummaryText(nativeTotals?.assets, phoneAssetHome) }}</b></span
             ><span
-              >总负债<b>{{ phoneAssetHome ? phoneAssetSummary(debt) : display(debt) }}</b></span
+              >总负债<b>{{ assetSummaryText(nativeTotals?.debt, phoneAssetHome) }}</b></span
             >
           </div>
         </article>
@@ -3225,7 +3236,7 @@ window.addEventListener("keydown", (e) => {
         <p v-if="assetValuationText">{{ assetValuationText }}</p></template>
         </div><div v-if="tablet || selectedAccount" class="ipad-pane account-flow" :key="selectedAccount?.id">
           <template v-if="selectedAccount">
-          <AssetAccountDetail ref="assetDetail" :account="selectedAccount" :flows="accountFlows(selectedAccount)" loan-settings
+          <AssetAccountDetail ref="assetDetail" :account="selectedAccount" :loan-valuation="assetLoanValuation(selectedAccount)" :flows="accountFlows(selectedAccount)" loan-settings
             :display="display" :credit="credit[selectedAccount.id]" :mobile="phoneAssetDetail" :show-signs="personal.showSigns"
             :masked="hidden" :can-enter="selectedCanEnter" :blocked="assetActionBusy || !!assetAction"
             :transaction-error="accountTransactionError" :lookup-transaction="accountTransactionEvent" @transaction="(id, trigger) => openAccountTransaction(id, trigger, selectedAccount?.id)"
@@ -3304,7 +3315,7 @@ window.addEventListener("keydown", (e) => {
           <div v-if="hiddenAssetId !== undefined" class="account-flow hidden-account-flow">
             <template v-if="hiddenAccount">
               <AssetAccountDetail :key="hiddenAssetId" ref="hiddenAssetDetail"
-                :account="hiddenAccount" :flows="hiddenFlows" :display="display" :credit="credit[hiddenAccount.id]"
+                :account="hiddenAccount" :loan-valuation="assetLoanValuation(hiddenAccount)" :flows="hiddenFlows" :display="display" :credit="credit[hiddenAccount.id]"
                 :repay="canRepayAsset(hiddenAccount)"
                 mobile daily loan-settings title-id="hidden-assets-title" :show-signs="personal.showSigns" :masked="hidden"
                 :can-enter="hiddenCanEnter" :blocked="assetActionBusy || !!assetAction || !!hiddenEditor"

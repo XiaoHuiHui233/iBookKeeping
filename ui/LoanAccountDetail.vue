@@ -7,11 +7,12 @@ import CreditDetailNav from "./CreditDetailNav.vue";
 import { detailMoney } from "./creditDetailSummary";
 import LoanAdjustmentRow from "./LoanAdjustmentRow.vue";
 import { creditBalance, creditRoute, creditTime, creditTone, type CreditFlowMinor } from "./creditGroupDetail";
-import { loanMonths, loanRepaymentCalendar, stageDue, type LoanFlows, type LoanPayment, type LoanPosting, type LoanView } from "./loanPlan";
+import { loanMonths, loanRepaymentCalendar, stageDue, type LoanFlows, type LoanPayment, type LoanPosting, type LoanValuation, type LoanView } from "./loanPlan";
 import { timePrefs, today, type Row } from "./store";
 
 const props = defineProps<{
   account: Row; model: LoanView; flows: LoanFlows; mobile?: boolean; titleId?: string;
+  valuation?: LoanValuation;
   blocked?: boolean; canEnter?: boolean; archived?: boolean; masked?: boolean; transactionError?: string;
   money: (amount: number | null, positiveSign?: boolean) => string;
   postingView: (row: LoanPosting) => { event: Row; time: string; amount: string; balance: string; route?: string; mobile?: boolean; disabled?: boolean };
@@ -32,6 +33,8 @@ const due = computed(() => {
 });
 const dueHint = computed(() => loanRepaymentCalendar(props.model, props.account, today())?.hint);
 const shown = (amount: number | null, withSymbol = true) => props.masked ? "••••" : detailMoney(amount, props.account.currency, withSymbol);
+const remaining = computed(() => props.valuation ? Math.max(0, -props.valuation.balance) : props.model.remainingTotal);
+const principalOnly = computed(() => props.valuation && !props.valuation.verified && props.valuation.balance < 0);
 const months = computed(() => loanMonths(props.flows, props.model.plan));
 const defaultPeriod = computed(() => (months.value.find(month => month.hasPostings) ?? months.value[0])?.period);
 const expanded = ref(new Map<string, boolean>());
@@ -65,13 +68,13 @@ function activityPosting(posting: LoanPosting, payment?: LoanPayment) {
       @back="emit('back')" @entry="emit('entry', $event.currentTarget)" />
     <section class="loan-detail-summary">
       <CreditDetailIdentity :account="account" loan><slot name="more" /></CreditDetailIdentity>
-      <p v-if="archived" class="loan-detail-meta">账户余额 ({{ account.currency }}) {{ shown(account.balance) }}</p>
+      <p v-if="archived" class="loan-detail-meta">账户余额 ({{ account.currency }}) {{ shown(valuation?.balance ?? account.balance) }}</p>
       <div class="loan-detail-due">
         <span>{{ model.settled ? '已还清' : due ? `第 ${due.period} 期应还` : '本期应还' }}</span>
         <strong>{{ shown(model.settled ? 0 : due?.amount ?? null) }}</strong>
       </div>
       <div class="loan-detail-meta loan-detail-facts">
-        <span :title="!masked && model.remainingTotal === null ? '剩余未还本息未核对' : undefined"><b>剩余未还</b> {{ shown(model.remainingTotal, false) }}</span>
+        <span :title="!masked && (principalOnly || remaining === null) ? '剩余未还本息未核对' : undefined"><b>剩余未还</b>{{ principalOnly && !masked ? '（仅本金）' : '' }} {{ shown(remaining, false) }}</span>
         <span v-if="dueHint && !model.settled"><b>还款日</b> {{ dueHint }}</span>
       </div>
       <div class="loan-detail-meta loan-detail-total"><span :title="!masked && model.total === null ? '未核对本息' : undefined"><b>贷款总额</b> {{ shown(model.total) }}</span>

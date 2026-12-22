@@ -3,8 +3,9 @@ from .asset_preferences import settings_for, visible_events
 from datetime import date, timedelta
 from calendar import monthrange
 from .categories import event_path
+from .historical_loan_plan import balance_projection
 from .service import require, supported_currency
-from .valuation import value_accounts
+from .valuation import summarize_balances
 
 
 def received_minor(receipt):
@@ -42,13 +43,15 @@ def report(s, p, compare=True):
     else:
         start, end = bounds(date.fromisoformat(p["date"]), period, s["settings"].get("timePreferences"))
     currency = supported_currency(p.get("currency", "CNY"))
-    accounts = {
-        a["id"]: 0
+    valued_accounts = [
+        a
         for a in s["accounts"]
         if (p.get("convert") or a["currency"] == currency)
         and a["included"]
         and (not p.get("accounts") or a["id"] in p["accounts"])
-    }
+    ]
+    accounts = dict.fromkeys((a["id"] for a in valued_accounts), 0)
+    loan_balances = balance_projection(s, set(p.get("books") or ()))
     days = {}
     for i in range((end - start).days + 1):
         key = (start + timedelta(days=i)).isoformat()
@@ -70,7 +73,8 @@ def report(s, p, compare=True):
         prefs = settings_for(s, book["id"])
         if prefs["enabled"] and prefs["throughToday"]:
             cutoff_books.add(book["id"])
-    for e in visible_events(s):
+    # Account visibility filters bill rows, not owned assets or liabilities.
+    for e in s["events"]:
         if p.get("books") and e["book"] not in p["books"]:
             continue
         dt = e["date"]
@@ -82,6 +86,10 @@ def report(s, p, compare=True):
                     accounts[ident] += delta
                 else:
                     changes.setdefault(dt, []).append((ident, delta))
+    for e in visible_events(s):
+        if p.get("books") and e["book"] not in p["books"]:
+            continue
+        dt = e["date"]
         if dt not in days or e["currency"] != currency:
             continue
         if p.get("accounts") and not any(i in p["accounts"] for i, _ in e["postings"]):
@@ -121,12 +129,12 @@ def report(s, p, compare=True):
         for ident, delta in changes.get(dt, []):
             accounts[ident] += delta
         row["surplus"] = row["income"] - row["expense"]
+        values = {**accounts, **loan_balances(accounts, dt)}
+        totals = summarize_balances(s, valued_accounts, values, currency, dt, convert=bool(p.get("convert")))
         if p.get("convert"):
-            row.update(value_accounts(s, currency, dt, p.get("accounts"), accounts))
+            row.update(totals)
         else:
-            assets = sum(max(0, n) for n in accounts.values())
-            debt = -sum(min(0, n) for n in accounts.values())
-            row.update(net=assets - debt, assets=assets, debt=debt)
+            row.update({key: totals[key] for key in ("assets", "debt", "net")})
     result = dict(
         matched=matched,
         scope={k: p.get(k, []) for k in ("books", "accounts", "tags")},

@@ -2,6 +2,7 @@ import { monthlyDayCountdown, nextCreditDates, repaymentHint, upcomingCalendarDa
 import type { Row } from "./store";
 
 export type LoanPosting = { event: Row; delta: number; balance: number };
+export type LoanValuation = { balance: number; verified: boolean };
 export type LoanFlows = Record<string, LoanPosting[]>;
 export type LoanPayment = {
   date: string; principal: number; interest: number; principalEvent: number;

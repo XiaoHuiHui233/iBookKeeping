@@ -141,6 +141,7 @@ const state = {
     },
   },
 };
+let loanValuationFixture;
 globalThis.fetch = async (url, opts) => {
   let result;
   switch (url.split("?")[0]) {
@@ -173,6 +174,7 @@ globalThis.fetch = async (url, opts) => {
     case "/api/v1/assetSummary":
       result = { balances: {27:-80000, 28:-25000, 30:-30000, 31:400000, 32:-42300, 73:-5000,74:-10000,75:-1500,76:-890000,94:-123456}, net: 0, missing: [],
         balancesCny:{3:"-120050",5:"0",6:"-6000",27:"-80000",28:"-175000",30:"-30000",31:"400000",32:null,73:"-35000",74:"-9000",75:"-13500",76:"-890000",94:"-110000"} };
+      result = loanValuationFixture ?? { ...result, native:{assets:0, debt:0, net:0} };
       break;
     case "/api/v1/credit": {
       const {asOf, book} = JSON.parse(opts.body);
@@ -1242,9 +1244,54 @@ async function openPosting(posting, id) {
 const metricText = e => contents(e.children.find(child => child.props.class === "sr-only") ?? e);
 const homeExpense = find((e) => e.type === "strong" && e.props["data-flow"] === "expense");
 assert.match(metricText(homeExpense), /1,200\.50000$/);
+{
+  const saved = {accounts:s.accounts, events:s.events, historicalLoanPlans:s.historicalLoanPlans};
+  const day = mod.exports.today();
+  const loan = {...account, id:6102, name:"合成估值房贷", kind:"房贷", balance:-70000, included:true};
+  const card = {...account, id:6103, name:"合成估值信用卡", kind:"信贷", subtype:"信用卡", balance:-11000, included:true};
+  const cash = {...account, id:6104, name:"合成估值现金", balance:200000, included:true};
+  const openings = [loan, card, cash].map(a => ({...source, id:a.id, date:day, kind:"opening", expense:0,
+    postings:[[a.id, a.balance]]}));
+  const schedule = {account:loan.id, book:8, currency:"CNY", version:2, principal:100000, paidPeriods:1, totalPeriods:3,
+    nextPeriod:2, stage:{firstRepaymentDate:"2024-01-10"}, payments:[], adjustments:[],
+    installments:[{period:2, date:"2099-02-10", status:"remaining", principal:30000, interest:5000}],
+    // Disagree on purpose: the detail must render the same valuation as the
+    // account row rather than reuse unqualified plan totals from state.
+    totals:{remainingPrincipal:70000, remainingInterest:15000, total:120000}};
+  const original = {accounts:state.accounts, events:state.events, historicalLoanPlans:state.historicalLoanPlans};
+  loanValuationFixture = {date:day, currency:"CNY", assets:200000, debt:90000, net:110000, missing:[],
+    native:{assets:200000, debt:90000, net:110000}, balances:{6102:-70000,6103:-11000,6104:200000},
+    loanDisplay:{6102:{balance:-79000,cny:"-79000"}}, balancesCny:{6102:"-79000",6103:"-11000",6104:"200000"}};
+  const layout = [mod.exports.phone.value, mod.exports.tablet.value];
+  mod.exports.phone.value = false;
+  mod.exports.tablet.value = true;
+  Object.assign(state, {accounts:[loan,card,cash], events:openings, historicalLoanPlans:[schedule]});
+  Object.assign(s, {accounts:state.accounts, events:state.events, historicalLoanPlans:state.historicalLoanPlans});
+  await settle();
+  const netCard = find(e => e.type === "button" && e.props["aria-label"] === "净资产");
+  assert.match(contents(netCard.parent), /净资产.*1,100\.00000.*总资产2,000\.00000.*总负债900\.00000/);
+  netCard.props.onClick();
+  await settle();
+  const detailButton = () => find(e => e.props["aria-label"] === `${loan.name}详情`);
+  const summary = () => find(e => e.props.class === "loan-detail-summary");
+  const creditGroup = () => find(e => e.props.class === "asset-group-toggle" && contents(e).includes("信用账户"));
+  assert.match(contents(creditGroup()), /欠款: ¥900\.00000/);
+  assert.equal(contents(assetLines(assetContentOf(detailButton()), "asset-row-balance")[0]), "-¥790.00000");
+  await clickAssetTarget(detailButton());
+  assert.match(contents(summary()), /第 2 期应还¥350\.00.*剩余未还\s*790\.00.*贷款总额\s*¥1,200\.00/);
+  assert.equal(s.accounts.find(a => a.id === loan.id).balance, -70000);
+  history.back();
+  await settle();
+  Object.assign(state, original);
+  Object.assign(s, saved);
+  [mod.exports.phone.value, mod.exports.tablet.value] = layout;
+  loanValuationFixture = undefined;
+  await settle();
+  console.log("Loan valuation: actual home net card, wide credit group, loan row and detail use one quote.");
+}
 set("minimumDecimals", 0);
 await settle();
-assert.match(metricText(homeExpense), /1,201$/);
+assert.match(metricText(find(e => e.type === "strong" && e.props["data-flow"] === "expense")), /1,201$/);
 set("minimumDecimals", 5);
 {
   const make = (id, missing, delta, kind = "transfer") => ({
@@ -1594,7 +1641,7 @@ for (const [name, expected, rowAmount, exclusions] of [
   const row = assetContentOf(accountButton);
   const header = application.all().find(e => e.props.class === 'asset-group-toggle' && contents(e).includes('信用账户'));
   assert.ok(header, 'wide credit group uses the shared toggle');
-  assert.match(contents(header), /信用账户 \(1\)欠款: ¥1,100\.00000/);
+  assert.match(contents(header), /信用账户 \(1\)欠款: HK\$1,234\.56000/);
   await click(e => e === header);
   assert.equal(header.props['aria-expanded'], false);
   await click(e => e === header);

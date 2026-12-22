@@ -57,6 +57,8 @@ def converted_balances(s, accounts, balances, target, day):
 
 
 def value_accounts(s, target, day, ids=None, balances=None):
+    from .historical_loan_plan import balance_projection
+
     accounts = {
         a["id"]: a
         for a in s["accounts"]
@@ -69,8 +71,15 @@ def value_accounts(s, target, day, ids=None, balances=None):
                 for ident, delta in e["postings"]:
                     if ident in accounts:
                         balances[ident] += delta
-    converted = converted_balances(s, accounts.values(), balances, target, day)
-    return valuation_totals(accounts.values(), converted, target, day)
+    values = {**balances, **balance_projection(s)(balances, day)}
+    return summarize_balances(s, accounts.values(), values, target, day)
+
+
+def summarize_balances(s, accounts, balances, target, day, *, convert=True):
+    if not convert:
+        accounts = [account for account in accounts if account["currency"] == target]
+        return valuation_totals(accounts, {a["id"]: balances.get(a["id"], 0) for a in accounts}, target, day)
+    return valuation_totals(accounts, converted_balances(s, accounts, balances, target, day), target, day)
 
 
 def valuation_totals(accounts, converted, target, day):

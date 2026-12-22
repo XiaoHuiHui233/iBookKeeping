@@ -31,9 +31,9 @@ from ledger.views import api
 def baseline(ledger, entry):
     state = initial()
     state.update(seq=6, books=[dict(id=1, name="Synthetic"), dict(id=5, name="Other")], accounts=[
-        dict(id=2, name="Loan", kind="房贷", currency="CNY", balance=-10000, source_id="synthetic-loan", visible=False),
-        dict(id=3, name="Wallet", kind="现金", currency="CNY", balance=30000),
-        dict(id=4, name="Another loan", kind="房贷", currency="CNY", balance=0, source_id="synthetic-other"),
+        dict(id=2, name="Loan", kind="房贷", currency="CNY", balance=-10000, source_id="synthetic-loan", visible=False, included=True),
+        dict(id=3, name="Wallet", kind="现金", currency="CNY", balance=30000, included=True),
+        dict(id=4, name="Another loan", kind="房贷", currency="CNY", balance=0, source_id="synthetic-other", included=True),
     ], events=[dict(id=6, book=1, kind="opening", date="2024-01-01", time="00:00", timezone="Asia/Shanghai",
                    currency="CNY", expense=0, income=0, postings=[[2, -10000], [3, 30000]], note="", tags=[])])
     ledger.state = state
@@ -166,7 +166,7 @@ class Fixture(unittest.TestCase):
         self.assertEqual(self.operate()["status"], "stale")
         self.assertEqual(self.call("state")[1]["historicalLoanPlans"], [])
 
-    def test_active_plan_projects_remaining_interest_without_changing_net_or_replaying_payments(self):
+    def test_active_plan_values_remaining_interest_without_replaying_payments(self):
         from ledger.asset_preferences import summary
         from ledger.credit_accounts import iso_date
         # Remove the fixture payoff before binding a still-running schedule.
@@ -175,12 +175,11 @@ class Fixture(unittest.TestCase):
                                              "version": 1, "book": 1}, "remove-" + key)
         self.ledger.refresh_from_db()
         state = self.ledger.state
-        for account in state["accounts"]:
-            account["included"] = True
-        self.ledger.save(update_fields=["state"])
         today = iso_date("2024-01-25")
+        report_params = dict(period="month", date=str(today), books=[1])
         with patch("django.utils.timezone.localdate", return_value=today):
             before = summary(state, 1, "CNY")
+            _, before_report = self.call("report", report_params)
         active = {**self.payload, "settledOn":None, "payments":self.payload["payments"][:1], "adjustments":[], "installments":[
             self.payload["installments"][0],
             dict(period=2, date="2024-02-10", status="remaining", principal=3000, interest=500, rate=None),
@@ -192,10 +191,30 @@ class Fixture(unittest.TestCase):
             asset = summary(after, 1, "CNY")
             self.assertEqual(asset["loanDisplay"], {2:{"balance":-7900, "cny":"-7900"}})
             self.assertEqual(summary(after, 5, "CNY").get("loanDisplay"), None)
-            self.assertEqual({k: v for k, v in asset.items() if k != "loanDisplay"}, before)
+            self.assertEqual(asset["assets"], before["assets"])
+            self.assertEqual(asset["debt"], before["debt"] + 900)
+            self.assertEqual(asset["net"], before["net"] - 900)
+            self.assertEqual(asset["balances"], before["balances"])
+            self.assertEqual(asset["native"]["net"], asset["net"])
+            _, valued = self.call("valuation", dict(currency="CNY", date=str(today)))
+            self.assertEqual((valued["debt"], valued["net"]), (asset["debt"], asset["net"]))
+            for convert in (False, True):
+                _, report = self.call("report", dict(report_params, convert=convert))
+                dates = {row["date"]: row for row in report["days"]}
+                self.assertEqual(dates["2024-01-09"]["debt"], 10000, "cannot backdate January 10's interest evidence")
+                self.assertEqual(dates[str(today)]["debt"], 7900)
+                self.assertEqual(dates[str(today)]["net"], asset["net"])
+                for field in ("matched", "expense", "income", "ranks", "rootRanks", "components", "categoryTotals", "receipts"):
+                    self.assertEqual(report[field], before_report[field])
+                for row, original in zip(report["days"], before_report["days"], strict=True):
+                    for field in ("date", "expense", "income", "surplus", "activity"):
+                        self.assertEqual(row[field], original[field])
+        self.ledger.refresh_from_db()
+        self.assertEqual(self.ledger.state, after)
+        self.assertEqual(after["accounts"], state["accounts"])
+        self.assertEqual(after["events"], state["events"])
         projected = self.call("state")[1]["historicalLoanPlans"][0]["totals"]
         self.assertEqual((projected["remainingPrincipal"], projected["remainingInterest"], projected["total"]), (7000,900,11400))
-        self.assertEqual(after["events"], state["events"])
 
     def short_stage(self):
         for key in ("principalEvent", "interestEvent"):
@@ -215,6 +234,7 @@ class Fixture(unittest.TestCase):
                                 dict(period=3,date="2024-04-10",status="remaining",principal=1900,interest=300,rate="2.65")]}
 
     def test_short_stage_replays_a_sparse_snapshot_without_moving_money(self):
+        from ledger.valuation import value_accounts
         active = self.short_stage()
         before = deepcopy(self.ledger.state)
         self.assertEqual(self.operate("--dry-run", active)["status"], "validated")
@@ -235,6 +255,8 @@ class Fixture(unittest.TestCase):
         self.assertEqual([p["status"] for p in plan["installments"]], ["paid", "remaining"])
         self.assertEqual(self.call("state", book=5)[1]["historicalLoanPlans"], [])
         self.ledger.refresh_from_db()
+        self.assertEqual(value_accounts(self.ledger.state, "CNY", "2024-02-09")["debt"], 7000)
+        self.assertEqual(value_accounts(self.ledger.state, "CNY", "2024-02-10")["debt"], 4800)
         self.assertEqual({k: v for k, v in self.ledger.state.items() if k != "historicalLoanPlans"}, before)
         native = backup(self.user)
         self.ledger.delete()
@@ -286,12 +308,91 @@ class Fixture(unittest.TestCase):
         self.assertEqual(next(a for a in state["accounts"] if a["id"] == 2)["accountDisplay"], prefs)
 
     def test_backdated_payment_invalidates_remaining_interest_even_with_same_latest_id(self):
+        from ledger.valuation import value_accounts
         active = self.short_stage()
         self.operate("--apply", active)
         apply(self.user, "repayment", dict(book=1, account=3, to=2, date="2024-02-09", amount="1"), "earlier-principal")
         self.ledger.refresh_from_db()
         self.assertEqual(self.operate()["status"], "stale")
         self.assertEqual(self.call("state")[1]["historicalLoanPlans"], [])
+        self.assertEqual(value_accounts(self.ledger.state, "CNY", "2024-02-10")["debt"], 3900)
+
+
+class NativeValuation(unittest.TestCase):
+    def fixture(self, currency="CNY"):
+        from ledger.mortgage import workflow
+        state = initial()
+        state.update(seq=9, books=[dict(id=1), dict(id=5)], accounts=[
+            dict(id=2, name="North", kind="借入", currency=currency, balance=0, included=True, visible=False),
+            dict(id=3, name="Wallet", kind="现金", currency=currency, balance=200000, included=True),
+            dict(id=4, name="Card", kind="信贷", currency="CNY", balance=-11000, included=True),
+        ], events=[dict(id=9, book=1, kind="opening", date="2024-01-01", currency="CNY", tags=[], income=0, expense=0,
+                       postings=[[3, 200000], [4, -11000]])])
+        plan = workflow(state, "mortgageCreate", dict(book=1, liability=2, amount="700", count=3, opening="new", name="North",
+                        date="2024-01-15", firstDue="2024-02-15", rate="77.142857", method="equalPrincipal"))
+        return state, plan
+
+    def test_native_projection_expires_and_uses_no_interest_before_reprice(self):
+        from datetime import date
+        from ledger.asset_preferences import summary
+        from ledger.mortgage import workflow
+        from ledger.reports import report
+        from ledger.valuation import value_accounts
+
+        state, plan = self.fixture()
+        original = deepcopy(state)
+        with patch("django.utils.timezone.localdate", return_value=date(2024, 1, 20)):
+            valued = summary(state, 1, "CNY")
+            self.assertEqual(valued["balances"][2], -70000)
+            self.assertEqual(valued["loanDisplay"][2]["balance"], -79000)
+            self.assertEqual((valued["assets"], valued["debt"], valued["net"]), (200000, 90000, 110000))
+            self.assertEqual(report(state, {"date":"2024-01-20","books":[1]}, False)["days"][19]["net"], 110000)
+        self.assertEqual(state, original)
+        self.assertEqual(value_accounts(state, "CNY", "2024-01-14")["debt"], 11000)
+        self.assertEqual(value_accounts(state, "CNY", "2024-04-16")["debt"], 81000)
+
+        workflow(state, "mortgageReprice", dict(id=plan["id"], version=1, due="2024-02-15", date="2024-02-10", rate="30"))
+        self.assertEqual(value_accounts(state, "CNY", "2024-01-20")["debt"], 81000, "do not backdate the new rate even if principal matches")
+        self.assertEqual(value_accounts(state, "CNY", "2024-02-10")["debt"], 84500)
+        workflow(state, "mortgageReprice", dict(id=plan["id"], version=2, due="2024-02-15", date="2024-02-11", rate="0"))
+        with patch("django.utils.timezone.localdate", return_value=date(2024, 2, 11)):
+            self.assertEqual(summary(state, 1, "CNY")["loanDisplay"][2]["balance"], -70000)
+        workflow(state, "mortgagePrepay", dict(id=plan["id"], version=3, account=3, amount="700", date="2024-02-12", strategy="shorten"))
+        with patch("django.utils.timezone.localdate", return_value=date(2024, 2, 12)):
+            paid = summary(state, 1, "CNY")
+            self.assertEqual(paid["balances"][2], 0)
+            self.assertEqual(paid["debt"], 11000)
+            self.assertNotIn(2, paid.get("loanDisplay", {}))
+
+    def test_foreign_loan_exclusion_missing_fx_and_wrong_book_do_not_leak_value(self):
+        from datetime import date
+        from ledger.asset_preferences import summary
+        from ledger.reports import report
+        from ledger.valuation import value_accounts
+
+        state, plan = self.fixture("USD")
+        with patch("django.utils.timezone.localdate", return_value=date(2024, 1, 20)):
+            unknown = summary(state, 1, "CNY")
+            self.assertEqual(unknown["loanDisplay"][2], dict(balance=-79000, cny=None))
+            self.assertEqual(unknown["missing"], ["USD"])
+            self.assertEqual([unknown[k] for k in ("assets", "debt", "net")], [None] * 3)
+            state["settings"]["rates"] = {"USD/CNY":{"2024-01-01":"7"}}
+            valued = summary(state, 1, "CNY")
+            self.assertEqual((valued["balancesCny"][2], valued["debt"], valued["native"]["debt"]), ("-553000", 564000, 11000))
+            self.assertEqual(value_accounts(state, "CNY", "2024-01-20")["debt"], 564000)
+            self.assertEqual(summary(state, 1, "USD")["native"]["debt"], 79000)
+            self.assertNotIn("loanDisplay", summary(state, 5, "CNY"))
+            state["accounts"][0]["included"] = False
+            self.assertEqual(summary(state, 1, "CNY")["debt"], 11000)
+            self.assertEqual(summary(state, 1, "CNY")["loanDisplay"][2]["cny"], "-553000")
+            state["accounts"][0]["included"] = True
+            state["events"].append(dict(id=100, book=5, date="2024-01-20", kind="adjust", currency="USD", tags=[],
+                                        income=0, expense=0, postings=[[2, -1000]]))
+            self.assertEqual(value_accounts(state, "CNY", "2024-01-20")["debt"], 508000)
+            self.assertEqual(report(state, {"date":"2024-01-20","books":[5],"convert":True}, False)["days"][19]["debt"], 7000)
+            plan["rows"] = []
+            self.assertNotIn("loanDisplay", summary(state, 1, "CNY"))
+            self.assertEqual(summary(state, 1, "CNY")["debt"], 501000)
 
 
 if __name__ == "__main__":

@@ -185,26 +185,27 @@ def book_balances(s, book, accounts, cutoff=None):
 
 def summary(s, book, currency):
     from django.utils import timezone
-    from .valuation import converted_balances, valuation_totals
-    from .historical_loan_plan import asset_balances as loan_balances
+    from .valuation import converted_balances, summarize_balances, valuation_totals
+    from .historical_loan_plan import balance_projection
     lookup(s["books"], book)
     day = timezone.localdate().isoformat()
     prefs = settings_for(s, book)
     accounts = [a for a in s["accounts"] if a.get("assetBook") in (None, book)]
-    balances = book_balances(s, book, accounts, day if prefs["enabled"] and prefs["throughToday"] else None)
-    cny = converted_balances(s, accounts, balances, "CNY", day)
+    include_future = not (prefs["enabled"] and prefs["throughToday"])
+    balances = book_balances(s, book, accounts, None if include_future else day)
+    display = balance_projection(s, {book})(balances, day, include_future=include_future)
+    values = {**balances, **display}
+    cny = converted_balances(s, accounts, values, "CNY", day)
     included = [a for a in accounts if a["included"]]
-    converted = cny if currency == "CNY" else converted_balances(s, included, balances, currency, day)
-    # Neither net assets nor the financial summaries use remaining interest.
-    display = loan_balances(s, book, balances)
-    loan_cny = converted_balances(s, (a for a in accounts if a["id"] in display), display, "CNY", day)
+    converted = cny if currency == "CNY" else converted_balances(s, included, values, currency, day)
     return {
         **valuation_totals(included, converted, currency, day),
+        "native": summarize_balances(s, included, values, currency, day, convert=False),
         "balances": balances,
         # Decimal integer strings keep exact cents even for large FX results.
         # Nonzero amounts without a recorded quote are null, never zero.
         "balancesCny": {ident: None if n is None else str(n) for ident, n in cny.items()},
-        **({"loanDisplay": {ident: {"balance": n, "cny": None if loan_cny[ident] is None else str(loan_cny[ident])}
+        **({"loanDisplay": {ident: {"balance": n, "cny": None if cny[ident] is None else str(cny[ident])}
                             for ident, n in display.items()}} if display else {}),
     }
 
