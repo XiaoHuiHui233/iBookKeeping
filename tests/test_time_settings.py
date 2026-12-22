@@ -11,6 +11,46 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 
 class TimeSettingsTest(TestCase):
+    def test_report_counts_only_contributing_postings_at_their_exact_category(self):
+        db = Mock()
+        db.transaction.atomic = lambda fn: fn
+        with patch.dict(sys.modules, {"django.db": db, "django.utils": Mock(), "ledger.models": Mock()}):
+            from ledger.service import initial
+            from ledger.reports import report
+            state = initial()
+            state["books"] = [{"id": i} for i in (1, 2)]
+            def event(book, category, expense, **changes):
+                return dict(book=book, category=category, date="2024-03-05", currency="CNY",
+                            kind="expense", expense=expense, income=0, postings=[[1, -expense]],
+                            tags=["样例"]) | changes
+
+            state["events"] = [
+                event(1, "餐", 800), event(1, "餐/面", 900), event(1, "餐/面", 300),
+                event(2, "餐/面", 400), event(1, "书", 200),
+                event(1, "", 70, kind="repayment", fee=20, interest=50),
+                event(1, "工/薪", 0, kind="income", income=600),
+                event(1, "餐/面", 500, excludeStats=True),
+                event(1, "餐/面", 500, currency="USD"),
+                event(1, "餐/面", 500, postings=[[2, -500]]),
+                event(1, "餐/面", 500, tags=[]),
+                event(1, "餐/面", 100, date="2024-02-05"),
+            ]
+            before = deepcopy(state)
+            result = report(state, dict(date="2024-03-10", accounts=[1], tags=["样例"]))
+            self.assertEqual((result["expense"], result["income"], result["previousExpense"]), (2670, 600, 100))
+            self.assertEqual(result["rootRanks"], {"餐": 2400, "书": 200, "手续费": 20, "房贷利息": 50})
+            self.assertEqual({(r["book"], r["operation"], r["path"], r["metric"]): (r["amount"], r.get("count"))
+                              for r in result["categoryTotals"]}, {
+                (1, "expense", "餐", "expense"): (800, 1),
+                (1, "expense", "餐/面", "expense"): (1200, 2),
+                (2, "expense", "餐/面", "expense"): (400, 1),
+                (1, "expense", "书", "expense"): (200, 1),
+                (1, "", "手续费", "expense"): (20, 1),
+                (1, "", "房贷利息", "expense"): (50, 1),
+                (1, "income", "工/薪", "income"): (600, 1),
+            })
+            self.assertEqual(state, before)
+
     def test_calendar_and_report_read_models(self):
         db = Mock()
         db.transaction.atomic = lambda fn: fn

@@ -523,6 +523,9 @@ try {
   await expect(totals).toHaveText(["¥3.00", "¥0.00"]);
   await expect(totals.first()).toHaveCSS("color", "rgb(255, 172, 101)");
   await expect(totals.last()).toHaveCSS("color", "rgb(121, 186, 255)");
+  const categoryLevel = page.locator(".category-level");
+  await expect(categoryLevel).toHaveText("一级分类 ⇄");
+  await categoryLevel.click();
   const systemBadge = page.locator(".rank .system-symbol");
   await expect(systemBadge).toHaveCSS("background-color", "rgb(18, 52, 86)");
   const category = page.locator('[data-category-path="餐饮/面"]');
@@ -538,6 +541,8 @@ try {
   await go("theme");
   await select("分类统计图标颜色", "跟随饼图颜色");
   await go("reports");
+  await expect(categoryLevel).toHaveText("一级分类 ⇄");
+  await categoryLevel.click();
   await expect(systemBadge).toHaveCSS("background-color", "rgb(238, 173, 104)");
   await expect(totals).toHaveText(["¥3.00", "¥0.00"]);
   await expect(ring.locator("b")).toHaveText("¥3.00");
@@ -548,7 +553,8 @@ try {
   );
   assert.deepEqual(await page.locator(".ranklabel").allTextContents(), ranks);
   await expect(page.locator('[data-category-path="餐饮/面"]')).toHaveText("🍜");
-  await page.getByRole("combobox", { name: "分类层级" }).selectOption("root");
+  await expect(categoryLevel).toHaveText("全部分类 ⇄");
+  await categoryLevel.click();
   await expect(page.locator('[data-category-path="餐饮"]')).toHaveCSS(
     "background-color",
     "rgb(226, 118, 115)",

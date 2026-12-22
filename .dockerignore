@@ -7219,6 +7219,7 @@
 !ui/RefundSettings.vue
 !ui/Reimbursements.vue
 !ui/Reports.vue
+!ui/ReportCategoryRing.vue
 !ui/RuleAmountSheet.vue
 !ui/RuleBillSortMenu.vue
 !ui/RuleBills.vue
@@ -7339,6 +7340,6 @@
 !ledger/transfer_endpoints.py
 !dist/assets/BillMap-B_2XlUEk.css
 !ui/transferProjection.ts
-!dist/assets/BillMap-8y6cjJX3.js
-!dist/assets/index-8BDsVDhQ.css
-!dist/assets/index-pmrl0xZ4.js
+!dist/assets/BillMap-DZrgZjcV.js
+!dist/assets/index-rrW1dExg.css
+!dist/assets/index-Dzu35SaZ.js

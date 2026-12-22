@@ -4,13 +4,14 @@ import { billClock, timePrefs } from "./store";
 import { billVisible } from "./assetPreferences";
 import { catalog as tagCatalog, sections as tagSections, tagStyle, type Tag } from "./tagCatalog";
 import { eventsInReport, metricTotal, reportMetrics, claimLabels, flowLabels } from "./reportMetrics";
-import {catalog, categoryLabel, categoryOperation, type Category} from "./categoryCatalog";
+import {catalog, categoryLabel, type Category, type Catalog} from "./categoryCatalog";
 import AccountBadge from "./AccountBadge.vue";
 import SystemSymbol from "./SystemSymbol.vue";
 import { prefs as devicePrefs } from "./deviceAppearance";
 import CategorySymbol from "./CategorySymbol.vue";
 import LedgerCategory from "./LedgerCategory.vue";
 import TransactionTags from "./TransactionTags.vue";
+import ReportCategoryRing from "./ReportCategoryRing.vue";
 import Icon from "./Icon.vue";
 import { ref, computed, watch } from "vue";
 import {
@@ -26,7 +27,10 @@ import {
 } from "./store";
 import { charts, statistics, chartOrder, defaultOrder, type Chart } from "./statistics";
 import { tablet } from "./appearance";
-const props = defineProps<{home?: boolean}>();
+type CategoryMetric = "expense" | "income";
+type CategoryContext = { metric: CategoryMetric; label: string; date: string; period: string; start: string; end: string;
+  currency: string; convert: boolean; books: number[]; accounts: number[]; tags: string[] };
+const props = defineProps<{home?: boolean; openCategory?: (id: string, root: boolean, event: MouseEvent, scope: CategoryContext) => void}>();
 const selectedAnchor = monthAnchor(month.value, timePrefs.value.monthStart);
 const date = ref(month.value === today().slice(0,7) && today() >= selectedAnchor ? today() : selectedAnchor),
   period = ref("month"),
@@ -173,70 +177,142 @@ watch([r, compareRanks], async ([report, enabled], _, onCleanup) => {
     if (active) previous.value = result;
   } catch (e) { if (active) error.value=String(e); }
 });
-const categoryMetric = ref("expense");
-const hierarchy = ref(tablet.value ? "root" : "leaf");
-type Rank = { label: string; path: string; row?: Category; systemIcon?: string; amount: number };
-function scopedRanks(report?: Row) {
+const categoryMetric = ref<CategoryMetric>("expense");
+const categoryMetrics = ["expense", "income"] as const;
+const allCategories = ref(false);
+const categoryLevel = computed(() => allCategories.value ? "全部分类" : "一级分类");
+const nextCategoryLevel = computed(() => allCategories.value ? "一级分类" : "全部分类");
+type Rank = { book: number; operation: string; label: string; path: string; row?: Category; systemIcon?: string; amount: number; count?: number };
+const rankId = (book: number, operation: string, path: string) => JSON.stringify([book, operation, path]);
+function rankPath(rows: Catalog, fullPath: string, root: boolean) {
+  if (!root || !fullPath) return fullPath;
+  return rows[fullPath] ? rows[fullPath].parent || fullPath : fullPath.split("/")[0];
+}
+// The old response lacks per-book identities, so its totals stay aggregated.
+const legacyBook = (report: Row) => report.scope?.books?.length === 1 ? report.scope.books[0] : 0;
+function* eventCategories(events: Row[], metric: string) {
+  for (const event of events) {
+    if (!event[metric]) continue;
+    if (metric === "expense" && ["transfer", "repayment", "principal"].includes(event.kind)) {
+      if (event.fee) yield {book: event.book, operation: "", path: "手续费", amount: event.fee};
+      if (event.interest) yield {book: event.book, operation: "", path: "房贷利息", amount: event.interest};
+    } else {
+      yield {book: event.book, operation: event.kind === "income" ? "income" : "expense",
+        path: event.categoryPath ?? event.category ?? "", amount: event[metric]};
+    }
+  }
+}
+function scopedRanks(report: Row | undefined, root: boolean) {
   const result = new Map<string, Rank>();
   if (!report) return result;
-  function add(bookId: number, operation: string, fullPath: string, amount: number) {
+  function add(bookId: number, operation: string, fullPath: string, amount: number, count?: number, rollUp = root) {
     const rows = catalog(bookId, operation);
-    const path = hierarchy.value === "root" ? (rows[fullPath] ? rows[fullPath].parent || fullPath : fullPath.split("/")[0]) : fullPath;
-    const id = JSON.stringify([bookId, operation, path]);
+    const path = rankPath(rows, fullPath, rollUp);
+    const id = rankId(bookId, operation, path);
     const systemIcon = operation === "" ? ({"手续费":"手续费","房贷利息":"利息支出"} as Record<string,string>)[path] : undefined;
-    const rank = result.get(id) ?? {label: categoryLabel(rows, path), path, row: rows[path], systemIcon, amount: 0};
+    const rank = result.get(id) ?? {book: bookId, operation, label: path ? categoryLabel(rows, path) : "其他",
+      path, row: rows[path], systemIcon, amount: 0, count: 0};
     rank.amount += amount;
+    rank.count = rank.count !== undefined && count !== undefined ? rank.count + count : undefined;
     result.set(id, rank);
   }
   if (report.categoryTotals) {
     for (const item of report.categoryTotals) {
-      if (item.metric === categoryMetric.value) add(item.book, item.operation, item.path, item.amount);
+      if (item.metric === categoryMetric.value) add(item.book, item.operation, item.path, item.amount, item.count);
     }
   } else if (categoryMetric.value === "income") {
-    for (const event of eventsInReport(visibleBills.value, report)) {
-      if (event.income) add(event.book, categoryOperation(event.kind), event.categoryPath || event.category || "其他", event.income);
+    for (const item of eventCategories(eventsInReport(visibleBills.value, report), "income")) {
+      add(item.book, item.operation, item.path, item.amount, 1);
     }
   } else {
-    // Legacy report responses aggregate across the requested books.
-    const books = report.scope?.books ?? [];
-    const totals: Record<string, number> = (hierarchy.value === "root" ? report.rootRanks : report.ranks) ?? {};
-    for (const [path, amount] of Object.entries(totals)) add(books.length === 1 ? books[0] : 0, "expense", path, amount);
+    const alreadyRolledUp = root && report.rootRanks != null;
+    const totals: Record<string, number> = (alreadyRolledUp ? report.rootRanks : report.ranks) ?? {};
+    for (const [path, amount] of Object.entries(totals)) {
+      add(legacyBook(report), "expense", path, amount, undefined, root && !alreadyRolledUp);
+    }
   }
   return result;
 }
-const rankRows = computed(() => scopedRanks(r.value));
-const previousRows = computed(() => scopedRanks(previous.value));
+const exactRankRows = computed(() => scopedRanks(r.value, false));
+const rankRows = computed(() => allCategories.value ? exactRankRows.value : scopedRanks(r.value, true));
+const previousRows = computed(() => scopedRanks(previous.value, !allCategories.value));
+// A legacy aggregate cannot be compared to a single book's modern row.
+const showRankChange = computed(() => compareRanks.value && previous.value && categoryMetric.value === "expense" &&
+  Boolean(r.value?.categoryTotals) === Boolean(previous.value.categoryTotals));
 const rankChange = (name: string, amount: number) => amount - (previousRows.value.get(name)?.amount ?? 0);
 const changeFlow = (delta: number) => delta > 0 ? "expense" : delta < 0 ? "income" : undefined;
-const rankLabel = (id: string) => rankRows.value.get(id)?.label;
-const ranks = computed(() => [...rankRows.value]
-  .map(([id, rank]): [string, number] => [id, rank.amount])
-  .sort((a, b) => b[1] - a[1]));
+const ranks = computed(() => [...rankRows.value].sort(([, a], [, b]) => b.amount - a.amount));
 const parentPaths = computed(() => {
   const parents = new Set<string>();
   for (const b of s.books) {
     for (const row of Object.values(catalog(b.id, categoryMetric.value))) {
-      if (row.parent) parents.add(JSON.stringify([b.id, categoryMetric.value, row.parent]));
+      if (row.parent) parents.add(rankId(b.id, categoryMetric.value, row.parent));
     }
   }
   return parents;
 });
-const categoryCounts = computed(() => {
+function countsFor(rows: Map<string, Rank>, root: boolean) {
   const counts = new Map<string, number>();
-  for (const event of scopedEvents.value) {
-    if (!event[categoryMetric.value]) continue;
-    const transfer = categoryMetric.value === "expense" && ["transfer", "repayment", "principal"].includes(event.kind);
-    const op = transfer ? "" : event.kind === "income" ? "income" : "expense";
-    const paths = transfer ? [event.fee && "手续费", event.interest && "房贷利息"] : [event.categoryPath || event.category || "其他"];
-    for (const path of paths.filter(Boolean)) {
-      const row = catalog(event.book, op)[path];
-      const key = hierarchy.value === "root" ? row?.parent || path.split("/")[0] : path;
-      const id = JSON.stringify([event.book, op, key]);
-      counts.set(id, (counts.get(id) || 0) + 1);
+  const missing = new Set<string>();
+  for (const [id, rank] of rows) {
+    if (rank.count === undefined) missing.add(id);
+    else counts.set(id, rank.count);
+  }
+  if (missing.size && r.value) {
+    // Older servers did not send counts. Only show a local count when the
+    // loaded events reconcile to the server's rank (the home state may be scoped).
+    const fallback = new Map<string, {amount: number; count: number}>();
+    const legacy = !r.value.categoryTotals;
+    for (const item of eventCategories(scopedEvents.value, categoryMetric.value)) {
+      const path = rankPath(catalog(item.book, item.operation), item.path, root);
+      const id = legacy ? rankId(legacyBook(r.value), "expense", path) : rankId(item.book, item.operation, path);
+      if (!missing.has(id)) continue;
+      const total = fallback.get(id) ?? {amount: 0, count: 0};
+      total.amount += item.amount;
+      total.count++;
+      fallback.set(id, total);
     }
+    for (const [id, total] of fallback) if (total.amount === rows.get(id)?.amount) counts.set(id, total.count);
   }
   return counts;
+}
+const exactCounts = computed(() => countsFor(exactRankRows.value, false));
+const categoryCounts = computed(() => allCategories.value ? exactCounts.value : countsFor(rankRows.value, true));
+const groupedDetails = computed(() => {
+  const groups = new Map<string, [string, Rank][]>();
+  if (allCategories.value) return groups;
+  for (const [key, rank] of exactRankRows.value) {
+    const root = rankPath(catalog(rank.book, rank.operation), rank.path, true);
+    const id = rankId(rank.book, rank.operation, root);
+    if (!groups.has(id)) groups.set(id, []);
+    groups.get(id)!.push([key, rank]);
+  }
+  for (const [id, rows] of groups) {
+    // Legacy aggregates may not identify all the original posting paths.
+    if (rows.reduce((sum, [, row]) => sum + row.amount, 0) !== rankRows.value.get(id)?.amount) groups.delete(id);
+    else rows.sort(([, a], [, b]) => b.amount - a.amount);
+  }
+  return groups;
 });
+const expandedRanks = ref(new Set<string>());
+const expansionKey = (id: string) => `${categoryMetric.value}:${id}`;
+const rankExpanded = (id: string) => expandedRanks.value.has(expansionKey(id));
+function toggleRank(id: string) {
+  const key = expansionKey(id);
+  if (!expandedRanks.value.delete(key)) expandedRanks.value.add(key);
+}
+watch(r, () => expandedRanks.value.clear());
+function selectRank(id: string, rank: Rank, root: boolean, event: MouseEvent) {
+  const report = r.value;
+  if (!props.openCategory || !report || !rank.book) return;
+  const { books, accounts, tags } = report.scope;
+  props.openCategory(id, root, event, { metric: categoryMetric.value, label: root ? rank.label : rank.row?.name ?? rank.label,
+    date: props.home ? monthAnchor(month.value, timePrefs.value.monthStart) : date.value,
+    period: period.value, start: report.start, end: report.end, currency: currency.value, convert: convert.value,
+    books: [...books], accounts: [...accounts], tags: [...tags] });
+}
+const detailShare = (id: string, amount: number, parent: number) =>
+  `[${exactCounts.value.get(id) ?? "—"}笔/${parent ? (100 * amount / parent).toFixed(2) + "%" : "—"}]`;
 function pick(e: MouseEvent, assets: boolean) {
   const el = e.currentTarget as SVGSVGElement,
     rect = el.getBoundingClientRect();
@@ -254,39 +330,12 @@ function pick(e: MouseEvent, assets: boolean) {
 }
 const colors = ["#e27673", "#eead68", "#679fce", "#8ebeaa", "#a494c9"];
 const segmentColors = computed(() => new Map(
-  ranks.value.filter(([, amount]) => amount > 0)
+  ranks.value.filter(([, rank]) => rank.amount > 0)
     .map(([id], index) => [id, colors[index % colors.length]]),
 ));
 const rankColor = (id: string) => segmentColors.value.get(id) ?? "var(--muted)";
-const positiveTotal = computed(() => ranks.value.reduce((n,[,v]) => n+Math.max(0,v),0));
-const callouts = computed(() => {
-  let offset = 0;
-  return ranks.value.filter(([,v]) => v>0).map(([name,value]) => {
-    const fraction = value / positiveTotal.value;
-    const angle = (offset + fraction / 2) * Math.PI * 2;
-    offset += fraction;
-    const x = 170 + Math.sin(angle)*114, y = 123-Math.cos(angle)*114;
-    const side = x < 170 ? -1 : 1;
-    const end = 170 + side*139;
-    return {name,percent:Math.round(100*fraction)+"%",x,y,end,side,color:rankColor(name)};
-  }).slice(0,5);
-});
-const ring = computed(() => {
-  let pos = 0;
-  const sum = ranks.value.reduce((a, x) => a + Math.max(0, x[1]), 0);
-  return sum
-    ? "conic-gradient(" +
-        ranks.value
-          .filter((x) => x[1] > 0)
-          .map((x) => {
-            let start = pos;
-            pos += (100 * x[1]) / sum;
-            return rankColor(x[0]) + " " + start + "% " + pos + "%";
-          })
-          .join(",") +
-        ")"
-    : "var(--cell, #232323)";
-});
+const positiveTotal = computed(() => ranks.value.reduce((sum, [, rank]) => sum + Math.max(0, rank.amount), 0));
+const ringSectors = computed(() => ranks.value.map(([id, rank]) => ({ id, label: rank.label, amount: rank.amount, color: rankColor(id) })));
 function lineX(index: number, length: number) {
   return length === 1 ? 0.5 : index / (length - 1);
 }
@@ -526,50 +575,53 @@ const area = computed(() =>
         <p v-if="!r.matched">当前期间和筛选条件无匹配流水</p>
       </template>
       <section v-if="chart==='category'">
-        <div class="heading">
+        <div class="heading category-heading">
           <h2><Icon name="pie"/>{{ labels[categoryMetric] }}分类详情</h2>
-          <button v-if="categoryMetric==='expense'" :aria-pressed="compareRanks" @click="compareRanks=!compareRanks">{{ compareRanks ? "隐藏环比金额" : "显示环比金额" }} ⇄</button>
-          <select v-model="hierarchy" aria-label="分类层级">
-            <option value="leaf">明细分类</option>
-            <option value="root">一级分类</option>
-          </select>
-        </div>
-        <div class="ring-wrap"><div class="donut" :style="{ background: ring }">
-          <div>
-            <span>总{{ labels[categoryMetric] }}</span><b>{{ formatReport(r[categoryMetric]) }}</b><small v-if="tablet">{{ currency }}</small>
+          <div class="category-actions">
+            <button v-if="categoryMetric==='expense'" type="button" :aria-pressed="compareRanks" @click="compareRanks=!compareRanks">{{ compareRanks ? "隐藏环比金额" : "显示环比金额" }} ⇄</button>
+            <button type="button" class="category-level" :aria-label="`分类层级：${categoryLevel}，切换为${nextCategoryLevel}`" @click="allCategories=!allCategories">
+              <span :key="categoryLevel">{{ categoryLevel }} ⇄</span>
+            </button>
           </div>
         </div>
-        <svg v-if="tablet" class="ring-lines" viewBox="0 0 340 246" aria-hidden="true"><g v-for="c in callouts"><polyline :points="c.x+','+c.y+' '+(c.end-c.side*8)+','+(c.y-5)+' '+c.end+','+(c.y-5)" fill="none" :stroke="c.color"/><text :x="c.end+c.side*2" :y="c.y" :text-anchor="c.side>0?'start':'end'">{{ c.percent }}</text></g></svg>
-        <small v-else-if="positiveTotal && ranks.length" class="ring-note" :style="{'--rank':rankColor(ranks[0][0])}">
-          {{ (ranks[0][1]*100 / positiveTotal).toFixed(2) }}%<br>{{ rankLabel(ranks[0][0]) }}
-        </small></div>
-        <div v-if="tablet" class="category-legend"><span v-for="c in callouts" :style="{'--rank':c.color}">{{ rankLabel(c.name) }}</span></div>
-        <div class="segments category-tabs"><button v-for="k in ['expense','income']" :aria-pressed="categoryMetric===k" @click="categoryMetric=k">{{ labels[k] }}</button></div>
-        <div
-          v-for="([name, n], i) in ranks"
-          :key="name"
-          class="rank"
-          :style="{ '--rank': rankColor(name) }"
-        >
-          <CategorySymbol v-if="rankRows.get(name)?.row" :has-children="!tablet && parentPaths.has(name)" :style="devicePrefs.icons==='跟随饼图颜色' ? {backgroundColor:rankColor(name)} : undefined" :row="rankRows.get(name)?.row" :path="rankRows.get(name)!.path" /><SystemSymbol v-else-if="rankRows.get(name)?.systemIcon" :name="rankRows.get(name)!.systemIcon!" :style="devicePrefs.icons==='跟随饼图颜色' ? {backgroundColor:rankColor(name)} : undefined" /><span v-else class="badge">{{ i + 1 }}</span>
-          <div>
-            <div class="ranklabel">
-              <b>{{ rankLabel(name) }}</b>
-              <span v-if="!tablet && positiveTotal">{{ (100*n/positiveTotal).toFixed(2) }}%</span>
-              <small v-if="!tablet && compareRanks && previous && categoryMetric==='expense'" :data-flow="changeFlow(rankChange(name, n))">
-                {{ money(rankChange(name, n)) }}
-              </small>
-              <b>{{ formatReport(n) }}<small v-if="tablet && positiveTotal"> · {{ (100*n/positiveTotal).toFixed(1) }}%</small></b>
-            </div>
-            <small v-if="tablet && compareRanks && previous && categoryMetric==='expense'">环比 {{ fmt(rankChange(name, n)) }} {{ currency }}</small>
-            <small v-if="!tablet && categoryCounts.has(name)" class="rank-count">{{ categoryCounts.get(name) }} 笔</small>
-            <div class="track">
-              <i
-                :style="{
-                  width: (Math.max(0, n) / (ranks[0][1] || 1)) * 100 + '%',
-                }"
-              ></i>
-            </div>
+        <ReportCategoryRing :sectors="ringSectors" :metric="categoryMetric" :total="formatReport(r[categoryMetric])"
+          :currency="tablet ? currency : undefined" @toggle="categoryMetric = categoryMetric === 'expense' ? 'income' : 'expense'" />
+        <div class="segments category-tabs"><button v-for="k in categoryMetrics" :key="k" type="button" :aria-pressed="categoryMetric===k" @click="categoryMetric=k">{{ labels[k] }}</button></div>
+        <div v-for="([name, rank], i) in ranks" :key="name" class="rank-item">
+          <div class="rank" :style="{'--rank': rankColor(name)}">
+            <component :is="openCategory && rank.book ? 'button' : 'div'" :type="openCategory && rank.book ? 'button' : undefined"
+              class="rank-main" :data-category-rank="name" :data-category-scope="allCategories ? 'exact' : 'root'"
+              @click="selectRank(name, rank, !allCategories, $event)">
+              <CategorySymbol v-if="rank.row" :has-children="!tablet && parentPaths.has(name)" :style="devicePrefs.icons==='跟随饼图颜色' ? {backgroundColor:rankColor(name)} : undefined" :row="rank.row" :path="rank.path" />
+              <SystemSymbol v-else-if="rank.systemIcon" :name="rank.systemIcon" :style="devicePrefs.icons==='跟随饼图颜色' ? {backgroundColor:rankColor(name)} : undefined" />
+              <span v-else class="badge">{{ i + 1 }}</span>
+              <span class="rank-body">
+                <span class="ranklabel">
+                  <b>{{ rank.label }}</b>
+                  <span v-if="!tablet && positiveTotal">{{ (100*rank.amount/positiveTotal).toFixed(2) }}%</span>
+                  <small v-if="!tablet && showRankChange" :data-flow="changeFlow(rankChange(name, rank.amount))">
+                    {{ money(rankChange(name, rank.amount)) }}
+                  </small>
+                  <b>{{ formatReport(rank.amount) }}<small v-if="tablet && positiveTotal"> · {{ (100*rank.amount/positiveTotal).toFixed(2) }}%</small></b>
+                </span>
+                <small v-if="tablet && showRankChange">环比 {{ fmt(rankChange(name, rank.amount)) }} {{ currency }}</small>
+                <small v-if="categoryCounts.has(name)" class="rank-count">{{ categoryCounts.get(name) }} 笔</small>
+                <span class="track"><i :style="{width: (Math.max(0, rank.amount) / (ranks[0][1].amount || 1)) * 100 + '%'}"></i></span>
+              </span>
+            </component>
+            <button v-if="groupedDetails.has(name)" type="button" class="rank-expand" :data-category-expand="name" :aria-expanded="rankExpanded(name)"
+              :aria-label="`${rankExpanded(name) ? '收起' : '展开'}${rank.label}分类明细`" @click.stop="toggleRank(name)"><Icon name="right" :size="16" /></button>
+          </div>
+          <div v-if="groupedDetails.has(name) && rankExpanded(name)" class="rank-details">
+            <component v-for="[leafId, leaf] in groupedDetails.get(name)" :key="leafId"
+              :is="openCategory && leaf.book ? 'button' : 'div'" :type="openCategory && leaf.book ? 'button' : undefined"
+              class="rank-detail" :data-category-rank="leafId" data-category-scope="exact" @click="selectRank(leafId, leaf, false, $event)">
+              <CategorySymbol v-if="leaf.row" :row="leaf.row" :path="leaf.path" />
+              <SystemSymbol v-else-if="leaf.systemIcon" :name="leaf.systemIcon" />
+              <i v-else class="rank-detail-dot" aria-hidden="true"></i>
+              <span class="rank-detail-name">{{ leaf.row?.name ?? leaf.label }}</span>
+              <span class="rank-detail-value"><b>{{ formatReport(leaf.amount) }}</b><small class="rank-detail-share">{{ detailShare(leafId, leaf.amount, rank.amount) }}</small></span>
+            </component>
           </div>
         </div>
         <p v-if="!ranks.length">所选范围没有分类{{ labels[categoryMetric] }}</p>
@@ -914,7 +966,6 @@ const area = computed(() =>
 }
 .totals span,
 .details span,
-.donut span,
 .axis,
 .value,
 .reports p,
@@ -949,37 +1000,61 @@ const area = computed(() =>
 .heading {
   flex-wrap: wrap;
 }
-.donut {
-  --diameter: 148px;
-  width: var(--diameter);
-  height: var(--diameter);
-  flex: none;
-  border-radius: 50%;
-  padding: 19px;
-  margin: 18px auto 20px;
+.category-heading h2 { margin-inline-end: auto; }
+.category-actions { display: flex; align-items: center; gap: 5px; margin-inline-start: auto; white-space: nowrap; }
+.heading button.category-level {
+  min-block-size: 36px;
+  padding-inline: 8px;
+  color: var(--text);
+  background: var(--cell);
+  font-size: 12px;
 }
-.donut div {
-  border-radius: 50%;
-  height: 100%;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  flex-direction: column;
-  background: var(--card, #1c1c1c);
-}
-.donut b {
-  max-width: 84%;
-  font-size: 16px;
-  overflow-wrap: anywhere;
-  text-align: center;
+.heading button.category-level::before { content: none; }
+.category-level span { display: inline-block; }
+@media (prefers-reduced-motion: no-preference) {
+  .category-level span { animation: category-level-in 140ms ease-out; }
+  .rank-expand svg { transition: transform 140ms ease-out; }
+  @keyframes category-level-in { from { opacity: .45; transform: translateY(2px); } }
 }
 .rank {
   display: grid;
-  grid-template-columns: 26px minmax(0, 1fr);
-  gap: 11px;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 4px;
+  align-items: center;
+}
+.rank .rank-main {
+  --symbol-size: 36px;
+  display: grid;
+  grid-template-columns: var(--symbol-size) minmax(0, 1fr);
+  gap: 10px;
   align-items: center;
   padding: 8px 0;
+  background: transparent;
+  color: inherit;
+  text-align: start;
+  border-radius: 8px;
 }
+.rank-expand, .rank-main:is(button), .rank-detail:is(button) { cursor: pointer; }
+.rank button.rank-expand { border-radius: 50%; color: var(--muted); padding: 0; width: 36px; display: grid; place-items: center; background: transparent; }
+.rank-expand[aria-expanded="true"] svg { transform: rotate(90deg); }
+.rank-details { margin: 0 0 8px min(30px, 5vw); display: grid; gap: 4px; }
+.rank-item .rank-detail {
+  --symbol-size: 24px;
+  display: grid;
+  grid-template-columns: var(--symbol-size) minmax(0,1fr) auto;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 8px;
+  border-radius: 10px;
+  background: light-dark(var(--cell), #292929);
+  color: var(--text);
+  text-align: start;
+  font-size: 12px;
+}
+.rank-detail-dot { justify-self: center; width: 5px; height: 5px; border-radius: 50%; background: var(--muted); }
+.rank-detail-name { overflow-wrap: anywhere; }
+.rank-detail-value { display: flex; flex-wrap: wrap; justify-content: end; align-items: baseline; column-gap: 5px; max-width: min(42vw, 160px); overflow-wrap: anywhere; }
+.rank-detail-share { color: var(--muted); font-size: 10px; }
 .badge {
   display: grid;
   place-items: center;
@@ -996,7 +1071,9 @@ const area = computed(() =>
   overflow-wrap: anywhere;
   font-size: 14px;
 }
+.rank-count { float: right; font-size: 11px; color: var(--muted); }
 .track {
+  display: block;
   background: var(--cell, #232323);
   border-radius: 4px;
   height: 4px;
@@ -1216,7 +1293,7 @@ const area = computed(() =>
   .heading { min-height: 22px; gap: 5px; }
   .heading h2 { margin-right: auto; font-size: 15px; display: flex; align-items: center; font-weight: 500; }
   .heading h2 svg { width: 16px; height: 16px; margin-right: 8px; border-radius: 5px; color: white; background: #ffce34; padding: 2px; }
-  .heading button, .heading select {
+  .heading button {
     display: inline-flex; align-items: center; justify-content: center; font-size: 12px; border-radius: 7px; min-height: 21px;
     padding: 2px 5px; color: var(--muted); background: light-dark(var(--cell), #292929); position:relative;
   }
@@ -1226,26 +1303,20 @@ const area = computed(() =>
   .heading button svg { width: 17px; height: 17px; }
   .heading:has(> small) h2 { margin-right: 4px; }
   .heading small { font-size: 10px; margin-right: auto; }
-  .ring-wrap { position: relative; display: grid; place-items: center; padding: 35px 0 37px; }
-  .donut { margin: 0; padding: min(37px,12vw); }
-  .donut div { box-shadow: 0 0 0 4px #0002; }
-  .donut b { font-size: 16px; font-weight: 500; max-width: 94%; }
-  .donut span { font-size: 11px; }
-  .ring-note { position: absolute; top: calc(100% - 40px); left: 56%; font-size: 9px; line-height: 11px; max-width: 42%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--text); }
-  .ring-note::before { content: ""; display: inline-block; width: 8px; height: 1px; background:var(--rank); margin: 0 2px 3px 0; }
+
   .chart .segments, .category-tabs { margin: 0 auto; width: max-content; padding: 2px; border-radius: 18px; background:light-dark(var(--cell),#29282d); }
   .chart .segments button, .category-tabs button { font-size: 11px; min-width: 46px; min-height: 26px; border-radius: 15px; padding: 3px 8px; color:var(--text); }
   .category-tabs button { min-width: 36px; }
   .category-tabs { margin-bottom: 4px; }
-  .rank { min-height: 65px; grid-template-columns: 36px minmax(0,1fr); gap: 10px; padding-inline: 2px; }
-  .rank + .rank { border-top: 1px solid var(--line); }
+  .rank .rank-main { min-height: 64px; }
+  .rank-item + .rank-item { border-top: 1px solid var(--line); }
   .ranklabel { gap: 4px; justify-content: flex-start; }
   .ranklabel span { color: var(--muted); font-size: 13px; margin-right: auto; }
   .ranklabel b:last-child { font-weight: 400; }
   .ranklabel small[data-flow=income]::before { content: "▼ "; }
   .ranklabel small[data-flow=expense]::before { content: "▲ "; }
   .ranklabel small { font-size: 10px; font-weight: 600; background:var(--cell); padding:1px 3px; border-radius:4px; }
-  .rank-count { float: right; line-height: 18px; font-size: 11px; }
+  .rank-count { line-height: 18px; }
   .track { height: 6px; margin-right: 64px; }
   .chart {
     display: flex; flex-direction: column; align-items: center; margin: 0; padding: 41px 3px 0; position: relative;
@@ -1286,7 +1357,7 @@ const area = computed(() =>
 @media (max-width:360px) {
   .heading { flex-wrap:wrap; }
   .heading h2 { font-size:14px; }
-  .heading button, .heading select { font-size:11px; padding-inline:3px; }
+  .heading button { font-size:11px; padding-inline:3px; }
   .chart .axis { font-size:10px; }
 }
 </style>

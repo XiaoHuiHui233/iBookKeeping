@@ -141,7 +141,7 @@ const state = {
     },
   },
 };
-let loanValuationFixture;
+let loanValuationFixture, categoryReportFixture;
 globalThis.fetch = async (url, opts) => {
   let result;
   switch (url.split("?")[0]) {
@@ -153,7 +153,9 @@ globalThis.fetch = async (url, opts) => {
       result = { rows: state.events, days: {}, after: null };
       break;
     case "/api/v1/report": {
-      const { currency, books, tags, accounts } = JSON.parse(opts.body);
+      const params = JSON.parse(opts.body);
+      if (categoryReportFixture) { result = categoryReportFixture(params); break; }
+      const { currency, books, tags, accounts } = params;
       result = { start: "2020-01-01", end: "2099-01-01", days: [], expense: 0, income: 0,
         currency, components: {}, scope: { books, tags, accounts } };
       break;
@@ -3762,6 +3764,309 @@ assert.equal(rangeText(calendarPeriods[0]), "3月1日 - 3月31日");
 assert.equal(rangeText(calendarPeriods[1]), "2月1日 - 2月29日");
 calendarDetail.unmount();
 console.log("Phone account period, per-posting currency, date, masking and collapse checks passed.");
+
+// Mount the shared chart; feed only synthetic server payloads and inspect its
+// rendered totals, ring, legend, counts and comparisons after native clicks.
+{
+  const { tablet, currency } = mod.exports;
+  const saved = {books: s.books, catalogs: s.catalogs, events: s.events,
+    statistics: s.settings.statistics, multiBookEnabled: s.settings.multiBookEnabled,
+    book: book.value, tablet: tablet.value, currency: currency.value,
+    resize: globalThis.ResizeObserver, createElement: document.createElement, getStyle: window.getComputedStyle};
+  const group = (name, parent = "") => ({name, parent, icon: "", order: 0});
+  const expense = {餐: group("餐"), "餐/面": group("面", "餐"), 书: group("书")};
+  const income = {工作: group("工作"), "工作/薪": group("薪", "工作")};
+  const item = (book, path, amount, count, metric = "expense") => ({book, path, amount, count, metric, operation: metric});
+  const current = [item(8, "餐", 800, 1), item(8, "餐/面", 1200, 2), item(9, "餐/面", 400, 1),
+    item(8, "书", 200, 1), item(8, "工作/薪", 600, 1, "income")];
+  const previous = [item(8, "餐", 100, 1), item(8, "餐/面", 500, 1), item(9, "餐/面", 700, 1)];
+  const requests = [], writesBefore = writes.length;
+  const start = "2024-03-01", end = "2024-03-31", previousStart = "2024-02-01", previousEnd = "2024-02-29";
+  const response = (params, totals, prior) => {
+    const {currency, books, tags, accounts} = params;
+    return {start: prior ? previousStart : start, end: prior ? previousEnd : end, previousStart, previousEnd,
+      currency, scope: {books, tags, accounts}, matched: totals.length, days: [], components: {},
+      expense: totals.filter(row => row.metric === "expense").reduce((sum, row) => sum + row.amount, 0),
+      income: totals.filter(row => row.metric === "income").reduce((sum, row) => sum + row.amount, 0)};
+  };
+  const clients = [];
+  const chart = (props = {}) => {
+    const mountResult = mount(mod.exports.Reports, props);
+    clients.push(mountResult);
+    return mountResult;
+  };
+  const close = () => clients.pop().unmount();
+  const control = report => report.all().find(e => e.type === "button" && e.props.class === "category-level");
+  const ranks = report => report.all().filter(e => e.props.class === "rank");
+  const visibleText = e => descendants(e).filter(n => n.type !== "comment").map(n => n.text).join("").trim();
+  const part = (row, predicate) => {
+    const node = descendants(row).find(predicate);
+    return node ? visibleText(node) : "";
+  };
+  const cls = name => el => el.props.class === name;
+  const readRanks = report => ranks(report).map(row => [
+    contents(descendants(row).find(cls("ranklabel")).children.find(e => e.type === "b")),
+    part(row, cls("rank-count")),
+  ]);
+  const ring = report => report.all().find(cls("donut"));
+  const annotations = report => report.all().filter(cls("ring-annotation"));
+  const annotationText = report => annotations(report).map(visibleText);
+  const center = report => report.all().find(e => e.type === "button" && e.props.class === "ring-center");
+  let resizeRing;
+  const measureText = text => [...text].reduce((width, ch) => width + (ch.charCodeAt(0) > 127 ? 11 : 6), 0);
+  async function activate(button) {
+    assert.ok(button && typeof button.props.onClick === "function", "rendered button");
+    const event = {currentTarget: button, stopPropagation() { this.stopped = true; }};
+    button.props.onClick(event);
+    await settle();
+    return event;
+  }
+  try {
+    globalThis.ResizeObserver = class {
+      constructor(callback) { this.resized = width => callback([{contentRect: {width}}]); }
+      observe() { resizeRing = this.resized; this.resized(380); }
+      disconnect() { if (resizeRing === this.resized) resizeRing = undefined; }
+    };
+    document.createElement = tag => {
+      assert.equal(tag, "canvas");
+      return {getContext: () => ({measureText: text => ({width: measureText(text)})})};
+    };
+    window.getComputedStyle = () => ({fontWeight: "400", fontSize: "11px", fontFamily: "sans-serif"});
+    tablet.value = false;
+    currency.value = "CNY";
+    s.books = [{id: 8, name: "合成甲"}, {id: 9, name: "合成乙"}];
+    s.catalogs = {8: {expense, income}, 9: {expense, income}};
+    book.value = 8;
+    s.events = []; // modern counts must work even if the local state is scoped or absent
+    s.settings.statistics = {order: ["category"]};
+    s.settings.multiBookEnabled = true;
+    categoryReportFixture = params => {
+      const prior = Boolean(params.start);
+      requests.push(params);
+      const totals = (prior ? previous : current).filter(row => !params.books.length || params.books.includes(row.book));
+      return {...response(params, totals, prior), categoryTotals: totals};
+    };
+    const navigation = [];
+    const report = chart({openCategory: (id, root, event, scope) => navigation.push([JSON.parse(id), root, scope.metric, event.currentTarget.props.class])});
+    await settle();
+    const heading = report.all().find(el => el.type === "h2" && contents(el).trim().endsWith("支出分类详情"))?.parent;
+    assert.ok(heading, "the phone category details renders");
+    assert.equal(descendants(heading).some(el => el.type === "select"), false,
+      "category level must not open a native dropdown");
+    await activate(report.all().find(cls("filter")));
+    const booksFilter = report.all().find(e => e.props["data-filter"] === "books");
+    await activate(descendants(booksFilter).find(textButton("重置筛选")));
+    await activate(report.all().find(textButton("完成")));
+    assert.deepEqual(requests.at(-1).books, []);
+    const compare = report.all().find(e => e.type === "button" && contents(e).startsWith("显示环比金额"));
+    const toggle = control(report);
+    assert.ok(toggle, "initial level is 一级分类 on a phone");
+    assert.equal(toggle.props.type, "button");
+    assert.match(contents(toggle), /^一级分类\s*⇄$/);
+    assert.equal(toggle.props["aria-label"], "分类层级：一级分类，切换为全部分类");
+    await activate(compare);
+    assert.equal(compare.props["aria-pressed"], true);
+    assert.equal(requests.at(-1).date, previousEnd);
+    for (const key of ["books", "accounts", "tags", "currency", "period", "convert"])
+      assert.deepEqual(requests.at(-1)[key], requests.at(-2)[key]);
+    const readsBeforeToggle = requests.length;
+    const totals = () => part(center(report), e => e.type === "b");
+    const rowAmounts = () => ranks(report).map(row => descendants(row).find(cls("ranklabel")).children
+      .filter(e => e.type === "b").slice(1).map(visibleText).join(""));
+    const changes = () => ranks(report).map(row => part(row, e => e.type === "small" && !!e.props["data-flow"]));
+    const root = [["餐", "3 笔"], ["餐", "1 笔"], ["书", "1 笔"]];
+    const all = [["餐-面", "2 笔"], ["餐", "1 笔"], ["餐-面", "1 笔"], ["书", "1 笔"]];
+    assert.deepEqual(readRanks(report), root);
+    assert.deepEqual(rowAmounts(), ["¥20.00", "¥4.00", "¥2.00"]);
+    assert.deepEqual(changes(), ["¥14.00", "-¥3.00", "¥2.00"]);
+    const rootRing = ring(report).props.style.background;
+    assert.ok(annotationText(report).includes("76.92%餐"));
+    const groups = report.all().filter(e => e.type === "button" && e.props.class === "rank-expand");
+    assert.equal(groups.length, 3, "even a direct-only category can expand");
+    assert.equal(groups[0].props["aria-expanded"], false);
+    assert.equal((await activate(groups[0])).stopped, true);
+    await activate(groups[1]);
+    await activate(groups[2]);
+    assert.deepEqual(groups.map(e => e.props["aria-expanded"]), [true, true, true]);
+    const details = () => report.all().filter(cls("rank-details")).map(group =>
+      descendants(group).filter(cls("rank-detail"))
+        .map(row => part(row, cls("rank-detail-name")) + part(row, cls("rank-detail-value"))));
+    const firstDetails = ["面¥12.00[2笔/60.00%]", "餐¥8.00[1笔/40.00%]"];
+    assert.deepEqual(details(), [firstDetails, ["面¥4.00[1笔/100.00%]"], ["书¥2.00[1笔/100.00%]"]]);
+    assert.equal(navigation.length, 0);
+    assert.equal(ring(report).props.style.background, rootRing);
+    assert.deepEqual(readRanks(report), root);
+    const rootBody = descendants(ranks(report)[0]).find(cls("rank-main"));
+    const [child, direct] = report.all().filter(e => e.type === "button" && e.props.class === "rank-detail");
+    assert.equal(rootBody.props["data-category-rank"], direct.props["data-category-rank"]);
+    assert.equal(groups[0].props["data-category-expand"], rootBody.props["data-category-rank"]);
+    assert.deepEqual([rootBody, child, direct].map(node => node.props["data-category-scope"]), ["root", "exact", "exact"]);
+    await activate(rootBody);
+    await activate(child);
+    await activate(direct);
+    assert.deepEqual(navigation, [[[8, "expense", "餐"], true, "expense", "rank-main"],
+      [[8, "expense", "餐/面"], false, "expense", "rank-detail"],
+      [[8, "expense", "餐"], false, "expense", "rank-detail"]]);
+    await activate(groups[1]);
+    assert.deepEqual(groups.map(e => e.props["aria-expanded"]), [true, false, true]);
+    await activate(toggle);
+    assert.ok(control(report) === toggle, "same native button retains focus");
+    assert.match(contents(toggle), /^全部分类\s*⇄$/);
+    assert.equal(toggle.props["aria-label"], "分类层级：全部分类，切换为一级分类");
+    assert.deepEqual(readRanks(report), all);
+    assert.deepEqual(rowAmounts(), ["¥12.00", "¥8.00", "¥4.00", "¥2.00"]);
+    assert.deepEqual(changes(), ["¥7.00", "¥7.00", "-¥3.00", "¥2.00"]);
+    assert.notEqual(ring(report).props.style.background, rootRing);
+    assert.ok(annotationText(report).includes("46.15%餐-面"));
+    assert.equal(report.all().filter(cls("rank-expand")).length, 0);
+    await activate(descendants(ranks(report)[0]).find(cls("rank-main")));
+    assert.deepEqual(navigation.at(-1), [[8, "expense", "餐/面"], false, "expense", "rank-main"]);
+    assert.equal(totals(), "¥26.00");
+    await activate(toggle);
+    assert.match(contents(toggle), /^一级分类\s*⇄$/);
+    assert.deepEqual(readRanks(report), root);
+    assert.equal(ring(report).props.style.background, rootRing);
+    assert.equal(totals(), "¥26.00");
+    assert.equal(compare.props["aria-pressed"], true);
+    const tabs = report.all().find(e => String(e.props.class).includes("category-tabs"));
+    await activate(center(report));
+    assert.ok(control(report) === toggle);
+    assert.ok(descendants(tabs).find(textButton("收入")).props["aria-pressed"]);
+    assert.match(center(report).props["aria-label"], /总收入.*切换为支出/);
+    assert.deepEqual(readRanks(report), [["工作", "1 笔"]]);
+    assert.deepEqual(annotationText(report), ["100.00%工作"]);
+    assert.equal(totals(), "¥6.00");
+    await activate(toggle);
+    assert.deepEqual(readRanks(report), [["工作-薪", "1 笔"]]);
+    await activate(toggle);
+    assert.deepEqual(readRanks(report), [["工作", "1 笔"]]);
+    await activate(center(report));
+    assert.ok(descendants(tabs).find(textButton("支出")).props["aria-pressed"]);
+    assert.deepEqual(details(), [firstDetails, ["书¥2.00[1笔/100.00%]"]]);
+    await activate(descendants(tabs).find(textButton("收入")));
+    assert.match(center(report).props["aria-label"], /总收入/);
+    await activate(descendants(tabs).find(textButton("支出")));
+    assert.deepEqual(changes(), ["¥14.00", "-¥3.00", "¥2.00"]);
+    assert.equal(requests.length, readsBeforeToggle, "levels and metric tabs don't refetch or change filters");
+    await activate(report.all().find(e => e.type === "button" && e.props["aria-label"] === "下期"));
+    assert.equal(details().length, 0, "a different period does not inherit expanded rows");
+    close();
+
+    tablet.value = true;
+    const home = chart({home: true});
+    await settle();
+    const legend = () => annotationText(home).sort();
+    assert.match(contents(control(home)), /^一级分类\s*⇄$/);
+    assert.deepEqual(legend(), ["9.09%书", "90.91%餐"]);
+    assert.deepEqual(annotations(home).map(e => e.props["data-side"]).sort(), ["left", "right"]);
+    assert.deepEqual(home.all().filter(e => e.type === "polyline" && e.parent.props.class === "ring-leaders")
+      .map(e => e.props.stroke).sort(), ranks(home).map(e => e.props.style["--rank"]).sort());
+    await activate(control(home));
+    assert.deepEqual(legend(), ["36.36%餐", "54.55%餐-面", "9.09%书"]);
+    assert.deepEqual(readRanks(home), [["餐-面", "2 笔"], ["餐", "1 笔"], ["书", "1 笔"]]);
+    await activate(control(home));
+    assert.deepEqual(legend(), ["9.09%书", "90.91%餐"]);
+    close();
+
+    tablet.value = false;
+    s.events = [{...source, date: start, category: "餐", expense: 800, excludeStats: false},
+      {...source, id: 124, date: start, category: "面", categoryPath: "餐/面", expense: 1200, excludeStats: false},
+      {...source, id: 125, date: start, kind: "income", category: "工作/薪", income: 600, excludeStats: false}];
+    categoryReportFixture = params => {
+      const prior = Boolean(params.start);
+      return {...response(params, prior ? previous.slice(0, 2) : current.slice(0, 2), prior),
+        ranks: prior ? {餐: 100, "餐/面": 500} : {餐: 800, "餐/面": 1200},
+        ...(prior ? {rootRanks: {餐: 600}} : {})}; // current legacy payload has only exact ranks
+    };
+    const legacy = chart();
+    await settle();
+    assert.deepEqual(readRanks(legacy), [["餐", "2 笔"]]);
+    await activate(legacy.all().find(e => e.type === "button" && contents(e).startsWith("显示环比金额")));
+    assert.match(contents(ranks(legacy)[0]), /¥14\.00/);
+    await activate(control(legacy));
+    assert.deepEqual(readRanks(legacy), [["餐-面", "1 笔"], ["餐", "1 笔"]]);
+    assert.ok(ranks(legacy).every(row => contents(row).includes("¥7.00")));
+    await activate(control(legacy));
+    assert.deepEqual(readRanks(legacy), [["餐", "2 笔"]]);
+    await activate(descendants(legacy.all().find(e => String(e.props.class).includes("category-tabs"))).find(textButton("收入")));
+    assert.deepEqual(readRanks(legacy), [["工作", "1 笔"]]);
+    await activate(control(legacy));
+    assert.deepEqual(readRanks(legacy), [["工作-薪", "1 笔"]]);
+    close();
+
+    const longName = "必须完全显示且不能裁切的合成超长分类名称";
+    const dense = [item(8, "零额合计/正", 300, 1), item(8, "零额合计/负", -300, 1),
+      item(8, longName, 170, 1), ...Array.from({length: 18}, (_, i) => item(8, `类${i+1}`, 120 - i*6, 1))];
+    categoryReportFixture = params => ({...response(params, dense, false), categoryTotals: dense});
+    const crowded = chart();
+    await settle();
+    resizeRing(780);
+    await nextTick();
+    assert.ok(annotations(crowded).length > 5, "space, not a fixed count, controls callouts");
+    assert.ok(annotationText(crowded).some(text => text.endsWith(longName)), "long names stay intact when measured space allows");
+    const wideCount = annotations(crowded).length;
+    resizeRing(240);
+    await nextTick();
+    assert.ok(annotations(crowded).length < wideCount);
+    assert.ok(!annotationText(crowded).some(text => text.includes(longName)));
+    assert.ok(ranks(crowded).some(row => visibleText(row).includes(longName)), "ranking retains the entire name");
+    const lines = crowded.all().filter(e => e.type === "polyline" && e.parent.props.class === "ring-leaders");
+    assert.equal(lines.length, annotations(crowded).length);
+    const h = parseFloat(ring(crowded).parent.props.style.height);
+    const points = lines.map(e => e.props.points.split(" ").map(p => p.split(",").map(Number)));
+    assert.ok(points.flat().every(([x,y]) => x >= 0 && x <= 240 && y >= 0 && y <= h));
+    for (const side of ["left", "right"]) {
+      const boxes = annotations(crowded).filter(e => e.props["data-side"] === side)
+        .map(e => ({x: parseFloat(e.props.style.left), y: parseFloat(e.props.style.top), text: visibleText(e)}))
+        .sort((a,b) => a.y - b.y);
+      for (const [i, box] of boxes.entries()) {
+        const width = Math.max(...box.text.split(/(?<=%)/).map(measureText));
+        assert.ok(side === "left" ? box.x - width >= 0 : box.x + width <= 240);
+        assert.ok(box.y >= 0 && box.y + 22 <= h);
+        if (i) assert.ok(box.y - boxes[i-1].y >= 22);
+      }
+      const rail = points.filter(p => side === "left" ? p[3][0] < 120 : p[3][0] > 120)
+        .sort((a,b) => a[2][1] - b[2][1]);
+      assert.ok(rail.every((p,i) => i === 0 || p[3][1] > rail[i-1][3][1]), "elbows preserve vertical order");
+    }
+    const zero = ranks(crowded).find(row => part(row, cls("ranklabel")).startsWith("零额合计"));
+    await activate(descendants(zero).find(cls("rank-expand")));
+    assert.deepEqual(crowded.all().filter(cls("rank-detail")).map(e => part(e, cls("rank-detail-share"))), ["[1笔/—]", "[1笔/—]"]);
+    await activate(control(crowded));
+    assert.equal(ranks(crowded).length, dense.length);
+    close();
+
+    categoryReportFixture = params => ({...response(params, [], false), categoryTotals: [], ranks: {餐: 999}});
+    const empty = chart();
+    await settle();
+    for (const level of ["一级分类", "全部分类", "一级分类"]) {
+      assert.match(contents(control(empty)), new RegExp(`^${level}\\s*⇄$`));
+      assert.equal(ranks(empty).length, 0);
+      assert.equal(annotations(empty).length, 0);
+      assert.equal(part(center(empty), e => e.type === "b"), "¥0.00");
+      assert.ok(empty.all().some(e => e.type === "p" && contents(e) === "所选范围没有分类支出"));
+      await activate(control(empty));
+    }
+    await activate(center(empty));
+    assert.ok(empty.all().some(e => e.type === "p" && contents(e) === "所选范围没有分类收入"));
+    await activate(center(empty));
+    assert.ok(empty.all().some(e => e.type === "p" && contents(e) === "所选范围没有分类支出"));
+    assert.equal(writes.length, writesBefore);
+  } finally {
+    while (clients.length) close();
+    globalThis.ResizeObserver = saved.resize;
+    document.createElement = saved.createElement;
+    window.getComputedStyle = saved.getStyle;
+    categoryReportFixture = undefined;
+    Object.assign(s, {books: saved.books, catalogs: saved.catalogs, events: saved.events});
+    s.settings.statistics = saved.statistics;
+    s.settings.multiBookEnabled = saved.multiBookEnabled;
+    book.value = saved.book;
+    tablet.value = saved.tablet;
+    currency.value = saved.currency;
+  }
+  console.log("Report categories: two levels, center and tabs, measured callouts, simultaneous expansions, exact navigation IDs, counts, comparison, legacy and empty.");
+}
 
 // Separate row renderers outside the journal share the same presentation.
 {

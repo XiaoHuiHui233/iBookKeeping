@@ -60,7 +60,12 @@ def report(s, p, compare=True):
     category_totals = {}
     def record(book, metric, key, amount, operation):
         identity = (book, operation, key, metric)
-        category_totals[identity] = category_totals.get(identity, 0) + amount
+        row = category_totals.get(identity)
+        if row is None:
+            row = category_totals[identity] = dict(book=book, operation=operation, path=key,
+                                                   metric=metric, amount=0, count=0)
+        row["amount"] += amount
+        row["count"] += 1
 
     ranks = {}
     root_ranks = {}
@@ -143,8 +148,7 @@ def report(s, p, compare=True):
         end=end.isoformat(),
         currency=currency,
         days=list(days.values()),
-        categoryTotals=[dict(book=book, operation=op, path=path, metric=metric, amount=amount)
-                        for (book, op, path, metric), amount in category_totals.items()],
+        categoryTotals=list(category_totals.values()),
         ranks=ranks,
         rootRanks=root_ranks,
         receipts=receipts,
