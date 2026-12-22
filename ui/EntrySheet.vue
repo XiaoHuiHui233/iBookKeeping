@@ -49,6 +49,8 @@ const f = reactive({ ...seed, tags: [...seed.tags] } as Row);
 const assetEntry = seed.scopedAssetEntry === true;
 const groupEntry = seed.assetGroupEntry as import("./creditGroupDetail").CreditGroupEntry | undefined;
 const groupRepayment = groupEntry?.side === "to";
+const billRepayment = seed.billRepayment as import("./creditDetailSummary").BillRepayment | undefined;
+const lockedRepayment = groupRepayment || !!billRepayment;
 const optionalTransfer = !assetEntry && !seed.repayTo && !(editing && seed.operation === "repayment");
 const draftCurrency = (account?: number) => (assetEntry && postingAccount(f.book, account)?.currency) || entryCurrency(account, f.book);
 if (!prefilled) {
@@ -174,13 +176,13 @@ const chips = computed(() => [
   ...(prefs.value.billFlags || f.excludeStats || f.excludeBudget ? ["标记"] : []),
 ]);
 function switchMode(m: Mode) {
-  if (groupRepayment) return;
+  if (lockedRepayment) return;
   mode.value = m;
   panel.value = "";
   message.value = "";
 }
 function openPanel(name: string) {
-  if (groupEntry && (name === "账户" || (groupRepayment ? name === "转入账户" : name === "转出账户"))) return;
+  if ((billRepayment && name === "转入账户") || (groupEntry && (name === "账户" || (groupRepayment ? name === "转入账户" : name === "转出账户")))) return;
   if (name === "位置") captureGeneration++;
   opener = document.activeElement as HTMLElement;
   if (["账户","转入账户","转出账户","标记","标签","位置","图片"].includes(name)) {
@@ -306,6 +308,7 @@ function payload() {
     throw Error("账本已切换，请重新打开账户");
   if (groupEntry && (groupRepayment ? (!transfer || target.value !== seed.repayTo || groupEntry.members.includes(source.value ?? -1))
       : account !== seed.account)) throw Error("整卡记账端已改变，请重新选择金额币种");
+  if (billRepayment && (!transfer || target.value !== seed.repayTo)) throw Error("还款账户已改变，请重新打开账单");
   if (!editing) {
     const selected = transfer ? [account, target.value] : [account];
     if (selected.some(id => id != null && !postingAccount(f.book, id)))
@@ -342,6 +345,13 @@ function payload() {
       const signed = editing && Number(seed.received) < 0 && f.received.startsWith("-");
       data.received = editing && f.received === seed.received ? seed.received
         : signed ? "-" + moneyField(f.received.slice(1), true) : moneyField(f.received, true);
+    }
+    if (billRepayment) {
+      const [whole, fraction = ""] = (data.received ?? data.amount).split(".");
+      const cents = BigInt(whole + fraction.padEnd(2, "0"));
+      if (cents > BigInt(billRepayment.maximum)) throw Error("还款不能超过该账单剩余应还");
+      if (f.date !== today()) throw Error("本期还款仅可记录今天；补记请使用普通还款");
+      data.assetBillRepayment = {month:billRepayment.month, current:billRepayment.current};
     }
   } else {
     data.category = categories[mode.value as "expense" | "income"];
@@ -440,7 +450,7 @@ async function save(again: boolean) {
       emit("templateSaved", templateAction === "postTemplate");
       return;
     }
-    if (!again) {
+    if (!again || billRepayment) {
       emit("close");
       return;
     }
@@ -512,13 +522,13 @@ async function save(again: boolean) {
           <button
             v-for="m in modes"
             :aria-pressed="mode === m"
-            :disabled="locked || ((editing || groupRepayment) && mode !== m)"
+            :disabled="locked || ((editing || lockedRepayment) && mode !== m)"
             @click="switchMode(m)"
           >
             {{ names[editing && m === mode ? seed.operation : m] }}
           </button>
         </div>
-        <button v-if="!template" class="entry-again" :disabled="busy" @click="save(true)">
+        <button v-if="!template && !billRepayment" class="entry-again" :disabled="busy" @click="save(true)">
           保存再记
         </button>
       </header>
@@ -569,12 +579,12 @@ async function save(again: boolean) {
               ><button aria-label="转出账户" :disabled="!!groupEntry && !groupRepayment" @click="openPanel('转出账户')"><AccountBadge v-if="outgoingAccount" :account="outgoingAccount" />{{outgoingAccount?.name || (source === null && optionalTransfer ? '未指定账户' : '请选择转出账户')}}<small v-if="groupEntry && outgoingAccount"> {{ outgoingAccount.currency }}</small></button></label
             ><button
               aria-label="交换账户"
-              :disabled="!!groupEntry || source === undefined || target === undefined"
+              :disabled="!!groupEntry || !!billRepayment || source === undefined || target === undefined"
               @click="[source, target] = [target, source]"
             >
               <Icon name="transfer" :size="20" /></button
             ><label
-              ><button aria-label="转入账户" :disabled="groupRepayment" @click="openPanel('转入账户')"><AccountBadge v-if="incomingAccount" :account="incomingAccount" />{{incomingAccount?.name || (target === null && optionalTransfer ? '未指定账户' : '请选择转入账户')}}<small v-if="groupEntry && incomingAccount"> {{ incomingAccount.currency }}</small></button></label
+              ><button aria-label="转入账户" :disabled="lockedRepayment" @click="openPanel('转入账户')"><AccountBadge v-if="incomingAccount" :account="incomingAccount" />{{incomingAccount?.name || (target === null && optionalTransfer ? '未指定账户' : '请选择转入账户')}}<small v-if="groupEntry && incomingAccount"> {{ incomingAccount.currency }}</small></button></label
             >
           </div>
           <output v-if="source || target">{{ transferTitle }}</output>

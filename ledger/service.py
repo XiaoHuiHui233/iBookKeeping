@@ -210,6 +210,34 @@ def optional_amount(p, field, currency):
     return amount
 
 
+def validate_statement_payment(state, payload, target, received):
+    from re import fullmatch
+    from .asset_preferences import book_state, settings_for
+    from .credit import asset_display, at_date
+    from .credit_accounts import credit_profile
+
+    selection = payload["assetBillRepayment"]
+    book = payload["book"]
+    prefs = settings_for(state, book)
+    today = timezone.now().astimezone(ZoneInfo("Asia/Shanghai")).date().isoformat()
+    require(type(selection) is dict and selection.keys() == {"month", "current"}
+            and isinstance(selection["month"], str) and fullmatch(r"[0-9]{4}-(0[1-9]|1[0-2])", selection["month"])
+            and type(selection["current"]) is bool and payload["date"] == today
+            and prefs["enabled"] and prefs["repayment"] and credit_profile(target, state.get("mortgages", ())) == "revolving",
+            "账单或还款权限已改变，请重新打开账单")
+    # This is part of the normal locked write, not a separate client-side
+    # preview. Recompute what is still due before accepting the actual credit leg.
+    view = asset_display(at_date(book_state(state, book), today), target["id"], book, today)
+    current = view.get("currentBill")
+    if selection["current"]:
+        require(current and current["month"] == selection["month"], "当前账单已改变，请重新打开账单")
+        maximum = current["remaining"]
+    else:
+        maximum = next((row["remaining"] for issue, row in view["statements"].items()
+                        if issue <= today and issue[:7] == selection["month"]), None)
+    require(type(maximum) is int and 0 < received <= min(maximum, view["debt"]), "还款不能超过该账单剩余应还")
+
+
 def ordinary(s, action, p, *, retained_category=False, previous=None):
     if action in ("transfer", "repayment"):
         from .transfers import account_ids, unassigned_transfer
@@ -269,6 +297,8 @@ def ordinary(s, action, p, *, retained_category=False, previous=None):
                 and [a["id"], b["id"]] == [leg[0] for leg in legs]
                 and n == previous.get("gross", -legs[0][1])):
             dest = legs[1][1]
+        if "assetBillRepayment" in p and not replaying.get():
+            validate_statement_payment(s, p, b, dest)
         details = {"gross": n, "fee": fee} if fee else {}
         postings = [[a["id"], -(n + fee)], [b["id"], dest]]
         return event(s, p, action, postings, expense=fee, **details, **evidence)
@@ -474,6 +504,9 @@ def mutate(s, action, p, *, protected=(), native_opening=None, stamp=None, manua
         if "assetGroupEntry" in p:
             from .credit_groups import validate_group_entry
             validate_group_entry(s, action, p)
+        if "assetBillRepayment" in p:
+            require(action == "transfer" and "assetGroupEntry" not in p
+                    and type(p.get("account")) is int and type(p.get("to")) is int, "仅单币信用账户支持本期还款")
     if action in ("income", "expense", "transfer", "repayment"):
         entry = ordinary(s, action, p)
         if manual_claim:

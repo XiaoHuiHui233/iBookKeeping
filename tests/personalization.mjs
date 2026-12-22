@@ -178,7 +178,9 @@ globalThis.fetch = async (url, opts) => {
       const {asOf, book} = JSON.parse(opts.body);
       const display = (currency, available, extra = {}) => ({currency, available, asOf, book, schedule:{repaymentDay:15}, ...extra});
       result = {27: {available:9876543, assetDisplay:display('CNY', 9876543, {groupQuota:{members:[27,28], availableCny:'123456'}})},
-        28: {available:8765432, assetDisplay:display('USD', 8765432)}, 29:septemberCredit, 39:septemberCredit,
+        28: {available:8765432, assetDisplay:display('USD', 8765432)}, 29:septemberCredit,
+        39:{...septemberCredit, debt:1120, statementAsOf:'2026-12-22', currentBill:{month:'2027-01', remaining:740},
+          statements:{'2026-12-12':{statementDate:'2026-12-12', repaymentDate:'2026-12-21', start:'2026-11-13', end:'2026-12-12', total:900, remaining:740, hasCharges:true}}},
         73: {assetDisplay:display('USD', null, {groupQuota:{members:[73,74,75], availableCny:'42000'}})},
         74: {assetDisplay:display('HKD', null)}, 75: {assetDisplay:display('GBP', null)},
         76: {assetDisplay:display('CNY', 810200, {schedule:{statementDay:24}})},
@@ -201,6 +203,8 @@ globalThis.fetch = async (url, opts) => {
           schedule:{}, repaymentReminderMode:'off', reminderTime:null, ...(march ? savedCreditGroup : undefined)},
         statements:march ? {'2024-02-24':{...older, total:'3900', remaining:'0', hasCharges:true},
           '2024-03-24':{...cycle, total:'2130', remaining:'1230', hasCharges:true}} : {},
+        currentBill:march ? {month:'2024-03', remaining:'1230'} : undefined,
+        debt:march ? '57500' : undefined,
         pendingInstallments:march ? {total:'2345', interest:'120'} : null,
         repaymentBenefits:march ? {7815:{bonus:7816, amount:120, currency:'HKD'}} : {},
         installmentProgress:march ? {7810:{ordinal:2, count:5}} : {},
@@ -335,6 +339,25 @@ const bundle = await build({
             assert.doesNotMatch(code, /scaleX\(/);
             const script = compileScript(descriptor, {id: creditScope, inlineTemplate: true, genDefaultAs: "creditLayout"});
             return {loader: "ts", contents: `${script.content}\nObject.assign(creditLayout, {__scopeId: ${JSON.stringify(creditScope)}});\nexport default creditLayout;`};
+          }
+          const component = path.split('/').at(-1);
+          const creditGeometry = {
+            'CreditDetailNav.vue':[/grid-template-columns:\s*44px minmax\(0, 1fr\) 44px/, /font-size:\s*17px/, /border-radius:\s*50%/],
+            'CreditDetailIdentity.vue':[/width:\s*34px/, /min-height:\s*23px/, /border-radius:\s*99px/],
+            'RevolvingCreditCards.vue':[/min-height:\s*175px/, /min-height:\s*200px/, /min-height:\s*65px/, /border-radius:\s*17px/, /prefers-reduced-motion: reduce/],
+            'LoanAccountDetail.vue':[/min-height:\s*200px/, /font:\s*550 34px/],
+          }[component];
+          if (creditGeometry) {
+            const scope = `data-v-${component.replace('.vue', '').toLowerCase()}-fixture`;
+            const style = descriptor.styles.find(s => s.scoped);
+            assert.ok(style);
+            const {code, errors} = compileStyle({source:style.content, filename:path, id:scope, scoped:true});
+            assert.equal(errors.length, 0);
+            assert.ok(code.includes(`[${scope}]`));
+            for (const geometry of creditGeometry) assert.match(code, geometry);
+            assert.doesNotMatch(code, /scaleX\(/);
+            const script = compileScript(descriptor, {id:scope, inlineTemplate:true, genDefaultAs:'creditComponent'});
+            return {loader:'ts', contents:`${script.content}\nObject.assign(creditComponent, {__scopeId:${JSON.stringify(scope)}});\nexport default creditComponent;`};
           }
           if (!path.endsWith("/AssetRowContent.vue")) {
             return {loader: "ts", contents: compileScript(descriptor, {id: path, inlineTemplate: true}).content};
@@ -1183,12 +1206,14 @@ function assertCreditDetail(key, name, amount, quota) {
   assert.equal(modal.open, true);
   assert.ok(topLayer.at(-1) === modal);
   assert.equal(modal.props['data-credit-group'], key);
-  assert.equal(contents(descendants(modal).find(el => el.type === 'h2')).replace(/\s+v-if$/, ''), name);
+  assert.equal(contents(descendants(modal).find(el => el.type === 'h2')).replace(/\s*v-if$/, ''), name);
   assert.match(contents(modal), /还款/);
   assert.doesNotMatch(contents(modal), /币种详情|选择.*币种|余额调整/);
   const [balance] = assetLines(modal, 'asset-row-balance');
-  assert.equal(contents(descendants(balance).find(el => el.props.class === 'sr-only') ?? balance), amount.replace(/^-/, ''));
-  assert.deepEqual(assetLines(modal, 'asset-row-secondary').map(contents), [`可用额度: ${quota}`]);
+  const twoPlaces = text => text.replace(/(\.\d{2})\d+$/, '$1');
+  assert.equal(contents(balance), twoPlaces(amount.replace(/^-/, '')));
+  const hasPending = contents(modal).includes('分期待入账金额：');
+  assert.deepEqual(assetLines(modal, 'asset-row-secondary').map(contents), [`可用额度 ${twoPlaces(hasPending ? quota : quota.replace(/^¥/, ''))}`]);
   return descendants(modal).find(el => el.type === 'button' && el.props['aria-label'] === '返回');
 }
 const isTransaction = el => el.type === "dialog" && el.props["aria-label"] === "流水详情";
@@ -1661,15 +1686,27 @@ for (const [name, expected, rowAmount, exclusions] of [
   assert.match(contents(groupPostings[4]), /还款.*合成还款备注.*测试账户 ➜ .*优惠 ¥1\.09000.*\+¥8\.40000.*余额：¥0\.00000/);
   assert.equal(groupPostings[3].props['data-credit-tone'], 'benefit');
   assert.equal(groupPostings[4].props['data-credit-tone'], 'payment');
-  assert.match(contents(grouped), /分期待入账金额: ¥23\.45000 \(含利息: ¥1\.20000\)/);
-  assert.match(contents(grouped), /2024年3月账单.*剩余应还 ¥12\.30000/);
-  const olderBill = descendants(grouped).find(e => e.props['aria-label'] === '上一期账单');
-  olderBill.props.onClick();
+  const creditNav = descendants(grouped).find(e => e.type === 'header' && e.children.some(child => child.type === 'h1' && child.text === '账户详情'));
+  assert.equal(creditNav?.props.class, 'credit-detail-nav', 'the real multi-currency detail uses the shared credit navigation');
+  assert.ok('data-v-creditdetailnav-fixture' in creditNav.props);
+  assert.deepEqual(descendants(creditNav).filter(e => e.type === 'button').map(e => e.props['aria-label']), ['返回', '记一笔']);
+  const mainCard = descendants(grouped).find(e => e.props['aria-label'] === '信用账户欠款');
+  const compact = descendants(grouped).find(e => e.props['aria-label'] === '当期账单');
+  assert.match(contents(mainCard), /当前欠款 \(CNY\)¥575\.00.*可用额度 ¥420\.00/);
+  assert.match(contents(mainCard), /分期待入账金额：¥23\.45 \(含利息：¥1\.20\)/);
+  assert.match(contents(compact), /2024年03月账单 \(剩余应还\).*¥12\.30.*本期还款/);
+  assert.doesNotMatch(contents(compact), /21\.30|本期金额|下期未出账|至/);
+  assert.ok(!descendants(compact).some(e => e.props['data-logo']));
+  const swapBill = descendants(compact).find(e => e.props['aria-label'] === '切换账单月份');
+  swapBill.props.onClick();
   await settle();
-  assert.match(contents(grouped), /2024年2月账单.*已还清/);
-  const unpaid = descendants(grouped).find(e => e.props['aria-label'] === '下一期账单');
-  unpaid.props.onClick();
+  await click(e => e.type === 'button' && e.props['data-bill-month'] === '2024-02');
+  assert.match(contents(compact), /2024年02月账单 \(已还清\).*¥0\.00/);
+  swapBill.props.onClick();
   await settle();
+  await click(e => e.type === 'button' && e.props['data-bill-month'] === '2024-03');
+  assert.equal(document.activeElement === swapBill, true);
+  assert.match(contents(compact), /2024年03月账单 \(剩余应还\).*¥12\.30/);
   assert.ok(!descendants(grouped).some(e => e.props['aria-label'] === '切换逐笔欠款或余额'));
   assert.ok(descendants(periods[0]).some(e => e.props.class === 'credit-day-heading' && contents(e).includes('流入: ¥9.49000')));
   await openPosting(groupPostings[1], 7811);
@@ -1701,6 +1738,7 @@ for (const [name, expected, rowAmount, exclusions] of [
   await click(e => e.type === 'button' && contents(e) === '遮蔽金额');
   await clickAssetTarget(nameButton);
   const maskedGroup = find(isCreditDetail);
+  assert.match(contents(maskedGroup), /当前欠款 \(CNY\)••••.*可用额度 ••••/);
   assert.match(contents(maskedGroup), /流出: ••••流入: ••••.*欠款：••••/);
   assert.doesNotMatch(contents(maskedGroup), /[¥$]|8\.40000|72\.00000/);
   assert.doesNotMatch(contents(maskedGroup), /575\.00000|420\.00000|21\.30000|4\.00000/);
@@ -1723,8 +1761,10 @@ for (const [name, expected, rowAmount, exclusions] of [
   await click(e => e.props.class === 'entry-close');
   assert.equal(groupNode().open, true, 'returning from entry reopens the group');
   assert.ok(document.activeElement === entry, `returning from entry restores focus; got ${document.activeElement?.props['aria-label']} (${document.activeElement?.props.class})`);
-  const repay = find(groupButton('本期还款'));
-  assert.ok(!repay.props.disabled, 'a known issued debt exposes the actual statement repayment control');
+  const capped = find(groupButton('本期还款'));
+  assert.equal(capped.props.disabled, true, 'the CNY aggregate never becomes a guessed native repayment cap');
+  const repay = find(groupButton('还款'));
+  assert.equal(repay.props.disabled, false, 'ordinary repayment retains the native currency chooser');
   repay.props.onClick({currentTarget:repay});
   await settle();
   await click(groupButton('HKD'));
@@ -1743,6 +1783,7 @@ for (const [name, expected, rowAmount, exclusions] of [
   await click(acctButton('7'));
   await click(acctButton('完成'));
   assert.equal(writes.length, before, 'without a real cross-currency receiving amount nothing is written');
+
   await click(e => e.props.class === 'entry-close');
   assert.ok(groupNode().open && document.activeElement === repay, 'returning from repayment restores focus');
   {
@@ -2560,7 +2601,7 @@ s.events.push({...source, id:7100, kind:"opening", postings:[[7100,-2500]]},
 savedArchive.archivedAccounts = [15,17,19,7100,7101];
 await openArchive();
 await clickAssetTarget(archiveRow("合成归档信用卡"));
-assert.match(contents(archivedDetailSurface()), /合成归档信用卡.*账户余额 \(CNY\).*-¥25\.00000.*当期账单/);
+assert.match(contents(archivedDetailSurface()), /合成归档信用卡.*账户余额 \(CNY\).*-¥25\.00.*本期还款/);
 assert.ok(archivePosting(7100));
 assert.ok(archiveMoreButton());
 await openArchiveMenu();
@@ -2569,7 +2610,7 @@ history.back();
 await settle();
 await click(archiveDetailBack);
 await clickAssetTarget(archiveRow("合成归档贷款"));
-assert.match(contents(archivedDetailSurface()), /合成归档贷款.*账户余额 \(CNY\).*-¥37\.00000.*剩余未还/);
+assert.match(contents(archivedDetailSurface()), /合成归档贷款.*账户余额 \(CNY\).*-¥37\.00.*剩余未还/);
 assert.ok(archivePosting(7101));
 const archivedPlan = archiveDetailNodes().find(e => e.props["aria-label"] === "查看贷款计划");
 assert.ok(archivedPlan);
@@ -3031,7 +3072,7 @@ const hiddenCreditRow = find(e => e.props["aria-label"] === "合成隐藏信用�
 hiddenCreditRow.props.onClick({currentTarget: hiddenCreditRow});
 await settle();
 const hiddenCreditDebt = descendants(hiddenDialog).find(e => e.props["aria-label"] === "信用账户欠款");
-assert.match(contents(hiddenCreditDebt), /当前欠款 \(USD\)\$7\.20000.*可用额度 \$292\.80000.*18天后出账/);
+assert.match(contents(hiddenCreditDebt), /当前欠款 \(USD\)\$7\.20.*可用额度 292\.80.*出账日 18天后出账/);
 assert.doesNotMatch(contents(hiddenCreditDebt), /-\$7|\[其他信用\]/);
 const revolvingMore = descendants(hiddenCreditDebt).find(e => e.props["aria-label"] === "更多");
 const revolvingMenu = await openActionsMenu(revolvingMore, "取消隐藏");
@@ -3039,17 +3080,17 @@ revolvingMenu.props.onKeydown({key:"Escape", preventDefault() {}, stopPropagatio
 await settle();
 assert.ok(document.activeElement === revolvingMore, "revolving More uses the actual hidden account menu");
 const hiddenStatement = () => descendants(hiddenDialog).find(e => e.props["aria-label"] === "当期账单");
-const chooseStatement = async label => {
-  descendants(hiddenStatement()).find(e => e.props["aria-label"] === label).props.onClick();
+const chooseStatement = async key => {
+  descendants(hiddenStatement()).find(e => e.props["aria-label"] === '切换账单月份').props.onClick();
   await settle();
+  await click(e => e.type === 'button' && e.props['data-bill-month'] === key);
 };
-assert.match(contents(hiddenStatement()), /2023年8月账单.*已还清/);
-assert.match(contents(hiddenStatement()), /下期未出账 \$7\.20000/);
+assert.match(contents(hiddenStatement()), /2023年09月账单.*已还清.*\$0\.00/);
 assert.equal(descendants(hiddenStatement()).find(textButton("本期还款")).props.disabled, true);
-await chooseStatement("下一期账单");
-assert.match(contents(hiddenStatement()), /2023年9月账单.*未出账/);
+await chooseStatement("2023-08");
+assert.match(contents(hiddenStatement()), /2023年08月账单.*已还清.*\$0\.00/);
 assert.equal(descendants(hiddenStatement()).find(textButton("本期还款")).props.disabled, true);
-await chooseStatement("上一期账单");
+await chooseStatement("2023-09");
 const byStatement = key => descendants(hiddenDialog).find(e => e.props["data-statement-date"] === key);
 const augustCreditFlow = byStatement("2023-08-31");
 const septemberCreditFlow = byStatement("2023-09-30");
@@ -3118,6 +3159,7 @@ for (const isPhone of [true, false]) {
   await settle();
   const top = find(e => e.props["aria-label"] === "信用账户欠款");
   assert.match(contents(top), /合成普通信用.*当前欠款 \(USD\)/);
+  assert.ok('data-v-creditdetailnav-fixture' in detailHeader().props, 'phone and wide use the same scoped header');
   const pay = descendants(top).find(textButton("还款"));
   assert.ok(pay && !pay.props.disabled);
   const balancePencil = descendants(top).find(e => e.props["aria-label"] === "调整余额");
@@ -3141,6 +3183,27 @@ for (const isPhone of [true, false]) {
   assert.match(contents(descendants(form).find(e => e.props["aria-label"] === "转入账户")), /合成普通信用/);
   await click(e => e.props.class === "entry-close");
   if (isPhone) {
+    const bill = find(e => e.props['aria-label'] === '当期账单');
+    assert.match(contents(bill), /2027年01月账单 \(剩余应还\).*\$7\.40/);
+    assert.match(contents(top), /当前欠款 \(USD\)\$11\.20/);
+    const capButton = descendants(bill).find(textButton('本期还款'));
+    assert.equal(capButton.props.disabled, false, 'issued carry remains actionable after the heading rolls');
+    capButton.props.onClick({currentTarget:capButton});
+    await settle();
+    const sheet = find(e => e.props['data-mode'] === 'transfer');
+    const inside = label => e => e.props['aria-label'] === label && descendants(sheet).includes(e);
+    assert.equal(find(inside('转入账户')).props.disabled, true);
+    const beforeCap = writes.length;
+    await click(inside('转出账户'));
+    const picker = find(e => e.type === 'dialog' && e.props['data-tool'] === 'account' && e.open);
+    await click(e => e.props.class === 'account-row' && descendants(picker).includes(e) && /测试账户.*USD/.test(contents(e)));
+    await click(e => e.props.class === 'confirm' && descendants(picker).includes(e));
+    await click(inside('8'));
+    await click(inside('完成'));
+    assert.equal(writes.length, beforeCap, 'overpaying the USD bill never sends a write');
+    assert.ok(descendants(sheet).some(e => e.props.role === 'alert' && contents(e).includes('不能超过该账单剩余应还')));
+    await click(e => e.props.class === 'entry-close' && descendants(sheet).includes(e));
+    assert.equal(document.activeElement === capButton, true);
     buttons(detailHeader())[0].props.onClick();
     await settle();
   }
@@ -3153,9 +3216,9 @@ await settle();
   await settle();
   await clickAssetTarget(find(e => e.props['aria-label'] === '未有流水的合成花呗详情'));
   const summary = find(e => e.props['aria-label'] === '信用账户欠款');
-  assert.match(contents(summary), /当前欠款 \(CNY\).*¥0\.00000.*今日出账/);
+  assert.match(contents(summary), /当前欠款 \(CNY\).*¥0\.00.*出账日 今日出账/);
   const emptyBill = find(e => e.props['aria-label'] === '当期账单');
-  assert.match(contents(emptyBill), /2024年12月账单.*已还清.*下期未出账 ¥0\.00000/);
+  assert.match(contents(emptyBill), /2024年12月账单.*已还清.*¥0\.00/);
   assert.ok(descendants(emptyBill).find(textButton('本期还款')).props.disabled);
   assert.ok(application.all().some(e => e.props.role === 'status' && contents(e) === '暂无交易'));
   buttons(detailHeader())[0].props.onClick();
@@ -3165,6 +3228,34 @@ await settle();
 }
 assert.equal(writes.length, writesBeforeDetail + 1);
 console.log("Revolving credit: original-currency debt, cross-month postings, statement navigation, hidden/mobile/wide repayment and preference gates passed.");
+{
+  // Both non-legacy and old API shapes reach the real summary from the same detail.
+  const day = '2026-12-22';
+  const configured = [
+    [{statementDay:28, repaymentDay:15}, '出账日 6天后出账', '2026年12月', 120000, 'CNY'],
+    [{statementDay:28, repaymentDay:15}, '出账日 6天后出账', '2026年12月', 0, 'CNY'],
+    [{statementDay:2, repaymentMode:'afterStatement', repaymentOffsetDays:20}, '还款日 今日还款', '2026年12月', 8500, 'CNY'],
+    [{statementDay:20, repaymentDay:14}, '还款日 23天后还款', '2026年12月', 300, 'CNY'],
+    [{statementDay:20, repaymentDay:14}, '还款日 23天后还款', '2026年12月', 0, 'USD'],
+    [{statementDay:12, repaymentDay:21}, '出账日 21天后出账', '2027年01月', 125000, 'CNY'],
+    [{statementDay:10, repaymentMode:'afterStatement', repaymentOffsetDays:5}, '出账日 19天后出账', '2027年01月', 50, 'CNY'],
+  ];
+  for (const [schedule, hint, label, balance, currency] of configured) {
+    const old = {statementDate:'2026-07-10', repaymentDate:'2026-07-19', start:'2026-06-11', end:'2026-07-10', total:900, remaining:250, hasCharges:true};
+    const future = {...old, statementDate:'2027-03-10', start:'2027-02-11', end:'2027-03-10', remaining:5555555};
+    const render = mount(mod.exports.AccountDetail, {account:{...account, ...fixtureRevolving, id:86901, name:'合成旧接口贷记卡0042',
+      currency, accountDisplay:schedule}, flows:{}, display:() => '', credit:{debt:balance, available:100000, statementAsOf:day,
+      statements:{[future.statementDate]:future, ...(balance ? {[old.statementDate]:old} : {})}}, showSigns:true, mobile:true, repay:true});
+    try {
+      const card = render.all().find(e => e.props['aria-label'] === '信用账户欠款');
+      const bill = render.all().find(e => e.props['aria-label'] === '当期账单');
+      assert.ok(contents(card).includes(hint));
+      assert.ok(contents(bill).includes(`${label}账单`));
+      assert.doesNotMatch(contents(bill), /55,555\.55|2027年03月/);
+      assert.ok(render.all().some(e => e.props.role === 'status' && contents(e) === '暂无交易'));
+    } finally { render.unmount(); }
+  }
+}
 const beforeLoans = writes.length;
 s.settings.assetBooks[8].hiddenBills = true;
 await settle();

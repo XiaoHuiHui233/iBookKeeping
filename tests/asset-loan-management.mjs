@@ -688,7 +688,7 @@ test('verified historical loan receipts and plan share the phone, hidden and wid
   const openDetail = async name => {
     await click(`${name}详情`);
     assert.ok(detail());
-    assert.match(text(detail()), /已还清.*剩余未还.*贷款总额（本息）/);
+    assert.match(text(detail()), /已还清.*剩余未还.*贷款总额/);
     assert.match(text(detail()), /流入: ¥106(?:\.00)?/);
     assert.match(text(detail()), /流入: ¥71(?:\.00)?/);
     assert.match(text(detail()), /余额：¥0(?:\.00)?/);
@@ -764,7 +764,8 @@ test('verified historical loan receipts and plan share the phone, hidden and wid
     await openDetail('固定贷款样本');
     await checkPlan();
     await click('未绑定贷款样本详情');
-    assert.match(text(detail()), /未核对本息/);
+    assert.match(text(detail()), /剩余未还 —.*贷款总额 —/);
+    assert.ok(flatten(detail()).some(node => node.props.title === '未核对本息'));
     assert.deepEqual(v.writes,[]);
   } finally { v.app.unmount(); phone.value = true; }
 });
@@ -781,24 +782,41 @@ test('shortened loan detail presents the next unconfirmed payment, not the balan
     event(242,'2025-04-06','repayment',[[232,-3000],[231,3000]]),
     event(243,'2025-04-06','expense',[[232,-200]],{expense:200})];
   const plan = {version:2,book:7,account:231,currency:'CNY',principal:7000,totalPeriods:3,paidPeriods:1,settledOn:null,
-    stage:{stageKey,firstRepaymentDate:'2025-04-06',rate:'2.65',method:'等额本息'},nextPeriod:2,
+    stage:{stageKey,firstRepaymentDate:'2025-04-18',rate:'2.65',method:'等额本息'},nextPeriod:2,
     installments:[{period:1,date:'2025-04-06',status:'paid',principal:3000,interest:200,rate:'2.65'},
-      {period:2,date:'2025-05-06',status:'remaining',principal:1900,interest:500,rate:'2.65'},
-      {period:3,date:'2025-06-06',status:'remaining',principal:2100,interest:300,rate:'2.65'}],
+      {period:2,date:'2026-12-18',status:'remaining',principal:1900,interest:500,rate:'2.65'},
+      {period:3,date:'2027-01-18',status:'remaining',principal:2100,interest:300,rate:'2.65'}],
     payments:[{principalEvent:242,interestEvent:243,date:'2025-04-06',principal:3000,interest:200,
       balanceBefore:7000,balanceAfter:4000,remainingInterestAfter:800}],adjustments:[],
     totals:{total:8000,paidPrincipal:3000,paidInterest:200,paidComplete:true,remainingPrincipal:4000,remainingInterest:800}};
-  const v = await mountHiddenAssets([account,wallet],{events,plans:[plan],timePreferences:{monthStart:10}});
+  const RealDate = globalThis.Date;
+  globalThis.Date = class extends RealDate {
+    constructor(...args) { super(...(args.length ? args : ['2026-12-22T04:00:00Z'])); }
+    static now() { return RealDate.parse('2026-12-22T04:00:00Z'); }
+  };
+  const v = await mountHiddenAssets([account,wallet],{events,plans:[plan],timePreferences:{monthStart:10}})
+    .catch(error => { globalThis.Date = RealDate; throw error; });
   const surface = key => v.all().find(el => String(el.props.class).split(' ').includes(key));
   const detail = () => surface('loan-account-detail'), sheet = () => surface('loan-plan-page');
   const click = async (name,scope) => { const button = v.click(name,scope && flatten(scope)); await v.settle(); return button; };
   try {
     await click('缩期样本详情');
-    assert.match(text(detail()), /第 2 期应还（CNY）¥24(?:\.00)?剩余未还本息 ¥48(?:\.00)?/);
-    assert.match(text(detail()), /还款日 2025-05-06.*未确认还款/);
-    assert.match(text(detail()), /贷款总额（本息） ¥80(?:\.00)?.*已还 1 \/ 3 期/);
+    const main = surface('loan-detail-summary');
+    assert.match(text(main), /第 2 期应还¥24\.00.*剩余未还 48\.00.*还款日 27天后还款/);
+    assert.match(text(main), /贷款总额 ¥80\.00.*期数：1\/3/);
+    assert.doesNotMatch(text(main), /已到期|2026-12-18|年利率|首次还款|本期还款/);
+    assert.equal(surface('credit-detail-nav')?.tag, 'header');
+    assert.ok(!surface('revolving-statement'));
     assert.ok(v.find('button','更多',flatten(detail())));
     assert.equal(v.find('button','记一笔',flatten(detail())).props.disabled,false);
+    const more = await click('更多',main);
+    const menu = surface('anchored-action-menu');
+    await click('还款',menu);
+    const entry = v.all().find(n => n.props['data-mode'] === 'transfer');
+    assert.match(text(v.find('button','转入账户',flatten(entry))), /缩期样本/);
+    await click('返回',entry);
+    assert.equal(document.activeElement === more, true);
+    assert.deepEqual(v.writes, []);
     const months = flatten(detail()).filter(n => n.tag === 'details' && n.props['data-loan']);
     assert.deepEqual(months.map(n => n.props.open), [true, false]);
     assert.match(text(months[0].children[0]), /2025年04月04月01日 - 04月30日.*流出: ¥0.*流入: ¥32/);
@@ -812,7 +830,7 @@ test('shortened loan detail presents the next unconfirmed payment, not the balan
     await click('按利息',sheet());
     assert.equal(v.find('progress','利息还款进度',flatten(sheet())).props.value,20);
     assert.deepEqual(flatten(sheet()).filter(n=>n.props['data-status']).map(n=>n.props['data-status']),['paid','remaining','remaining']);
-    assert.match(text(sheet()), /第 2 期.*待还（计划）.*2025-05-06.*本金.*利息.*年利率 2\.65%.*¥24/);
+    assert.match(text(sheet()), /第 2 期.*待还（计划）.*2026-12-18.*本金.*利息.*年利率 2\.65%.*¥24/);
     await click('编辑贷款设置',sheet());
     assert.match(text(v.find('button','贷款金额')), /贷款金额70(?:\.00)?/);
     const rate = v.find('input','年利率');
@@ -821,7 +839,7 @@ test('shortened loan detail presents the next unconfirmed payment, not the balan
     assert.equal(v.find('input','总期数').props.value,3);
     assert.equal(v.find('input','已还期数').props.value,1);
     assert.ok('readonly' in v.find('input','已还期数').props);
-    assert.equal(v.find('input','首次还款日').value,'2025-04-06');
+    assert.equal(v.find('input','首次还款日').value,'2025-04-18');
     assert.match(text(v.find('div','账户币种')), /\(CNY\).*已锁定/);
     assert.ok(v.find('input','提醒时间'));
     v.handleWrite = ({action,data}) => {
@@ -829,7 +847,7 @@ test('shortened loan detail presents the next unconfirmed payment, not the balan
       assert.equal(data.balanceAdjustment,undefined);
       assert.equal(data.accountDisplay.loanPaidPeriods,15); // original unrelated schedule untouched
       assert.deepEqual(data.accountDisplay.loanStageTerms,{stageKey, loanPrincipal:'70.00',loanRate:'2.55',
-        repaymentMethod:'等额本息',loanTotalPeriods:3,firstRepaymentDate:'2025-04-06'});
+        repaymentMethod:'等额本息',loanTotalPeriods:3,firstRepaymentDate:'2025-04-18'});
       account.accountDisplay = data.accountDisplay;
       return {ok:true,json:async()=>({id:231})};
     };
@@ -843,10 +861,10 @@ test('shortened loan detail presents the next unconfirmed payment, not the balan
     await click('返回',sheet());
     s.historicalLoanPlans[0].installments.splice(1,1); // exact next period not verified
     await v.settle();
-    assert.match(text(detail()), /第 2 期应还（CNY）—/);
-    assert.doesNotMatch(text(detail()), /第 3 期应还|2025-06-06/);
+    assert.match(text(detail()), /第 2 期应还—/);
+    assert.doesNotMatch(text(detail()), /第 3 期应还|2027-01-18/);
     assert.equal(v.writes.length,1);
-  } finally { v.app.unmount(); phone.value = true; }
+  } finally { v.app.unmount(); phone.value = true; globalThis.Date = RealDate; }
 });
 
 function swipeAssetRow(row) {

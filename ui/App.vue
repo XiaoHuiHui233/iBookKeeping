@@ -53,6 +53,7 @@ import LoanManagement from "./LoanManagement.vue";
 import AssetAccountDetail from "./AssetAccountDetail.vue";
 import AssetCreditGroupDetail from "./AssetCreditGroupDetail.vue";
 import type { CreditGroupEntry, CreditGroupPosting, CreditGroupProjection, CreditGroupSurface } from "./creditGroupDetail";
+import { detailMoney, type BillRepayment } from "./creditDetailSummary";
 import { isTopUpAccount } from "./topUpAccount";
 import AssetHeadline from "./AssetHeadline.vue";
 import AssetAccountActions from "./AssetAccountActions.vue";
@@ -837,14 +838,15 @@ const hiddenFlows = computed(() => hiddenAccount.value ? accountFlows(hiddenAcco
 const hiddenCanEnter = computed(() => canPostToAccount(book.value, hiddenAccount.value || undefined));
 const selectedCanEnter = computed(() => canPostToAccount(book.value, selectedAccount.value));
 const selectedTopUp = computed(() => isTopUpAccount(selectedAccount.value));
-const wideTopUpActions = (account: Row | undefined) => route.value === "assets" && !assetPanel.value && isTopUpAccount(account);
-const selectedAssetActions = computed(() => phoneAssetDetail.value || wideTopUpActions(selectedAccount.value));
+const wideDetailActions = (account: Row | undefined) => route.value === "assets" && !assetPanel.value && !!account &&
+  (isTopUpAccount(account) || ["revolving", "loan"].includes(accountCreditProfile(account) ?? ""));
+const selectedAssetActions = computed(() => phoneAssetDetail.value || wideDetailActions(selectedAccount.value));
 function canRepayAsset(account: Row) {
   const loan = assetLoanView(account);
   if (loan && (loan.settled || loan.remainingPrincipal === 0)) return false;
   // Preserve the legacy direct entrance for existing non-revolving 信贷 rows.
   return prefs.value.enabled && prefs.value.repayment && canPostToAccount(book.value, account) &&
-    (accountCreditProfile(account) === "revolving" || account.kind === "信贷");
+    (accountCreditProfile(account) === "revolving" || !!loan || account.kind === "信贷");
 }
 type AssetAccountOperation = "hide" | "unhide" | "archive" | "delete";
 type HiddenQuickOperation = "edit" | "unhide" | "delete";
@@ -1021,7 +1023,7 @@ async function changeAssetAccount(operation: AssetAccountOperation) {
       (operation === "delete" && inHidden !== (account.visible === false))) return;
   const current = () => hiddenScope.value === scope && (inHidden
     ? hiddenAssetsOpen.value && hiddenAssetsOwner === scope && (quick ? hiddenQuick.value === quick : hiddenAssetId.value === account.id)
-    : !hiddenAssetsOpen.value && (phoneAssetHome.value || wideTopUpActions(account)) && accountId.value === account.id);
+    : !hiddenAssetsOpen.value && (phoneAssetHome.value || wideDetailActions(account)) && accountId.value === account.id);
   if (!current()) return;
   if (assetOperationKey?.operation !== operation) assetOperationKey = {operation, key: randomUUID()};
   assetActionBusy.value = true;
@@ -1056,13 +1058,25 @@ function editAssetAction() {
   open("editAccount", {...account, book: book.value});
 }
 const accountActionEvents = {change: showAssetAction, confirm: changeAssetAccount, edit: editAssetAction};
+function loanMenuEntry(action: "repayment" | "adjust") {
+  const account = actionAccount.value;
+  if (!account || !assetLoanView(account) || assetAction.value !== "menu" || assetActionBusy.value) return;
+  const inHidden = hiddenAssetsOpen.value;
+  const trigger = inHidden ? hiddenAssetsMore.value : phoneAssetMore.value;
+  assetActionPanel.value?.closeMenu();
+  resetAssetAction();
+  if (trigger?.isConnected) trigger.focus({preventScroll:true});
+  if (action === "adjust") openBalanceAdjustment(inHidden ? "hidden" : "visible", account, trigger ?? null);
+  else if (inHidden) openHiddenEditor("repayment", trigger);
+  else openSelectedAssetEntry("repayment");
+}
 type AssetEntryKind = "entry" | "repayment" | "topUp";
-function assetEntrySeed(account: Row, kind: AssetEntryKind) {
+function assetEntrySeed(account: Row, kind: AssetEntryKind, cap?: BillRepayment) {
   return {book: book.value, currency: account.currency, scopedAssetEntry: true,
-    ...(kind === "repayment" ? {repayTo: account.id} : kind === "topUp" ? {to: account.id, operation: "transfer"}
+    ...(kind === "repayment" ? {repayTo: account.id, ...(cap ? {billRepayment:cap, date:today()} : {})} : kind === "topUp" ? {to: account.id, operation: "transfer"}
       : {account: account.id, operation: "expense"})};
 }
-function openHiddenEditor(kind: "editAccount" | AssetEntryKind, trigger?: EventTarget | null) {
+function openHiddenEditor(kind: "editAccount" | AssetEntryKind, trigger?: EventTarget | null, cap?: BillRepayment) {
   const account = kind === "editAccount" ? actionAccount.value : hiddenAccount.value;
   const dialog = hiddenAssetsDialog.value;
   if (!account || !dialog?.open || hiddenEditor.value || editor.value || detail.value || balanceAdjustment.value || assetActionBusy.value ||
@@ -1070,7 +1084,7 @@ function openHiddenEditor(kind: "editAccount" | AssetEntryKind, trigger?: EventT
       (kind !== "editAccount" && !hiddenCanEnter.value) || (kind === "topUp" && !isTopUpAccount(account)) ||
       (kind === "repayment" && !canRepayAsset(account))) return;
   resetAssetAction();
-  const data = kind === "editAccount" ? {...account, book:book.value} : assetEntrySeed(account, kind);
+  const data = kind === "editAccount" ? {...account, book:book.value} : assetEntrySeed(account, kind, cap);
   suspendHiddenAssets(dialog, editorGeneration.value + 1, kind === "editAccount"
     ? hiddenQuick.value?.trigger ?? hiddenAssetsMore.value : (trigger as HTMLElement | null) ?? undefined);
   open(kind === "editAccount" ? kind : "entry", data);
@@ -1228,12 +1242,12 @@ function backFromPhoneAssetDetail() {
 watch([selectedAssetActions, accountId, hiddenScope], () => {
   if (!hiddenAssetsOpen.value) resetAssetAction();
 });
-function openSelectedAssetEntry(kind: AssetEntryKind) {
+function openSelectedAssetEntry(kind: AssetEntryKind, cap?: BillRepayment) {
   const account = selectedAccount.value;
   if (route.value !== "assets" || !account || !selectedCanEnter.value || assetAction.value || assetActionBusy.value ||
       hiddenAssetsOpen.value || editor.value || detail.value || balanceAdjustment.value ||
       (kind === "topUp" && !selectedTopUp.value) || (kind === "repayment" && !canRepayAsset(account))) return;
-  open("entry", assetEntrySeed(account, kind));
+  open("entry", assetEntrySeed(account, kind, cap));
 }
 type PhoneAssetOverlay = "menu" | "groups" | "archive";
 type ArchiveAccountAction = "menu" | "edit" | "restore" | "delete";
@@ -1669,7 +1683,7 @@ const creditGroupPostings = computed<CreditGroupPosting[]>(() => {
 });
 const creditGroupDebt = computed(() => {
   const amount = cnyAssetBalance(creditGroupMembers.value ?? []);
-  return typeof amount === "bigint" ? formatCnyMoney(amount < 0n ? -amount : 0n) : amount;
+  return typeof amount === "bigint" ? detailMoney(amount < 0n ? -amount : 0n, "CNY") : amount;
 });
 const creditGroupNames = computed(() => new Map(accounts.value.map(a => [a.id, a.name])));
 async function showCreditGroup(restore = false) {
@@ -3217,14 +3231,15 @@ window.addEventListener("keydown", (e) => {
             :transaction-error="accountTransactionError" :lookup-transaction="accountTransactionEvent" @transaction="(id, trigger) => openAccountTransaction(id, trigger, selectedAccount?.id)"
             @back="backFromPhoneAssetDetail" @entry="openSelectedAssetEntry('entry')" @top-up="openSelectedAssetEntry('topUp')"
             @plan-edit="openLoanPlanSettings(selectedAccount, $event)" :repay="canRepayAsset(selectedAccount)"
-            @repayment="openSelectedAssetEntry('repayment')" @adjust="openBalanceAdjustment('visible', selectedAccount, $event)">
+            @repayment="(trigger, cap) => openSelectedAssetEntry('repayment', cap)" @adjust="openBalanceAdjustment('visible', selectedAccount, $event)">
             <template #more>
               <button ref="phoneAssetMore" type="button" class="account-detail-more" aria-label="更多" aria-haspopup="dialog" :aria-expanded="assetAction === 'menu'"
                 :disabled="assetActionBusy || !actionAccount" @click="showAssetAction(assetAction ? '' : 'menu')">更多</button>
             </template>
             <template #actions>
               <AssetAccountActions v-if="actionAccount && assetAction" ref="assetActionPanel" :account="actionAccount"
-                :anchor="phoneAssetMore" :mode="assetAction" :busy="assetActionBusy" :error="assetActionError" v-on="accountActionEvents" />
+                :anchor="phoneAssetMore" :mode="assetAction" :busy="assetActionBusy" :error="assetActionError"
+                :loan="!!assetLoanView(actionAccount)" :repay="canRepayAsset(actionAccount)" v-on="accountActionEvents" @loan-entry="loanMenuEntry" />
             </template>
           </AssetAccountDetail>
           </template>
@@ -3294,7 +3309,7 @@ window.addEventListener("keydown", (e) => {
                 mobile daily loan-settings title-id="hidden-assets-title" :show-signs="personal.showSigns" :masked="hidden"
                 :can-enter="hiddenCanEnter" :blocked="assetActionBusy || !!assetAction || !!hiddenEditor"
                 :transaction-error="accountTransactionError" :lookup-transaction="accountTransactionEvent" @transaction="(id, trigger) => openAccountTransaction(id, trigger, hiddenAccount?.id, 'hidden')"
-                @back="dismissHiddenAssets" @entry="openHiddenEditor('entry', $event)" @repayment="openHiddenEditor('repayment', $event)" @top-up="openHiddenEditor('topUp', $event)"
+                @back="dismissHiddenAssets" @entry="openHiddenEditor('entry', $event)" @repayment="(trigger, cap) => openHiddenEditor('repayment', trigger, cap)" @top-up="openHiddenEditor('topUp', $event)"
                 @plan-edit="openLoanPlanSettings(hiddenAccount, $event, true)"
                 @adjust="openBalanceAdjustment('hidden', hiddenAccount, $event)">
                 <template #more>
@@ -3303,7 +3318,8 @@ window.addEventListener("keydown", (e) => {
                 </template>
                 <template #actions>
                   <AssetAccountActions v-if="actionAccount && assetAction" ref="assetActionPanel" :account="actionAccount"
-                    :anchor="hiddenAssetsMore" :mode="assetAction" :busy="assetActionBusy" :error="assetActionError" v-on="accountActionEvents" />
+                    :anchor="hiddenAssetsMore" :mode="assetAction" :busy="assetActionBusy" :error="assetActionError"
+                    :loan="!!assetLoanView(actionAccount)" :repay="canRepayAsset(actionAccount)" v-on="accountActionEvents" @loan-entry="loanMenuEntry" />
                 </template>
               </AssetAccountDetail>
             </template>
@@ -3534,7 +3550,7 @@ window.addEventListener("keydown", (e) => {
     <AssetCreditGroupDetail ref="creditGroupDetail" :members="creditGroupMembers" :as-of="assetDisplayDay"
       :masked="hidden" :archived="activeAssetCreditGroup?.surface === 'archive'"
       :rows="creditGroupPostings" :projection="groupProjection" :load-failed="groupProjectionFailed"
-      :debt="creditGroupDebt" :quota="creditGroup.quota" :fallback-hint="creditGroup.schedule?.hint"
+      :debt="creditGroupDebt" :quota="creditGroup.quota" :fallback-schedule="creditGroup.schedule?.fields"
       :choices="creditGroupChoices" :account-name="id => creditGroupNames.get(id)" :native-money="creditAssetMoney" :cny-money="formatCnyMoney"
       :transaction-error="accountTransactionError" @back="closeAssetCreditGroup" @transaction="openCreditGroupTransaction"
       @entry="openCreditGroupEntry" @adjust="adjustCreditGroupMember" @manage-archive="manageArchivedGroupMember" @edit="openCreditGroupEditor" />
@@ -3562,8 +3578,11 @@ window.addEventListener("keydown", (e) => {
 .bill-detail-tags :deep(.transaction-tags) { justify-content: end; margin-top: 0; text-align: start; }
 .asset-account-group .asset-row-balance { min-width: 0; overflow-wrap: anywhere; text-align: end; font-variant-numeric: tabular-nums; }
 .delete-dialog { inset:0; margin:auto; width:min(80vw,310px); padding:22px 18px 16px; color:white; background:#292929; border:0; border-radius:20px; text-align:center }
-.credit-group-dialog { width:min(100%, 44rem); max-height: min(90dvh, 52rem); padding: 12px 18px max(16px, env(safe-area-inset-bottom));
-  border:0; border-radius:20px; color:var(--text); background:var(--bg); overscroll-behavior:contain; }
+.credit-group-dialog { width:min(100%, 44rem); max-height: min(90dvh, 52rem); padding: 0 max(18px, env(safe-area-inset-right)) max(24px, env(safe-area-inset-bottom)) max(18px, env(safe-area-inset-left));
+  border:0; border-radius:20px; color:var(--text); background:light-dark(var(--bg), #111); overscroll-behavior:contain; }
+@media (max-width:600px) {
+  .credit-group-dialog { position: fixed; inset: 0; margin: 0; width: 100%; height: 100%; max-width: none; max-height: none; border-radius: 0; }
+}
 .credit-group-dialog::backdrop { background:rgb(0 0 0 / 42%); }
 .visible-asset-dialog { color: var(--text); background: var(--card); }
 .visible-asset-buttons { display: flex; justify-content: center; flex-wrap: wrap; gap: 8px; margin-top: 10px; }

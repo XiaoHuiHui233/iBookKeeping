@@ -1,17 +1,18 @@
 <script setup lang="ts">
 import { computed, nextTick, ref } from "vue";
-import Icon from "./Icon.vue";
+import CreditDetailNav from "./CreditDetailNav.vue";
+import { detailMoney } from "./creditDetailSummary";
 import RevolvingCreditCards from "./RevolvingCreditCards.vue";
 import RevolvingCreditActivity from "./RevolvingCreditActivity.vue";
 import { assetGroupQuotaAmounts } from "./assetPreferences";
 import { creditBalance, creditRoute, creditTime, creditTone, type CreditActivityRow, type CreditGroupPosting, type CreditGroupProjection } from "./creditGroupDetail";
-import { creditPostingBadge, creditRowDecorations, type CreditMinor } from "./revolvingCredit";
+import { creditPostingBadge, creditRowDecorations, positive, type CreditMinor } from "./revolvingCredit";
 import { unassignedTransferRoute } from "./transferProjection";
 import { timePrefs, type Row } from "./store";
 
 type Action = "entry" | "repayment" | "archive" | "adjust";
 const props = defineProps<{
-  members: Row[]; asOf: string; debt: string; quota?: Row; fallbackHint?: string;
+  members: Row[]; asOf: string; debt: string; quota?: Row; fallbackSchedule?: Row;
   projection?: CreditGroupProjection; loadFailed: boolean; rows: CreditGroupPosting[];
   masked: boolean; archived: boolean; transactionError?: string;
   choices: Record<Action, string[]>;
@@ -26,13 +27,13 @@ const emit = defineEmits<{
   adjust: [currency: string, button?: HTMLButtonElement];
   manageArchive: [currency: string, button?: HTMLButtonElement];
 }>();
-const backButton = ref<HTMLButtonElement>();
+const nav = ref<InstanceType<typeof CreditDetailNav>>();
 const chooserTitle = ref<HTMLElement>();
 const action = ref<Action>();
 const more = ref<HTMLButtonElement>();
 const moreOpen = ref(false);
 let actionTrigger: HTMLButtonElement | undefined;
-function focusBack() { backButton.value?.focus({preventScroll:true}); }
+function focusBack() { nav.value?.focusBack(); }
 function choose(next: Action, trigger: HTMLButtonElement) {
   if (!props.choices[next].length) return;
   action.value = next;
@@ -42,10 +43,12 @@ function choose(next: Action, trigger: HTMLButtonElement) {
 }
 function adjust(event: MouseEvent) { choose("adjust", event.currentTarget as HTMLButtonElement); }
 function repay(event: MouseEvent) { choose("repayment", event.currentTarget as HTMLButtonElement); }
+
 function closeChoice(restore = true) {
   const target = actionTrigger;
   action.value = undefined;
   actionTrigger = undefined;
+
   if (restore) void nextTick(() => target?.focus({preventScroll:true}));
 }
 function confirmChoice(code: string) {
@@ -67,6 +70,13 @@ function editAccount() {
 }
 defineExpose({focusBack, back, editAccount});
 const availability = computed(() => assetGroupQuotaAmounts(props.quota, props.asOf, props.cnyMoney));
+const summaryAvailable = computed(() => props.masked ? '••••' : detailMoney(props.quota?.availableCny, 'CNY',
+  props.projection?.pendingInstallments?.total === null || positive(props.projection?.pendingInstallments?.total), availability.value.availableText));
+const summaryDebt = computed(() => {
+  if (props.masked) return '••••';
+  if (props.projection?.debt === undefined) return props.loadFailed ? '—' : props.debt;
+  return detailMoney(props.projection.debt, 'CNY', true, '缺少汇率');
+});
 const decorations = computed(() => creditRowDecorations(props.projection, new Set(props.rows.map(row => row.event.id))));
 function cny(cents: CreditMinor | bigint | undefined) {
   if (props.masked) return "••••";
@@ -117,12 +127,8 @@ const titles: Record<Action, string> = {entry:"选择金额币种", repayment:"�
 
 <template>
   <article class="credit-group-detail mobile-account-detail">
-    <header class="account-detail-header">
-      <button type="button" ref="backButton" aria-label="返回" @click="back"><Icon name="back" :size="23" /></button>
-      <h1>账户详情</h1>
-      <button type="button" :aria-label="archived ? '归档账户不可记账' : '记一笔'" :disabled="archived || !choices.entry.length"
-        @click="choose('entry', $event.currentTarget as HTMLButtonElement)"><Icon name="plus" :size="23" /></button>
-    </header>
+    <CreditDetailNav ref="nav" :archived="archived" :entry-disabled="archived || !choices.entry.length" @back="back"
+      @entry="choose('entry', $event.currentTarget as HTMLButtonElement)" />
     <section v-if="action" class="credit-group-entry" aria-label="选择金额币种">
       <h2 ref="chooserTitle" tabindex="-1">{{ titles[action] }}</h2>
       <p v-if="action === 'repayment'">请选择这笔还款在信用账户上的实际入账币种。</p>
@@ -131,8 +137,8 @@ const titles: Record<Action, string> = {entry:"选择金额币种", repayment:"�
       <button type="button" @click="closeChoice()">取消</button>
     </section>
     <RevolvingCreditCards :account="{ ...members[0], name: projection?.configuration?.name ?? quota?.name ?? members[0].name }" :members="members" :view="projection" :as-of="asOf" currency="CNY"
-      :debt="projection?.debt === undefined ? (loadFailed ? cny(undefined) : debt) : cny(projection.debt)" :available="masked ? '••••' : availability.availableText"
-      :available-title="availability.availableTitle" :hint="fallbackHint" :money="cny" :repay="!!choices.repayment.length"
+      :debt="summaryDebt" :available="summaryAvailable" :schedule="projection?.schedule ?? fallbackSchedule ?? {}"
+      :available-title="availability.availableTitle" :repay="!!choices.repayment.length"
       :blocked="archived" :adjust-blocked="!choices.adjust.length" :archived="archived" :masked="masked" @adjust="adjust" @repayment="repay">
       <template #more>
         <slot name="more">
@@ -155,10 +161,7 @@ const titles: Record<Action, string> = {entry:"选择金额币种", repayment:"�
 </template>
 
 <style scoped>
-.credit-group-detail { --detail-quiet: var(--muted); --detail-line: var(--line); }
-.account-detail-header { position:sticky; top:0; z-index:3; display:grid; grid-template-columns:44px minmax(0, 1fr) 44px; gap:10px; align-items:center; margin-bottom:12px; padding:6px 0 10px; background:var(--detail-bg, var(--bg)); }
-.account-detail-header h1 { margin:0; text-align:center; font-size:17px; font-weight:650; }
-.account-detail-header button { display:grid; place-items:center; width:44px; height:44px; min-height:44px; padding:0; border:1px solid var(--line); border-radius:50%; }
+.credit-group-detail { --detail-bg: light-dark(var(--bg), #111); --detail-card: light-dark(var(--card), #1c1c1e); --detail-quiet: var(--muted); --detail-line: var(--line); }
 .credit-group-entry { display:flex; flex-wrap:wrap; gap:6px; align-items:center; margin:10px 0; padding:14px; border-radius:17px; background:var(--card); }
 .credit-group-entry h2, .credit-group-entry p { flex-basis:100%; margin:0; }
 .credit-group-entry button { min-height:34px; padding-inline:10px; }

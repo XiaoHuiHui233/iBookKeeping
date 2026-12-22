@@ -1,6 +1,6 @@
 """Synthetic native API/replay for billing-period and repayment projections."""
 import json
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 import sys
 from unittest import TestCase, main
@@ -64,6 +64,27 @@ class BillingPeriods(TestCase):
         response = api(request, "credit")
         self.assertEqual(response.status_code, 200)
         return json.loads(response.content)
+
+    def test_statement_repayment_rechecks_original_currency_under_the_write_lock(self):
+        card, _ = self.accounts(statementDay=12, repaymentDay=21)
+        payer = self.write('account', date='2023-07-30', kind='钱包', name='Synthetic CNY wallet', currency='CNY')['id']
+        self.write('expense', account=card, date='2026-12-12', amount='7.40')
+        self.write('expense', account=card, date='2026-12-22', amount='3.80')
+        args = dict(account=payer, to=card, date='2026-12-22', amount='50.00',
+                    assetBillRepayment=dict(month='2027-01', current=True))
+        before = snapshot(self.user)
+        with patch('ledger.service.timezone.now', return_value=datetime(2026, 12, 22, 4, tzinfo=timezone.utc)):
+            with self.assertRaisesRegex(ValueError, '还款不能超过该账单剩余应还'):
+                self.write('transfer', **args, received='7.41')
+            self.assertEqual(snapshot(self.user), before)
+            self.write('transfer', **args, received='7.40')
+            with self.assertRaisesRegex(ValueError, '还款不能超过该账单剩余应还'):
+                self.write('transfer', **args, received='0.01')
+        last = snapshot(self.user)['events'][-1]
+        self.assertEqual(last['postings'], [[payer, -5000], [card, 740]])
+        target = get_user_model().objects.create(username='synthetic-statement-payment-restore')
+        restore(target, json.loads(json.dumps(backup(self.user))))
+        self.assertEqual(snapshot(target), snapshot(self.user))
 
     def test_native_account_configurations_round_trip_without_changing_postings(self):
         configurations = [

@@ -7286,6 +7286,9 @@
 !/ui/AppearanceSettings.vue
 !/ui/ArchivedAccounts.vue
 !/ui/AssetCreditGroupDetail.vue
+!/ui/CreditDetailIdentity.vue
+!/ui/CreditDetailNav.vue
+!/ui/creditDetailSummary.ts
 !/ui/AssetAccountActions.vue
 !/ui/AssetAccountDetail.vue
 !/ui/AssetGestureRow.vue
@@ -7473,6 +7476,6 @@
 !/tests/test_transfer_endpoints.py
 !/dist/assets/BillMap-B_2XlUEk.css
 !/ui/transferProjection.ts
-!/dist/assets/BillMap-CtmmWCog.js
-!/dist/assets/index-C0lqHpK_.css
-!/dist/assets/index-PWX5oRDg.js
+!/dist/assets/BillMap-Dvuq_m0j.js
+!/dist/assets/index-C_otuUIH.css
+!/dist/assets/index-VBHGNjaq.js

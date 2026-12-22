@@ -3,6 +3,8 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, useId, watch } fro
 import AssetHeadline from "./AssetHeadline.vue";
 import AccountBadge from "./AccountBadge.vue";
 import AccountPostingRow from "./AccountPostingRow.vue";
+import CreditDetailNav from "./CreditDetailNav.vue";
+import { detailMoney, type BillRepayment } from "./creditDetailSummary";
 import CreditScheduleDetails from "./CreditScheduleDetails.vue";
 import RevolvingCreditCards from "./RevolvingCreditCards.vue";
 import RevolvingCreditActivity from "./RevolvingCreditActivity.vue";
@@ -11,7 +13,6 @@ import LoanPlanView from "./LoanPlanView.vue";
 import Icon from "./Icon.vue";
 import { accountCreditProfile, assetLoanView } from "./assetPreferences";
 import { creditPostingBadge, creditRowDecorations, type CreditMinor, type RevolvingCredit } from "./revolvingCredit";
-import { nextCreditDates } from "./creditSchedule";
 import { creditBalance, creditRoute, creditTime, creditTone, type CreditActivityRow } from "./creditGroupDetail";
 import { describe } from "./currencyCatalog";
 import { bounds } from "./ledgerRange";
@@ -42,12 +43,13 @@ const props = defineProps<{
   lookupTransaction?: (id: number, accountId: number) => Row | undefined;
 }>();
 const emit = defineEmits<{
-  edit: []; adjust: [trigger: EventTarget | null]; repayment: [trigger: EventTarget | null];
+  edit: []; adjust: [trigger: EventTarget | null]; repayment: [trigger: EventTarget | null, cap?: BillRepayment];
   topUp: [trigger: EventTarget | null];
   back: []; entry: [trigger: EventTarget | null]; transaction: [id: number, trigger: HTMLButtonElement];
   planEdit: [trigger: HTMLButtonElement];
 }>();
 const summary = ref<HTMLElement>();
+const creditNav = ref<InstanceType<typeof CreditDetailNav>>();
 const revolving = computed(() => accountCreditProfile(props.account) === "revolving");
 const loan = computed(() => assetLoanView(props.account));
 const loanDetail = ref<InstanceType<typeof LoanAccountDetail>>();
@@ -94,6 +96,7 @@ watch(planKey, () => { if (planOpen.value) void showPlan(false); });
 function focusTitle() {
   if (planOpen.value) loanPlan.value?.focusTitle();
   else if (loan.value) loanDetail.value?.focusTitle();
+  else if (revolving.value) creditNav.value?.focusTitle();
   else summary.value?.focus({preventScroll:true});
 }
 defineExpose({ focusTitle, closePlan });
@@ -101,7 +104,7 @@ function viewTransaction(id: number, trigger: HTMLButtonElement) {
   emit("transaction", id, trigger);
 }
 const topUp = computed(() => isTopUpAccount(props.account));
-function openEditor(action: "adjust" | "entry" | "repayment" | "topUp", event: MouseEvent) {
+function openEditor(action: "adjust" | "entry" | "repayment" | "topUp", event: MouseEvent, cap?: BillRepayment) {
   if (props.archived || props.blocked || ((action === "entry" || action === "topUp") && !props.canEnter) ||
       (action === "repayment" && !props.repay)) return;
   const button = event.currentTarget as HTMLButtonElement;
@@ -109,8 +112,9 @@ function openEditor(action: "adjust" | "entry" | "repayment" | "topUp", event: M
   if (action === "adjust") emit("adjust", button);
   else if (action === "entry") emit("entry", button);
   else if (action === "topUp") emit("topUp", button);
-  else emit("repayment", button);
+  else emit("repayment", button, cap);
 }
+
 const nativeLayout = computed(() => props.archived || props.mobile || topUp.value || revolving.value);
 const writeDisabled = computed(() => props.archived || props.blocked);
 const entryDisabled = computed(() => writeDisabled.value || !props.canEnter);
@@ -189,11 +193,14 @@ const creditAsOf = computed(() => props.credit?.statementAsOf ?? today());
 const datedCredit = computed(() => props.credit?.assetDisplay?.asOf === creditAsOf.value ? props.credit.assetDisplay : undefined);
 const creditView = computed(() => datedCredit.value?.statements ? datedCredit.value : props.credit);
 const creditAvailable = computed(() => datedCredit.value ? datedCredit.value.available : props.credit?.available);
-const creditHint = computed(() => {
-  const days = nextCreditDates(datedCredit.value?.schedule ?? props.account.accountDisplay ?? {}, creditAsOf.value, "revolving");
-  if (days.statement !== undefined) return days.statement ? `${days.statement}天后出账` : "今日出账";
-  if (days.repayment !== undefined) return days.repayment ? `${days.repayment}天后还款` : "今日还款";
+const creditSchedule = computed(() => datedCredit.value?.schedule ?? props.account.accountDisplay ?? {});
+const shownCreditDebt = computed(() => {
+  const debt = props.archived ? props.account.balance : creditView.value?.debt ?? props.credit?.debt;
+  return props.masked ? "••••" : detailMoney(debt, props.account.currency);
 });
+const shownCreditAvailable = computed(() => props.masked ? "••••" : detailMoney(creditAvailable.value, props.account.currency,
+  positiveInstallments(creditView.value?.pendingInstallments?.total)));
+const positiveInstallments = (amount: CreditMinor | undefined) => amount === null || (amount != null && BigInt(amount) > 0n);
 function creditMoney(value: CreditMinor | bigint | undefined) {
   if (props.masked) return "••••";
   return value == null ? "—" : money(Number(value));
@@ -224,24 +231,25 @@ const creditRows = computed<CreditActivityRow[]>(() => {
       @back="closePlan" @edit="!writeDisabled && emit('planEdit', $event)" />
     <LoanAccountDetail v-else ref="loanDetail" :account="account" :model="loan" :flows="flows" :posting-view="postingView"
       :mobile="mobile || archived" :title-id="titleId" :money="loanMoney" :blocked="blocked" :can-enter="canEnter" :archived="archived"
-      :repay="repay" :transaction-error="transactionError" :lookup-transaction="lookupTransaction" @transaction="viewTransaction" @plan="openPlan"
-      @back="emit('back')" @entry="!writeDisabled && emit('entry', $event)" @adjust="!writeDisabled && emit('adjust', $event)"
-      @repayment="!writeDisabled && emit('repayment', $event)">
+      :masked="masked" :transaction-error="transactionError" :lookup-transaction="lookupTransaction" @transaction="viewTransaction" @plan="openPlan"
+      @back="emit('back')" @entry="!writeDisabled && emit('entry', $event)">
       <template #more><slot name="more" /></template>
       <template #actions><slot name="actions" /></template>
     </LoanAccountDetail>
   </template>
-  <div v-else-if="nativeLayout" :class="{'mobile-account-detail': nativeLayout, 'wide-top-up-detail': topUp && !mobile, 'wide-revolving-detail': revolving && !mobile}">
-    <header v-if="nativeLayout" class="account-detail-header">
+  <div v-else-if="nativeLayout" class="mobile-account-detail" :class="{'wide-top-up-detail': topUp && !mobile, 'revolving-detail-page': revolving}">
+    <CreditDetailNav v-if="revolving" ref="creditNav" :title-id="titleId" :entry-disabled="entryDisabled" :archived="archived"
+      @back="emit('back')" @entry="openEditor('entry', $event)" />
+    <header v-else class="account-detail-header">
       <button v-if="mobile || archived || revolving" type="button" aria-label="返回" @click="emit('back')"><Icon name="back" :size="23" /></button>
       <h1 :id="titleId" ref="summary" tabindex="-1">账户详情</h1>
       <button type="button" aria-label="记一笔" :disabled="entryDisabled"
         :title="archived ? '请先恢复账户' : canEnter ? '记一笔' : '此账户当前不可用于记账'" @click="openEditor('entry', $event)"><Icon name="plus" :size="23" /></button>
     </header>
-    <RevolvingCreditCards v-if="revolving" :key="account.id" :account="account" :view="creditView" :money="creditMoney"
-      :as-of="creditAsOf" :currency="account.currency" :debt="creditMoney(archived ? account.balance : creditView?.debt ?? credit?.debt)"
-      :available="creditMoney(creditAvailable)" :hint="creditHint" :masked="masked"
-      :repay="repay && !archived" :blocked="writeDisabled" :archived="archived" @adjust="openEditor('adjust', $event)" @repayment="openEditor('repayment', $event)">
+    <RevolvingCreditCards v-if="revolving" :key="account.id" :account="account" :view="creditView" :schedule="creditSchedule"
+      :as-of="creditAsOf" :currency="account.currency" :debt="shownCreditDebt" :available="shownCreditAvailable" :masked="masked"
+      :repay="repay && !archived" :blocked="writeDisabled" :archived="archived" @adjust="openEditor('adjust', $event)"
+      @repayment="openEditor('repayment', $event)" @bill-repayment="(event, cap) => openEditor('repayment', event, cap)">
       <template #more><slot name="more" /></template>
     </RevolvingCreditCards>
     <section v-else class="account-balance-card">
@@ -350,7 +358,8 @@ const creditRows = computed<CreditActivityRow[]>(() => {
 }
 .account-detail-header h1 { margin: 0; text-align: center; font-size: 17px; font-weight: 650; line-height: 1.25; }
 .account-detail-header h1:focus { outline: none; }
-.wide-top-up-detail, .wide-revolving-detail { --detail-left: 0px; --detail-right: 0px; }
+.wide-top-up-detail { --detail-left: 0px; --detail-right: 0px; }
+.revolving-detail-page { --detail-bg: light-dark(var(--bg), #111); --detail-card: light-dark(var(--card), #1c1c1e); background: var(--detail-bg); }
 .wide-top-up-detail .account-detail-header { grid-template-columns: minmax(0, 1fr) 44px; }
 .wide-top-up-detail .account-detail-header h1 { text-align: start; }
 .account-detail-header button {

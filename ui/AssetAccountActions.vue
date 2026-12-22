@@ -3,12 +3,13 @@ import { ref } from "vue";
 import type { Row } from "./store";
 import AnchoredActionMenu from "./surfaces/AnchoredActionMenu.vue";
 
-defineProps<{ account: Row; mode: "menu" | "archive" | "delete"; archived?: boolean; anchor?: HTMLElement; busy: boolean; error: string }>();
+defineProps<{ account: Row; mode: "menu" | "archive" | "delete"; archived?: boolean; anchor?: HTMLElement; busy: boolean; error: string; loan?: boolean; repay?: boolean }>();
 const emit = defineEmits<{
   change: [mode: "" | "archive" | "delete"];
   confirm: [operation: "archive" | "delete" | "hide" | "unhide"];
   edit: [];
   restore: [];
+  loanEntry: [action: "repayment" | "adjust"];
 }>();
 const menu = ref<InstanceType<typeof AnchoredActionMenu>>();
 const first = ref<HTMLButtonElement>();
@@ -21,6 +22,10 @@ defineExpose({
 <template>
   <AnchoredActionMenu v-if="mode === 'menu' && anchor" ref="menu" :anchor="anchor" :archive-bubble="archived" label="账户操作" @dismiss="!busy && emit('change', '')">
     <button ref="first" type="button" class="action-pill" :autofocus="archived" :disabled="busy" @click="emit('edit')">修改</button>
+    <template v-if="loan && !archived">
+      <button v-if="repay" class="action-pill" type="button" :disabled="busy" @click="emit('loanEntry', 'repayment')">还款</button>
+      <button class="action-pill" type="button" :disabled="busy" @click="emit('loanEntry', 'adjust')">调整余额</button>
+    </template>
     <button v-if="archived" type="button" class="action-pill" :disabled="busy" @click="emit('restore')">取消归档</button>
     <button v-else type="button" class="action-pill" :disabled="busy" @click="emit('confirm', account.visible === false ? 'unhide' : 'hide')">
       {{ account.visible === false ? '取消隐藏' : '隐藏' }}
