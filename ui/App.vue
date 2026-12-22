@@ -104,6 +104,8 @@ import SettingsIdentity from "./SettingsIdentity.vue";
 import PersonalProfile from "./PersonalProfile.vue";
 import Attachments from "./Attachments.vue";
 import Reports from "./Reports.vue";
+import CategoryReport from "./CategoryReport.vue";
+import type { CategoryReportSelection, OpenCategoryRank } from "./categoryReport";
 import Mortgages from "./Mortgages.vue";
 import SupplementalHistory from "./SupplementalHistory.vue";
 import PersonalizationPage from "./PersonalizationPage.vue";
@@ -196,7 +198,106 @@ const route = ref(routeFromHash()),
   feedback = ref("");
 provide("categoryBillDetails", (event:Row) => detail.value = event);
 provide("categoryBillAction", rowAction);
-const phoneBill = computed(() => phone.value && route.value === "books");
+const categoryPage = shallowRef<{
+  selection: CategoryReportSelection; trigger: HTMLButtonElement; token: string;
+  book: number; user: string; route: string; scroll: number; returning?: boolean;
+}>();
+const categoryReceipt = shallowRef<{
+  trigger: HTMLButtonElement; token: string; returning?: boolean; after?: (row: Row) => void;
+}>();
+const categoryBillScope = ref<string>();
+const beginCategoryReport: OpenCategoryRank = (id, descendants, event, rank) => {
+  if (categoryPage.value || detail.value || editor.value || !user.value || !profileId.value ||
+      !["reports", "books"].includes(route.value)) return;
+  const [categoryBook, operation, path] = JSON.parse(id) as [number, string, string];
+  if (!categoryBook || !s.books.some(row => row.id === categoryBook) ||
+      (rank.books.length && !rank.books.includes(categoryBook))) return;
+  const { label, metric, start, end, period, currency, convert } = rank;
+  const selection = { label, request: {
+    owner: profileId.value, date: start, period, currency, convert, ...(period === "custom" ? {start, end} : {}),
+    books: [...rank.books], accounts: [...rank.accounts], tags: [...rank.tags],
+    category: { book: categoryBook, operation, path, metric, descendants },
+  } };
+  const trigger = event.currentTarget as HTMLButtonElement;
+  const token = randomUUID();
+  categoryPage.value = { selection, trigger, token, book: book.value, user: user.value, route: route.value, scroll: window.scrollY };
+  history.pushState({ ...history.state, categoryReport: token }, "");
+};
+function openCategoryBills(scope: string) {
+  const origin = categoryPage.value;
+  if (!origin || origin.returning || categoryBillScope.value || detail.value || editor.value) return;
+  categoryBillScope.value = scope;
+  history.pushState({ ...history.state, categoryReportBills: scope }, "");
+}
+function openCategoryReceipt(row: Row, trigger: HTMLButtonElement) {
+  const origin = categoryPage.value;
+  if (!origin || origin.returning || categoryReceipt.value || detail.value || editor.value ||
+      row.book !== origin.selection.request.category.book || row.currency !== origin.selection.request.currency) return;
+  categoryReceipt.value = { trigger, token: origin.token };
+  history.pushState({ ...history.state, categoryReportReceipt: true }, "");
+  detail.value = row;
+}
+function finishCategoryReceipt(restore: boolean) {
+  const receipt = categoryReceipt.value;
+  if (!receipt) return;
+  const row = detail.value;
+  categoryReceipt.value = undefined;
+  detailDialog.value?.close();
+  detail.value = undefined;
+  if (!restore) return;
+  void nextTick(() => {
+    if (categoryPage.value?.token !== receipt.token || detail.value || editor.value) return;
+    if (receipt.trigger.isConnected) receipt.trigger.focus({ preventScroll: true });
+    if (row) receipt.after?.(row);
+  });
+}
+function finishCategoryReport(restore: boolean) {
+  const origin = categoryPage.value;
+  if (!origin) return;
+  if (history.state?.categoryReport === origin.token) {
+    const {categoryReport: _page, categoryReportBills: _bills, categoryReportReceipt: _receipt, ...state} = history.state;
+    history.replaceState(state, "");
+  }
+  finishCategoryReceipt(false);
+  categoryPage.value = undefined;
+  categoryBillScope.value = undefined;
+  if (restore) void nextTick(() => {
+    if (categoryPage.value || origin.route !== route.value || origin.book !== book.value ||
+        origin.user !== user.value || origin.selection.request.owner !== profileId.value) return;
+    window.scrollTo(0, origin.scroll);
+    const trigger = origin.trigger;
+    if (trigger.isConnected) trigger.focus({ preventScroll: true });
+    else {
+      const category = origin.selection.request.category;
+      const id = JSON.stringify([category.book, category.operation, category.path]);
+      const marker = Array.from(document.querySelectorAll<HTMLButtonElement>("[data-category-rank]")).find(button =>
+        button.dataset.categoryRank === id && button.dataset.categoryScope === (category.descendants ? "root" : "exact"));
+      (marker ?? assetHeader.value?.querySelector<HTMLButtonElement>("button"))?.focus({ preventScroll: true });
+    }
+  });
+}
+function closeCategoryReport() {
+  const origin = categoryPage.value;
+  if (!origin || origin.returning) return;
+  if (categoryReceipt.value) return dismissTransactionDetail();
+  if (history.state?.categoryReport === origin.token) {
+    origin.returning = true;
+    history.back();
+  } else finishCategoryReport(true);
+}
+function syncCategoryReportHistory(event: PopStateEvent) {
+  const origin = categoryPage.value;
+  if (!origin) return false;
+  const sameRoute = origin.route === routeFromHash();
+  if (sameRoute && event.state?.categoryReport === origin.token) {
+    origin.returning = false;
+    categoryBillScope.value = event.state?.categoryReportBills;
+    if (!event.state?.categoryReportReceipt) finishCategoryReceipt(true);
+  } else finishCategoryReport(sameRoute);
+  return sameRoute;
+}
+watch([route, book, profileId, user], () => finishCategoryReport(false), { flush: "sync" });
+const phoneBill = computed(() => phone.value && (route.value === "books" || !!categoryReceipt.value));
 const unassignedDetail = computed(() => detail.value && unassignedEndpoints(detail.value));
 const detailSides = computed(() => {
   const legs = unassignedDetail.value;
@@ -387,6 +488,7 @@ function syncLocation(event?: Event) {
   // A same-route Back from a nested rule picker belongs to the picker, not its draft.
   if (event instanceof PopStateEvent && ["rule", "editRule"].includes(editor.value)
       && route.value === routeFromHash() && document.querySelector(".rule-editor dialog[open]")) return;
+  if (event instanceof PopStateEvent && syncCategoryReportHistory(event)) return;
   if (event instanceof PopStateEvent && syncAccountTransactionHistory(event)) return;
   if (event instanceof PopStateEvent && syncCreditGroupHistory(event)) return;
   if (event instanceof PopStateEvent && syncHiddenAssetsHistory(event)) return;
@@ -472,7 +574,7 @@ function copyDetail(){
   });
 }
 function rowAction(action: "refund" | "correct" | "deleteEntry", row: Row) {
-  if (accountTransaction.value && detail.value === row) {
+  if ((accountTransaction.value || categoryReceipt.value) && detail.value === row) {
     if (archiveTransactionReadOnly.value) return;
     dismissTransactionDetail(current => rowAction(action, current));
     return;
@@ -2521,6 +2623,16 @@ function finishTransactionDetail(restore = true) {
   });
 }
 function dismissTransactionDetail(after?: (row: Row) => void) {
+  const receipt = categoryReceipt.value;
+  if (receipt) {
+    if (receipt.returning) return;
+    receipt.after = after;
+    if (history.state?.categoryReport === receipt.token && history.state?.categoryReportReceipt) {
+      receipt.returning = true;
+      history.back();
+    } else finishCategoryReceipt(true);
+    return;
+  }
   const origin = accountTransaction.value;
   if (!origin) {
     const row = detail.value;
@@ -2754,13 +2866,13 @@ window.addEventListener("keydown", (e) => {
     </template>
   </ArchivedAccounts>
   <template v-else
-    ><nav v-if="tablet && !loanPage" class="ipad-rail" :aria-label="t('侧栏导航')" :inert="!!editor || !!detail">
+    ><nav v-if="tablet && !loanPage && !categoryPage" class="ipad-rail" :aria-label="t('侧栏导航')" :inert="!!editor || !!detail">
       <button class="avatar" :aria-label="t('打开设置')" data-menu-trigger @click="nav('settings')"><img v-if="avatarUrl" :src="avatarUrl" alt=""/><Icon v-else name="user"/></button>
       <button v-for="(label,k) in {...visibleTabs,settings:'设置'}" :key="k" class="rail-tab" :aria-current="(route in tabs ? route : 'settings') === k ? 'page' : undefined" @click="nav(k)">
         <Icon :name="railSymbols[k]"/>{{ t(label) }}
       </button>
       <div class="rail-actions"><button :aria-label="t('刷新数据')" @click="refreshVisible"><Icon name="railRefresh" :size="22"/></button><button v-if="ledgerPage" :aria-label="t('更多')" data-menu-trigger aria-haspopup="dialog" :aria-expanded="menu === 'ledger'" @click="toggleMenu('ledger', $event)"><Icon name="more"/></button></div>
-    </nav><nav v-else-if="rootTab && !editor && !detail && !phoneAssetDetail" class="tabs bottom-tabs"
+    </nav><nav v-else-if="rootTab && !editor && !detail && !phoneAssetDetail && !categoryPage" class="tabs bottom-tabs"
       :class="{ 'with-dock-entry': bottomEntry, 'asset-mobile-tabs': phoneAssetHome }"
       :style="{ '--tab-index': Object.keys(visibleTabs).indexOf(route), '--tab-count': Object.keys(visibleTabs).length }"
       :aria-label="t('主导航')">
@@ -2789,7 +2901,7 @@ window.addEventListener("keydown", (e) => {
           @edit="open('editAccount',{...account})" @adjust="openBalanceAdjustment('loan', account, $event)" />
       </template>
     </LoanManagement>
-    <main v-show="!loanPage || !s.books.length" :key="bookReset" :class="['page', assetHomeRoute ? 'assets' : route, { 'home-page': (rootTab || !!loanPage) && (!assetHomeRoute || !assetPanel), 'phone-asset-home': phoneAssetHome, 'phone-asset-detail': phoneAssetDetail }]" :inert="!!editor || !!detail">
+    <main v-show="!loanPage || !s.books.length" :key="bookReset" :class="['page', assetHomeRoute ? 'assets' : route, { 'home-page': (rootTab || !!loanPage) && (!assetHomeRoute || !assetPanel), 'phone-asset-home': phoneAssetHome, 'phone-asset-detail': phoneAssetDetail }]" :inert="!!editor || !!detail || !!categoryPage">
       <header v-if="!phoneAssetDetail && !['theme','theme/keyboard'].includes(route) && !route.startsWith('budget') && !['billImport','billExport','claims','claimSettings'].includes(route)" ref="assetHeader" class="topline" :class="{ 'asset-title-compact': phoneAssetHome && assetTitleCompact }">
         <button v-if="!rootTab" class="round" :aria-label="t('返回')" @click="back">
           <Icon :name="route === 'templateList' && phone ? 'close' : 'back'" />
@@ -2909,7 +3021,7 @@ window.addEventListener("keydown", (e) => {
                 <small>{{ currency }}</small><div class="metric-secondary"><span v-for="[label,value] in item.rows">{{ label }}<b :data-flow="label==='收入'?'income':undefined">{{ item.label === '净资产' && hidden ? '••••' : value==null ? '—' : fmt(Number(value), currency) }}</b></span></div>
               </article>
             </div>
-            <Reports home/>
+            <Reports home :open-category="beginCategoryReport" />
           </div>
           <div class="ipad-pane day-pane">
             <section><div class="period"><button aria-label="上个月" @click="shiftMonth(-1)">‹</button><label class="month-picker">{{ Number(month.slice(0,4)) }}年{{ Number(month.slice(5)) }}月<input type="month" aria-label="月份" :value="month" @change="selectMonth"/></label><button aria-label="下个月" @click="shiftMonth(1)">›</button></div>
@@ -3400,7 +3512,7 @@ window.addEventListener("keydown", (e) => {
       />
       <RuleBills v-else-if="ruleBillsPage" :key="route" :rule="billsRule" @details="detail=$event" @action="rowAction" />
       <Mortgages v-else-if="route === 'mortgages'" />
-      <Reports v-else-if="route === 'reports'" />
+      <Reports v-else-if="route === 'reports'" :open-category="beginCategoryReport" />
       <template v-else-if="route === 'rules' || route === 'settings'"
         >
         <div class="ipad-split">
@@ -3460,6 +3572,9 @@ window.addEventListener("keydown", (e) => {
       <BillFiles v-else-if="route === 'billImport' || route === 'billExport'" :key="route + profileId" :owner="profileId" :importing="route === 'billImport'" @back="back" />
       <DatabaseFiles v-else-if="route === 'backup'" :key="profileId" :owner="profileId" /></main
   ></template>
+  <CategoryReport v-if="categoryPage" :key="categoryPage.token" :selection="categoryPage.selection"
+    :bill-scope="categoryBillScope" :blocked="!!detail || !!editor || !!deletion"
+    @back="closeCategoryReport" @bills="openCategoryBills" @transaction="openCategoryReceipt" />
   <div v-if="detail">
     <dialog
       ref="detailDialog"

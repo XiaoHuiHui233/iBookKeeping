@@ -7254,6 +7254,8 @@
 !/tests/numeric-keypad.mjs
 !/tests/personalization-browser.mjs
 !/tests/personalization.mjs
+!/tests/category-report.mjs
+!/tests/test_category_report.py
 !/tests/reimbursement-flow-browser.mjs
 !/tests/savings-creation.mjs
 !/tests/settings-back.mjs
@@ -7305,6 +7307,7 @@
 !/ui/CategoryFlowDialog.vue
 !/ui/CategoryManager.vue
 !/ui/CategorySymbol.vue
+!/ui/CategoryReport.vue
 !/ui/ChildCategoryActions.vue
 !/ui/ChildCategorySort.vue
 !/ui/ClaimSettings.vue
@@ -7379,6 +7382,7 @@
 !/ui/bottom-tabs.css
 !/ui/categoryArt.ts
 !/ui/categoryCatalog.ts
+!/ui/categoryReport.ts
 !/ui/colorCatalog.json
 !/ui/currencyCatalog.ts
 !/ui/deviceAppearance.ts
@@ -7477,6 +7481,6 @@
 !/tests/test_transfer_endpoints.py
 !/dist/assets/BillMap-B_2XlUEk.css
 !/ui/transferProjection.ts
-!/dist/assets/BillMap-DZrgZjcV.js
-!/dist/assets/index-rrW1dExg.css
-!/dist/assets/index-Dzu35SaZ.js
+!/dist/assets/BillMap-BaTSOEi4.js
+!/dist/assets/index-RlHimv-W.js
+!/dist/assets/index-elBRnF_y.css

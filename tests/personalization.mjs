@@ -6,6 +6,7 @@ import { build } from "esbuild";
 import { parse, compileScript, compileStyle } from "@vue/compiler-sfc";
 import { createRenderer, nextTick, ref, h, markRaw } from "vue";
 import { assertOpeningView, openingFixture } from "./historical-opening.mjs";
+import { assertCategoryReport } from "./category-report.mjs";
 const storage = new Map();
 globalThis.localStorage = {
   getItem: (k) => storage.get(k) ?? null,
@@ -435,9 +436,16 @@ function element(type, text = "") {
     setSelectionRange(start, end) { this.selectionStart = start; this.selectionEnd = end; },
     getBoundingClientRect() { return this.rect ?? {bottom: 0}; },
     get offsetHeight() { return 218; },
-    get isConnected() { return !!this.parent; },
-    addEventListener() {},
-    removeEventListener() {},
+    get isConnected() {
+      for (let n = this; n; n = n.parent) if (n.type === "root" || n.type === "body") return true;
+      return false;
+    },
+    fixtureHandlers: new Map(),
+    addEventListener(name, handler) {
+      if (!this.fixtureHandlers.has(name)) this.fixtureHandlers.set(name, new Set());
+      this.fixtureHandlers.get(name).add(handler);
+    },
+    removeEventListener(name, handler) { this.fixtureHandlers.get(name)?.delete(handler); },
     showModal() {
       this.open = true;
       topLayer.push(this);
@@ -3429,6 +3437,7 @@ assert.equal(document.activeElement, usdPencil);
 delete state.accountPresentationGroups;
 state.events.pop();
 delete s.settings.assetBooks;
+await assertCategoryReport({ application, settle, contents, descendants, writes, source, state, windowEvents, store: mod.exports });
 application.unmount();
 console.log(
   "Wide, phone, hidden/currency and loan postings open the canonical detail; close, Escape, Back, masking, scoped errors and no-write viewing passed.",

@@ -113,7 +113,7 @@ export function draftTransferTitle(source?: number, target?: number) {
   return s.transferTitles[kind(source)]?.[kind(target)] ?? "转账";
 }
 let csrfCookieName = "";
-export async function api(path: string, data?: unknown, method = data === undefined ? "GET" : "POST") {
+export async function api(path: string, data?: unknown, method = data === undefined ? "GET" : "POST", signal?: AbortSignal) {
   const csrf =
     document.cookie
       .split("; ")
@@ -122,9 +122,11 @@ export async function api(path: string, data?: unknown, method = data === undefi
   const r = await fetch(appBase + "api/v1/" + path, {
     mode: "same-origin",
     method,
+    signal,
     headers: data instanceof FormData ? { "X-CSRFToken": csrf } : { "Content-Type": "application/json", "X-CSRFToken": csrf },
     body: data instanceof FormData ? data : JSON.stringify(data),
   });
+  if (signal?.aborted) throw signal.reason;
   if (!r.ok) {
     if (r.status === 401) user.value = "";
     const msg = await r.json().catch(() => ({}));

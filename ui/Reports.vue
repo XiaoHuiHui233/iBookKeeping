@@ -4,6 +4,7 @@ import { billClock, timePrefs } from "./store";
 import { billVisible } from "./assetPreferences";
 import { catalog as tagCatalog, sections as tagSections, tagStyle, type Tag } from "./tagCatalog";
 import { eventsInReport, metricTotal, reportMetrics, claimLabels, flowLabels } from "./reportMetrics";
+import type { OpenCategoryRank } from "./categoryReport";
 import {catalog, categoryLabel, type Category, type Catalog} from "./categoryCatalog";
 import AccountBadge from "./AccountBadge.vue";
 import SystemSymbol from "./SystemSymbol.vue";
@@ -28,9 +29,7 @@ import {
 import { charts, statistics, chartOrder, defaultOrder, type Chart } from "./statistics";
 import { tablet } from "./appearance";
 type CategoryMetric = "expense" | "income";
-type CategoryContext = { metric: CategoryMetric; label: string; date: string; period: string; start: string; end: string;
-  currency: string; convert: boolean; books: number[]; accounts: number[]; tags: string[] };
-const props = defineProps<{home?: boolean; openCategory?: (id: string, root: boolean, event: MouseEvent, scope: CategoryContext) => void}>();
+const props = defineProps<{home?: boolean; openCategory?: OpenCategoryRank}>();
 const selectedAnchor = monthAnchor(month.value, timePrefs.value.monthStart);
 const date = ref(month.value === today().slice(0,7) && today() >= selectedAnchor ? today() : selectedAnchor),
   period = ref("month"),
@@ -182,7 +181,7 @@ const categoryMetrics = ["expense", "income"] as const;
 const allCategories = ref(false);
 const categoryLevel = computed(() => allCategories.value ? "全部分类" : "一级分类");
 const nextCategoryLevel = computed(() => allCategories.value ? "一级分类" : "全部分类");
-type Rank = { book: number; operation: string; label: string; path: string; row?: Category; systemIcon?: string; amount: number; count?: number };
+type Rank = { book: number; operation: string; label: string; path: string; rootPath: string; row?: Category; systemIcon?: string; amount: number; count?: number };
 const rankId = (book: number, operation: string, path: string) => JSON.stringify([book, operation, path]);
 function rankPath(rows: Catalog, fullPath: string, root: boolean) {
   if (!root || !fullPath) return fullPath;
@@ -205,20 +204,21 @@ function* eventCategories(events: Row[], metric: string) {
 function scopedRanks(report: Row | undefined, root: boolean) {
   const result = new Map<string, Rank>();
   if (!report) return result;
-  function add(bookId: number, operation: string, fullPath: string, amount: number, count?: number, rollUp = root) {
+  function add(bookId: number, operation: string, fullPath: string, amount: number, count?: number, rollUp = root, canonicalRoot?: string) {
     const rows = catalog(bookId, operation);
-    const path = rankPath(rows, fullPath, rollUp);
+    const rootPath = canonicalRoot ?? rankPath(rows, fullPath, true);
+    const path = rollUp ? rootPath : fullPath;
     const id = rankId(bookId, operation, path);
     const systemIcon = operation === "" ? ({"手续费":"手续费","房贷利息":"利息支出"} as Record<string,string>)[path] : undefined;
     const rank = result.get(id) ?? {book: bookId, operation, label: path ? categoryLabel(rows, path) : "其他",
-      path, row: rows[path], systemIcon, amount: 0, count: 0};
+      path, rootPath, row: rows[path], systemIcon, amount: 0, count: 0};
     rank.amount += amount;
     rank.count = rank.count !== undefined && count !== undefined ? rank.count + count : undefined;
     result.set(id, rank);
   }
   if (report.categoryTotals) {
     for (const item of report.categoryTotals) {
-      if (item.metric === categoryMetric.value) add(item.book, item.operation, item.path, item.amount, item.count);
+      if (item.metric === categoryMetric.value) add(item.book, item.operation, item.path, item.amount, item.count, root, item.root);
     }
   } else if (categoryMetric.value === "income") {
     for (const item of eventCategories(eventsInReport(visibleBills.value, report), "income")) {
@@ -264,7 +264,8 @@ function countsFor(rows: Map<string, Rank>, root: boolean) {
     const fallback = new Map<string, {amount: number; count: number}>();
     const legacy = !r.value.categoryTotals;
     for (const item of eventCategories(scopedEvents.value, categoryMetric.value)) {
-      const path = rankPath(catalog(item.book, item.operation), item.path, root);
+      const exact = exactRankRows.value.get(rankId(item.book, item.operation, item.path));
+      const path = root ? exact?.rootPath ?? rankPath(catalog(item.book, item.operation), item.path, true) : item.path;
       const id = legacy ? rankId(legacyBook(r.value), "expense", path) : rankId(item.book, item.operation, path);
       if (!missing.has(id)) continue;
       const total = fallback.get(id) ?? {amount: 0, count: 0};
@@ -282,8 +283,7 @@ const groupedDetails = computed(() => {
   const groups = new Map<string, [string, Rank][]>();
   if (allCategories.value) return groups;
   for (const [key, rank] of exactRankRows.value) {
-    const root = rankPath(catalog(rank.book, rank.operation), rank.path, true);
-    const id = rankId(rank.book, rank.operation, root);
+    const id = rankId(rank.book, rank.operation, rank.rootPath);
     if (!groups.has(id)) groups.set(id, []);
     groups.get(id)!.push([key, rank]);
   }
@@ -301,14 +301,16 @@ function toggleRank(id: string) {
   const key = expansionKey(id);
   if (!expandedRanks.value.delete(key)) expandedRanks.value.add(key);
 }
-watch(r, () => expandedRanks.value.clear());
+// A same-scope background refresh must not discard the source page's expansion.
+watch([period, range, date, () => props.home && month.value, book, currency, filters, convert, timePrefs],
+  () => expandedRanks.value.clear());
 function selectRank(id: string, rank: Rank, root: boolean, event: MouseEvent) {
   const report = r.value;
   if (!props.openCategory || !report || !rank.book) return;
   const { books, accounts, tags } = report.scope;
   props.openCategory(id, root, event, { metric: categoryMetric.value, label: root ? rank.label : rank.row?.name ?? rank.label,
     date: props.home ? monthAnchor(month.value, timePrefs.value.monthStart) : date.value,
-    period: period.value, start: report.start, end: report.end, currency: currency.value, convert: convert.value,
+    period: period.value, start: report.start, end: report.end, currency: report.currency, convert: report.converted ?? convert.value,
     books: [...books], accounts: [...accounts], tags: [...tags] });
 }
 const detailShare = (id: string, amount: number, parent: number) =>

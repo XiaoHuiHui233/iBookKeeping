@@ -145,6 +145,15 @@ def api(request, path):
             return JsonResponse(result)
         if path == "report":
             return JsonResponse(report(snapshot(user), p))
+        if path == "report-category":
+            from .month import posting_rows
+            from .reports import category_report
+            require(type(p.get("owner")) is int and p["owner"] == user.pk, "登录账户已切换")
+            state = snapshot(user)
+            result, rows = category_report(state, p)
+            projected = posting_rows(state, [event for event, _ in rows], user) if rows else []
+            return JsonResponse({**result, "rows": [dict(event=event, amount=row[1])
+                for event, row in zip(projected, rows, strict=True)]})
         if path in ("category-file-export", "category-file-preview"):
             from .category_files import export, merge
             require(type(p.get("owner")) is int and p["owner"] == user.pk, "登录账户已切换")
