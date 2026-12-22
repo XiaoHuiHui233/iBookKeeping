@@ -278,7 +278,7 @@ const subtitleCases = [
 const earlierCases = [
   ['信贷', '贷记卡', {statementDay: 14, repaymentDay: 4}, ['[信用卡]', '1天后还款'], undefined, undefined, 'bank-icbc', '贷记卡1234'],
   ['信贷', '信用卡', {statementDay: 4, repaymentDay: 14, bank:'民生银行'}, ['[信用卡]', '1天后出账'], undefined, undefined, 'bank-cmbc'],
-  ['信贷', '信用卡', {statementDay: 3, repaymentDay: 3}, ['[信用卡]', '今日出账／还款'], undefined, undefined, 'bank-bankcomm'],
+  ['信贷', '信用卡', {statementDay: 3, repaymentDay: 3}, ['[信用卡]', '今日还款'], undefined, undefined, 'bank-bankcomm'],
   ['信贷', '信用卡', {repaymentDay: 3}, ['[信用卡]', '今日还款'], undefined, undefined, undefined, '工商银行 1111'],
   ['信贷', '其他信用', {}, ['[其他信用]']],
   ['银行', '储蓄卡', {statementDay: 4, repaymentDay: 4}, ['储蓄卡']],
@@ -454,7 +454,7 @@ s.historicalLoanPlans = [];
     assert.match(text(loanRow), /\[贷款\]29天后还款-¥900\.00总贷款: ¥1230\.00/);
     props.credit = {70:{...props.credit[70], assetDisplay:{...props.credit[70].assetDisplay, due:'2026-12-31'}}};
     await nextTick();
-    assert.match(text(row), /今日还款/);
+    assert.match(text(row), /今日出账/, 'projected debt never overrides the next calendar event');
     props.asOf = '2027-01-01';
     await nextTick();
     assert.doesNotMatch(text(row), /出账|还款|可用额度/);

@@ -2,6 +2,7 @@
 import AmountCalculator from "./AmountCalculator.vue";
 import Icon from "./Icon.vue";
 import { randomUUID } from "./uuid";
+import { mortgageRepaymentCalendar } from "./loanPlan";
 import { computed, nextTick, onMounted, reactive, ref, watch } from "vue";
 import {
   multiBookEnabled,
@@ -16,6 +17,7 @@ import {
   type Row,
 } from "./store";
 
+const props = defineProps<{asOf?: string}>();
 const loaded = ref(false);
 onMounted(async () => {
   try {
@@ -51,6 +53,7 @@ watch(
   { immediate: true },
 );
 const next = computed(() => plan.value?.rows[0]);
+const calendar = computed(() => plan.value && mortgageRepaymentCalendar(plan.value, props.asOf ?? today()));
 const mode = ref(""),
   busy = ref(false),
   message = ref("");
@@ -316,11 +319,12 @@ async function save() {
           </div>
         </article>
         <section v-if="next">
-          <h2>下一期 · {{ next.date }}</h2>
+          <h2>第 {{ next.number }} 期应还</h2>
           <p>
             应还 {{ fmt(next.principal + next.interest) }}（本金
             {{ fmt(next.principal) }}，利息 {{ fmt(next.interest) }}）
           </p>
+          <p v-if="calendar" :title="calendar.title">{{ calendar.text }}</p>
           <div class="toolbar">
             <button @click="open('mortgagePay')">登记本期还款</button
             ><button @click="open('mortgagePrepay')">提前还本金</button

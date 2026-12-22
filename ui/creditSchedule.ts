@@ -12,6 +12,19 @@ export function calendarDaysBetween(from: string, to: unknown) {
   if (start && end) return (+end - +start) / DAY;
 }
 
+export function upcomingCalendarDay(asOf: string, dates: Iterable<unknown>) {
+  let next: {date: string; days: number} | undefined;
+  for (const date of dates) {
+    if (typeof date !== "string") continue;
+    const days = calendarDaysBetween(asOf, date);
+    if (days !== undefined && days >= 0 && (next === undefined || days < next.days)) next = {date, days};
+  }
+  return next;
+}
+
+const relativeDay = (days: number) => days === 0 ? "今日" : `${days}天后`;
+export const repaymentHint = (days: number) => relativeDay(days) + "还款";
+
 function monthDay(anchor: Date, offset: number, day: number) {
   const date = new Date(+anchor);
   date.setUTCDate(1);
@@ -62,6 +75,22 @@ export function nextCreditDates(fields: Row, day: string, profile: "loan" | "rev
   }
   const until = (at: number | undefined) => at == null ? undefined : (at - +today) / DAY;
   return { statement: until(statement), repayment: until(repayment) };
+}
+
+// A calendar cue, not a statement status: zero balance, previously unpaid
+// statements and the user's history selection do not change the next date.
+export function nextRevolvingCalendar(fields: Row, asOf: string): {kind: "statement" | "repayment"; days: number; hint: string} | undefined {
+  const { statement, repayment } = nextCreditDates(fields, asOf, "revolving");
+  if (repayment !== undefined && (statement === undefined || repayment <= statement))
+    return {kind:"repayment", days:repayment, hint:repaymentHint(repayment)};
+  if (statement !== undefined) return {kind:"statement", days:statement, hint:relativeDay(statement) + "出账"};
+}
+
+export function revolvingCalendarKey(fields: Row) {
+  const statementDay = fields.statementMode === "monthEnd" ? 31 : fields.statementDay;
+  const rule = fields.repaymentMode === "afterStatement"
+    ? ["afterStatement", fields.repaymentOffsetDays] : ["fixed", fields.repaymentDay];
+  return JSON.stringify([statementDay, fields.statementIncludesDay !== false, rule]);
 }
 
 export function creditScheduleLabels(fields: Row) {

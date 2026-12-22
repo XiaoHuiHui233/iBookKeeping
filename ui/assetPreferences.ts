@@ -1,9 +1,9 @@
 import { computed } from "vue";
 import { accountClassification, accountGroups, creditProfile, creditRowType, isPersonalLoanType } from "./accountTemplates";
-import { calendarDaysBetween, creditScheduleLabels, monthlyDayCountdown, nextCreditDates } from "./creditSchedule";
+import { monthlyDayCountdown, nextRevolvingCalendar, repaymentHint, revolvingCalendarKey } from "./creditSchedule";
 import { iconForAccount } from "./iconTokens";
 import { book, s, type Row } from "./store";
-import { loanCalendarDay, loanView, nativeMortgageTotal } from "./loanPlan";
+import { loanCalendarDay, loanRepaymentCalendar, loanView, mortgageRepaymentCalendar, nativeMortgageTotal } from "./loanPlan";
 
 export const groups = accountGroups.map(group => group.title);
 const mortgageLiabilities = computed(() => new Set<number>(s.mortgages?.map(m => m.liability)));
@@ -76,9 +76,6 @@ export function loanAssetSummary(account: Row): { total?: number; monthlyDay?: n
     fields.repaymentDay), settled: loan.settled };
 }
 
-const relativeDay = (days: number) => days === 0 ? "今日" : `${days}天后`;
-const repaymentHint = (days: number) => days < 0 ? "还款已逾期" : relativeDay(days) + "还款";
-
 export function currentCreditRow(account: Row, asOf: string, summary?: Row) {
   const row = summary?.assetDisplay;
   if (!row || row.asOf !== asOf || row.book !== book.value || row.currency !== account.currency) return;
@@ -98,26 +95,12 @@ export function assetCreditGroup(members: readonly Row[], asOf: string, credit?:
   const group = native.every(Boolean) ? credit?.[ids[0]]?.assetDisplay?.groupQuota : undefined;
   const quota = Array.isArray(group?.members) && group.members.length === ids.length &&
     ids.every((id, i) => id === group.members[i]) ? group : undefined;
-  if (quota?.schedule) {
-    const fields = quota.schedule;
-    const dates = nextCreditDates(fields, asOf, "revolving");
-    const statement = dates.statement ?? Infinity, repayment = dates.repayment ?? Infinity;
-    const nearest = Math.min(statement, repayment);
-    const label = statement === repayment ? "出账／还款" : nearest === statement ? "出账" : "还款";
-    const schedule = Number.isFinite(nearest) ? {fields, hint:relativeDay(nearest) + label,
-      title:"整卡约定账期，仅作日历参考；应还以账户详情为准"} : undefined;
-    return {key:assetCreditGroupKey(members), ids, quota, schedule};
-  }
-  const facts = members.map((a, i) => {
-    const row = native[i], source = row?.schedule ?? a.accountDisplay ?? {};
-    const fields = Object.fromEntries(["statementMode", "statementDay", "statementIncludesDay", "repaymentMode", "repaymentDay", "repaymentOffsetDays"]
-      .filter(field => source[field] !== undefined).map(field => [field, source[field]]));
-    const p = assetRowSchedule(a, asOf, credit?.[a.id]);
-    return {fields, hint:p.hint, title:p.title, due:row?.due, settledCycle:row?.settledCycle === true,
-      key:JSON.stringify([creditScheduleLabels(fields), fields.statementIncludesDay !== false,
-        row?.due ?? null, row?.settledCycle === true, p.hint, p.title])};
-  });
-  const schedule = facts[0]?.hint && facts.every(fact => fact.key === facts[0].key) ? facts[0] : undefined;
+  const fieldsByMember = members.map((a, i) => native[i]?.schedule ?? a.accountDisplay ?? {});
+  const first = fieldsByMember[0];
+  const key = revolvingCalendarKey(first ?? {});
+  const fields = quota?.schedule ?? (fieldsByMember.every(f => revolvingCalendarKey(f) === key) ? first : undefined);
+  const upcoming = fields && nextRevolvingCalendar(fields, asOf);
+  const schedule = upcoming ? {fields, ...upcoming, title:"整卡约定账期，仅作日历参考；应还以账户详情为准"} : undefined;
   return {key:assetCreditGroupKey(members), ids, quota, schedule};
 }
 export function assetGroupQuotaAmounts(quota: Row | undefined, asOf: string, money?: (cents: bigint) => string) {
@@ -133,28 +116,20 @@ export function assetRowSchedule(account: Row, asOf: string, summary?: Row) {
   const profile = accountCreditProfile(account);
   if (profile === "loan" || profile === "mortgage") {
     const facts = loanAssetSummary(account);
-    const plan = profile === "loan" ? assetLoanView(account)?.plan : undefined;
-    const due = profile === "mortgage" ? nativeAssetMortgage(account)?.rows?.[0]?.date
-      : plan?.installments?.find(row => row.status === "remaining")?.date;
-    const actual = facts?.settled ? undefined : calendarDaysBetween(asOf, due);
-    if (actual !== undefined)
-      return {loan:true, total:facts?.total, hint:repaymentHint(actual), settled:false,
-        title:"按已核对的贷款期表，未确认银行实时扣款"};
+    if (!facts?.settled) {
+      const loan = profile === "loan" ? assetLoanView(account) : undefined;
+      const native = profile === "mortgage" ? nativeAssetMortgage(account) : undefined;
+      const calendar = loan ? loanRepaymentCalendar(loan, account, asOf) : native && mortgageRepaymentCalendar(native, asOf);
+      return {loan:true, total:facts?.total, hint:calendar?.hint ?? "", title:calendar?.title, settled:facts?.settled};
+    }
     const days = monthlyDayCountdown(asOf, facts?.monthlyDay);
-    return {loan:true, total:facts?.total, hint:days === undefined ? "" : relativeDay(days) + "还款", settled:facts?.settled,
-      title:days === undefined ? undefined : `${facts?.settled ? "已结清；" : ""}每月约定还款日，仅作日历参考，不是实际待还`};
+    return {loan:true, total:facts.total, hint:days === undefined ? "" : repaymentHint(days), settled:true,
+      title:days === undefined ? undefined : "已结清；每月约定还款日，仅作日历参考，不是实际待还"};
   }
   if (profile !== "revolving") return {loan:false, hint:""};
   const row = currentCreditRow(account, asOf, summary);
-  const due = calendarDaysBetween(asOf, row?.due);
-  if (due !== undefined) return {loan:false, hint:repaymentHint(due), title:"按账本已出账的未清记录估算"};
-  const dates = nextCreditDates(row?.schedule ?? account.accountDisplay ?? {}, asOf, "revolving");
-  const statement = dates.statement ?? Infinity;
-  const repayment = row?.settledCycle ? Infinity : dates.repayment ?? Infinity;
-  const nearest = Math.min(statement, repayment);
-  if (!Number.isFinite(nearest)) return {loan:false, hint:""};
-  const label = statement === repayment ? "出账／还款" : nearest === statement ? "出账" : "还款";
-  return {loan:false, hint:relativeDay(nearest) + label};
+  const upcoming = nextRevolvingCalendar(row?.schedule ?? account.accountDisplay ?? {}, asOf);
+  return {loan:false, hint:upcoming?.hint ?? ""};
 }
 export function isPersonalLoan(account: Row) {
   return isPersonalLoanType(account, mortgageLiabilities.value.has(account.id));

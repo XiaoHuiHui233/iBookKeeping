@@ -1,4 +1,4 @@
-import { nextCreditDates } from "./creditSchedule";
+import { monthlyDayCountdown, nextCreditDates, repaymentHint, upcomingCalendarDay } from "./creditSchedule";
 import type { Row } from "./store";
 
 export type LoanPosting = { event: Row; delta: number; balance: number };
@@ -83,6 +83,36 @@ export function stageDue(view: LoanView) {
   const row = plan.installments.find(row => row.period === plan.nextPeriod && row.status === "remaining");
   return {period: plan.nextPeriod, date: row?.date,
     amount: row?.principal == null || row.interest == null ? null : row.principal + row.interest};
+}
+
+function loanCalendarPrompt(asOf: string, dates: Iterable<unknown>, fallback?: number) {
+  const known = upcomingCalendarDay(asOf, dates);
+  const days = known?.days ?? fallback;
+  if (days === undefined) return;
+  const hint = repaymentHint(days);
+  return known ? {days, hint, text:`下次还款日 ${known.date} · ${hint}`, title:"按已核对的贷款期表查看还款日历"}
+    : {days, hint, text:`还款日历 · ${hint}`, title:"每月约定还款日，仅作日历参考，不是实际待还"};
+}
+
+export function mortgageRepaymentCalendar(plan: Row, asOf: string) {
+  if (!(plan.remaining > 0)) return;
+  const dates = Array.isArray(plan.rows) ? plan.rows.map(row => row.date) : [];
+  const fallback = upcomingCalendarDay(asOf, [plan.firstDue])?.days ?? monthlyDayCountdown(asOf, loanCalendarDay(plan.firstDue));
+  return loanCalendarPrompt(asOf, dates, fallback);
+}
+
+// Read-only reminder. The next date need not belong to stageDue's first unpaid
+// period; using the date to select an amount, settle a period or edit the plan is wrong.
+export function loanRepaymentCalendar(view: LoanView, account: Row, asOf: string) {
+  if (view.settled || (view.plan && view.remainingPrincipal <= 0)) return;
+  const fields = account.accountDisplay ?? {}, plan = view.plan;
+  const first = plan?.stage?.firstRepaymentDate ?? fields.firstRepaymentDate;
+  const dates = plan?.installments.filter(row => row.status === "remaining").map(row => row.date) ?? [];
+  const configured = nextCreditDates({firstRepaymentDate:first, loanTotalPeriods:view.periods, loanPaidPeriods:view.paid}, asOf, "loan").repayment;
+  const noMorePeriods = view.periods !== null && view.paid === view.periods;
+  const fallback = noMorePeriods ? undefined
+    : configured ?? upcomingCalendarDay(asOf, [first])?.days ?? monthlyDayCountdown(asOf, loanCalendarDay(first, fields.repaymentDay));
+  return loanCalendarPrompt(asOf, dates, fallback);
 }
 
 export function loanReminder(view: LoanView, account: Row, asOf: string) {
