@@ -226,6 +226,10 @@ class CreditDisplay(TestCase):
         self.assertEqual(result["members"], [3, 8])
         self.assertEqual(result["billingCycle"]["statementDate"], "2027-01-24")
         self.assertEqual(result["flowsCny"], {"6": "-14250", "20": "-7125", "21": "-4100", "22": "0", "23": "7100", "24": "-180", "26": "-2700"})
+        # The USD confirmed settlement rate prices that transaction, not all USD
+        # already on the card. HKD before its first dated quote remains unknown.
+        self.assertEqual(result["balancesCny"], {"6": "-14250", "20": "-21375", "21": "-24938", "22": None,
+                                               "23": "-18045", "24": "-18225", "26": "-26550"})
         dec, jan = (result["statements"][issue] for issue in ["2026-12-24", "2027-01-24"])
         self.assertEqual((dec["total"], dec["remaining"], dec["repaymentDate"]), ("7125", "25", "2027-01-11"))
         self.assertEqual((jan["start"], jan["total"], jan["remaining"]), ("2026-12-24", "4280", "4280"))
@@ -235,6 +239,7 @@ class CreditDisplay(TestCase):
         self.ledger.save(update_fields=["state"])
         _, missing = self.api("creditGroup", params)
         self.assertIsNone(missing["flowsCny"]["24"])
+        self.assertIsNone(missing["balancesCny"]["24"])
         self.assertIsNone(missing["statements"]["2027-01-24"]["total"])
         self.assertEqual(missing["statements"]["2026-12-24"]["remaining"], "25")
         state["settings"]["assetBooks"] = {"1": {"archivedAccounts": [3, 8]}}

@@ -4,16 +4,16 @@ import Icon from "./Icon.vue";
 import RevolvingCreditCards from "./RevolvingCreditCards.vue";
 import RevolvingCreditActivity from "./RevolvingCreditActivity.vue";
 import { assetGroupQuotaAmounts } from "./assetPreferences";
-import type { CreditActivityRow, CreditGroupPosting, CreditGroupProjection } from "./creditGroupDetail";
+import { creditBalance, creditRoute, creditTime, creditTone, type CreditActivityRow, type CreditGroupPosting, type CreditGroupProjection } from "./creditGroupDetail";
 import { creditPostingBadge, creditRowDecorations, type CreditMinor } from "./revolvingCredit";
 import { unassignedTransferRoute } from "./transferProjection";
-import { billClock, type Row } from "./store";
+import { timePrefs, type Row } from "./store";
 
 type Action = "entry" | "repayment" | "archive" | "adjust";
 const props = defineProps<{
   members: Row[]; asOf: string; debt: string; quota?: Row; fallbackHint?: string;
   projection?: CreditGroupProjection; loadFailed: boolean; rows: CreditGroupPosting[];
-  masked: boolean; showSigns: boolean; archived: boolean; transactionError?: string;
+  masked: boolean; archived: boolean; transactionError?: string;
   choices: Record<Action, string[]>;
   accountName: (id: number) => string | undefined;
   nativeMoney: (amount: number, code: string) => string;
@@ -73,7 +73,7 @@ function cny(cents: CreditMinor | bigint | undefined) {
   if (cents === undefined) return "—";
   return cents === null ? "缺少汇率" : props.cnyMoney(BigInt(cents));
 }
-function flowMoney(cents: CreditMinor | bigint | undefined) { return cny(props.projection ? cents : undefined); }
+
 const activity = computed<CreditActivityRow[]>(() => props.rows.map(({event, legs}) => {
   const name = props.accountName;
   const debit = event.postings.find(([, n]: number[]) => n < 0);
@@ -81,17 +81,35 @@ const activity = computed<CreditActivityRow[]>(() => props.rows.map(({event, leg
   const pair = ["transfer", "repayment"].includes(event.kind) && event.postings.length === 2 && debit && credit;
   const context = unassignedTransferRoute(event, name, props.archived ? "[外部账户]" : "") ??
     (pair ? [name(debit[0]), name(credit[0])].filter(Boolean).join(" → ") : undefined);
-  const money = ({account, amount}: CreditGroupPosting["legs"][number], n = amount, sign = false) =>
-    `${account.currency} ${props.masked ? "••••" : (sign && n > 0 && props.showSigns ? "+" : "") + props.nativeMoney(n, account.currency)}`;
+  const native = (n: number, code: string, sign = false) =>
+    props.masked ? "••••" : (sign && n > 0 ? "+" : "") + props.nativeMoney(n, code);
   const incoming = legs.some(leg => leg.amount > 0), outgoing = legs.some(leg => leg.amount < 0);
-  const inbound = incoming && !outgoing && (!debit || !props.members.some(a => a.id === debit[0]));
-  return {event, incoming, outgoing, flow:props.projection?.flowsCny[event.id] ?? null,
-    debt:legs.map(leg => money(leg, Math.max(0, -leg.balance))).join(" / "),
-    posting:{...creditPostingBadge(event, inbound, decorations.value, props.nativeMoney), mobile:true,
-      route:context ?? [...new Set(legs.map(leg => leg.account.name))].join(" · "),
-      time:[event.date.slice(5), billClock(event.time)].filter(Boolean).join(" "),
-      amount:legs.map(leg => money(leg, leg.amount, event.kind !== "opening")).join(" / "),
-      balance:legs.map(leg => money(leg, leg.balance)).join(" / "),
+  const internal = !!pair && props.members.some(a => a.id === debit[0]) && props.members.some(a => a.id === credit[0]);
+  const inbound = incoming && !outgoing && !internal;
+  const sign = event.kind !== "opening";
+  const exactNativeFlow = legs.every(leg => leg.account.currency === "CNY" || leg.amount === 0)
+    ? String(legs.reduce((sum, leg) => sum + BigInt(leg.amount), 0n)) : null;
+  const flow = props.projection?.flowsCny?.[event.id] ?? exactNativeFlow;
+  const balance = props.projection?.balancesCny?.[event.id];
+  const extra = creditPostingBadge(event, inbound, decorations.value, native);
+  const bonus = decorations.value.benefits.get(event.id)?.bonus;
+  const bonusCny = bonus === undefined ? undefined : props.projection?.flowsCny?.[bonus];
+  // An internal exchange's net flow is zero (or a fee): show its original legs, not a fictional settlement.
+  const legText = (leg: CreditGroupPosting["legs"][number]) =>
+    `${legs.length > 1 ? leg.account.currency + " " : ""}${native(leg.amount, leg.account.currency, sign)}`;
+  const amount = props.masked ? "••••" : internal || flow === null || (flow === "0" && legs.some(leg => leg.account.currency !== "CNY"))
+    ? legs.map(legText).join(" / ") : (sign && BigInt(flow) > 0n ? "+" : "") + cny(flow);
+  const figures = balance != null ? creditBalance(BigInt(balance), cny) : legs.length === 1
+    ? creditBalance(legs[0].balance, n => native(n, legs[0].account.currency))
+    : {balanceTitle:"", balance:props.masked ? "••••" : legs.map(leg => {
+      const line = creditBalance(leg.balance, n => native(n, leg.account.currency));
+      return `${line.balanceTitle}：${leg.account.currency} ${line.balance}`;
+    }).join(" / ")};
+  return {event, incoming, outgoing, flow, bonus,
+    posting:{...extra, ...figures, amount, creditTone:creditTone(extra.event, outgoing), route:creditRoute(context),
+      time:creditTime(event, timePrefs.value.billTime !== false),
+      discount:bonusCny == null ? extra.discount : cny(bonusCny),
+      unverified:!props.masked && (balance == null || flow === null || (bonus !== undefined && bonusCny == null)),
     }};
 }));
 const titles: Record<Action, string> = {entry:"选择金额币种", repayment:"选择入账金额币种", archive:"管理归档记录", adjust:"选择要调整的原币余额"};
@@ -131,8 +149,8 @@ const titles: Record<Action, string> = {entry:"选择金额币种", repayment:"�
     <p v-else-if="!projection" role="status">正在读取整卡账单…</p>
     <p v-else-if="!projection.billingCycle" role="status">暂无已核实的统一账期，流水按自然月排列。</p>
     <p v-if="transactionError" role="alert">{{ transactionError }}</p>
-    <RevolvingCreditActivity :rows="activity" :statements="projection?.statements" :as-of="asOf" :money="flowMoney"
-      :archived="archived" @transaction="(id, button) => emit('transaction', id, button)" />
+    <RevolvingCreditActivity :rows="activity" :statements="projection?.statements" :as-of="asOf" :money="cny"
+      @transaction="(id, button) => emit('transaction', id, button)" />
   </article>
 </template>
 

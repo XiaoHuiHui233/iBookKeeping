@@ -12,7 +12,7 @@ import Icon from "./Icon.vue";
 import { accountCreditProfile, assetLoanView } from "./assetPreferences";
 import { creditPostingBadge, creditRowDecorations, type CreditMinor, type RevolvingCredit } from "./revolvingCredit";
 import { nextCreditDates } from "./creditSchedule";
-import type { CreditActivityRow } from "./creditGroupDetail";
+import { creditBalance, creditRoute, creditTime, creditTone, type CreditActivityRow } from "./creditGroupDetail";
 import { describe } from "./currencyCatalog";
 import { bounds } from "./ledgerRange";
 import { billClock, book, month, profileId, s, timePrefs, today, type Row } from "./store";
@@ -205,10 +205,16 @@ const creditRows = computed<CreditActivityRow[]>(() => {
   return rows.map(row => {
     const view = postingView(row);
     const extra = creditPostingBadge(view.event, row.delta > 0, decorations, (amount, code) => money(amount, false, true, code));
-    return {event:row.event, flow:row.delta, incoming:row.delta > 0, outgoing:row.delta < 0, debt:money(Math.max(0, -row.balance)),
-      posting:{...view, ...extra, systemIcon:extra.systemIcon ?? view.systemIcon, discount:extra.discount ?? view.discount}};
+    return {
+      event:row.event, flow:row.delta, incoming:row.delta > 0, outgoing:row.delta < 0,
+      bonus:decorations.benefits.get(row.event.id)?.bonus,
+      posting:{...view, ...extra, ...creditBalance(row.balance, money), creditTone:creditTone(extra.event, row.delta < 0),
+        time:creditTime(row.event, timePrefs.value.billTime !== false), route:creditRoute(view.route),
+        amount:money(row.delta, row.event.kind !== "opening"), discount:extra.discount ?? view.discount},
+    };
   });
 });
+
 </script>
 
 <template>
@@ -217,7 +223,7 @@ const creditRows = computed<CreditActivityRow[]>(() => {
       :model="loan" :money="loanMoney" :editable="loanSettings && !archived" :disabled="blocked" :masked="masked"
       @back="closePlan" @edit="!writeDisabled && emit('planEdit', $event)" />
     <LoanAccountDetail v-else ref="loanDetail" :account="account" :model="loan" :flows="flows" :posting-view="postingView"
-      :mobile="mobile || archived" :title-id="titleId" :money="loanMoney" :show-signs="showSigns" :blocked="blocked" :can-enter="canEnter" :archived="archived"
+      :mobile="mobile || archived" :title-id="titleId" :money="loanMoney" :blocked="blocked" :can-enter="canEnter" :archived="archived"
       :repay="repay" :transaction-error="transactionError" :lookup-transaction="lookupTransaction" @transaction="viewTransaction" @plan="openPlan"
       @back="emit('back')" @entry="!writeDisabled && emit('entry', $event)" @adjust="!writeDisabled && emit('adjust', $event)"
       @repayment="!writeDisabled && emit('repayment', $event)">
@@ -262,7 +268,7 @@ const creditRows = computed<CreditActivityRow[]>(() => {
     <slot name="actions" />
     <p v-if="transactionError" class="account-flow-error" role="alert">{{ transactionError }}</p>
     <RevolvingCreditActivity v-if="revolving" :key="account.id" :rows="creditRows" :statements="creditView?.statements" :money="creditMoney"
-      :as-of="creditAsOf" :blocked="blocked" :archived="archived" @transaction="viewTransaction" />
+      :as-of="creditAsOf" :blocked="blocked" @transaction="viewTransaction" />
     <template v-else>
       <p v-if="!months.length" class="account-flow-empty" role="status">暂无交易</p>
       <details v-for="({month: period, rows, days}, index) in months" :key="period" class="account-period"

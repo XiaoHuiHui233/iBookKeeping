@@ -3,7 +3,9 @@ import { computed } from "vue";
 import { names, type Row } from "./store";
 import { eventCategoryLabel, categoryOperation } from "./categoryCatalog";
 import LedgerEventSymbol from "./LedgerEventSymbol.vue";
-const props = defineProps<{ event: Row; noteFirst?:boolean; systemIcon?:string }>();
+import Icon from "./Icon.vue";
+import type { CreditPostingTone } from "./creditGroupDetail";
+const props = defineProps<{ event: Row; noteFirst?:boolean; systemIcon?:string; creditTone?:CreditPostingTone }>();
 const operation = computed(() => categoryOperation(props.event.kind));
 const path = computed(
   () => props.event.categoryPath ?? props.event.category ?? "",
@@ -21,6 +23,22 @@ const title = computed(() => {
 });
 </script>
 <template>
-  <LedgerEventSymbol :event="event" :system-icon="systemIcon" fallback />
-  <span class="grow">{{ noteFirst ? event.note : title }}<slot :title="title" /></span>
+  <span v-if="creditTone && creditTone !== 'expense'" class="credit-posting-symbol" :data-tone="creditTone" aria-hidden="true">
+    <Icon :name="creditTone === 'benefit' ? 'gift' : creditTone === 'income' ? 'income' : event.kind === 'adjust' ? 'coins' : 'transfer'" :size="21" />
+  </span>
+  <LedgerEventSymbol v-else :event="event" :system-icon="systemIcon" :credit-expense="creditTone === 'expense'" fallback />
+  <span class="grow"><slot name="heading" :title="title">{{ noteFirst ? event.note : title }}</slot><slot :title="title" /></span>
 </template>
+
+<style scoped>
+.credit-posting-symbol {
+  display: grid;
+  place-items: center;
+  width: 35px;
+  height: 35px;
+  border-radius: 50%;
+  background: #d39a23;
+  color: #fff;
+}
+.credit-posting-symbol[data-tone=benefit], .credit-posting-symbol[data-tone=income] { background: #529d60; }
+</style>

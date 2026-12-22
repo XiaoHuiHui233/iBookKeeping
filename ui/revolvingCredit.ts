@@ -54,12 +54,12 @@ export function creditPostingBadge(event: Row, inbound: boolean, data: ReturnTyp
   money: (n: number, code: string) => string) {
   const benefit = data.benefits.get(event.id);
   const bonus = data.bonuses.has(event.id);
-  const repayment = !bonus && (benefit || (inbound && (event.kind === "repayment" || event.operationLabel === "还款")));
+  const repayment = !bonus && (benefit || (inbound && (["repayment", "transfer"].includes(event.kind) || event.operationLabel === "还款")));
   const title = bonus ? "还款优惠" : repayment ? "还款" : undefined;
   const progress = data.progress?.[event.id];
   return {
     event: title ? {...event, operationLabel: title} : event,
-    systemIcon: bonus ? "优惠" : repayment ? "转账" : undefined,
+
     discount: benefit && money(benefit.amount, benefit.currency),
     progress: progress && `分期 ${progress.ordinal}/${progress.count}`,
   };

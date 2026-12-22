@@ -14,6 +14,7 @@ const props = defineProps<{
   row?: Category;
   path: string;
   hasChildren?: boolean;
+  creditExpense?: boolean;
 }>();
 const token = computed(() => props.row?.icon || "");
 const art = computed(() => artwork(token.value));
@@ -42,10 +43,10 @@ const geometry = computed(() => {
     aria-hidden="true"
     class="category-symbol"
     :data-category-path="path"
-    :style="{ backgroundColor: row?.color }"
+    :style="{ backgroundColor: creditExpense ? '#eb6755' : row?.color }"
   >
     <img v-if="art" :src="art" alt="" draggable="false" />
-    <svg v-else-if="drawing" viewBox="0 0 24 24" class="illustration"><path :d="drawing[1]" :fill="drawing[0]"/><path :d="drawing[2]" fill="none"/></svg>
+    <svg v-else-if="drawing" viewBox="0 0 24 24" :class="{illustration: !creditExpense}"><path :d="drawing[1]" :fill="creditExpense ? 'none' : drawing[0]"/><path :d="drawing[2]" fill="none"/></svg>
     <span v-else-if="token.startsWith('emoji:')">{{ token.slice(6) }}</span>
     <span
       v-else-if="mask"
@@ -57,7 +58,7 @@ const geometry = computed(() => {
     <svg v-else viewBox="0 0 24 24">
       <path
         v-if="token.startsWith('color:') && colorful"
-        :fill="colorful[0]"
+        :fill="creditExpense ? 'none' : colorful[0]"
         :d="colorful[1]"
       />
       <path v-else :d="geometry" />

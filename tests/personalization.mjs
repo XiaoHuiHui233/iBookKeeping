@@ -204,7 +204,8 @@ globalThis.fetch = async (url, opts) => {
         pendingInstallments:march ? {total:'2345', interest:'120'} : null,
         repaymentBenefits:march ? {7815:{bonus:7816, amount:120, currency:'HKD'}} : {},
         installmentProgress:march ? {7810:{ordinal:2, count:5}} : {},
-        flowsCny:{7810:'-3600', 7811:'0', 7812:null, 7815:'840', 7816:'109'}};
+        flowsCny:{7810:'-3600', 7811:'0', 7812:null, 7815:'840', 7816:'109'},
+        balancesCny:{7810:'-7200', 7811:'-3600', 7812:null, 7815:'0', 7816:'-840'}};
       if (groupProjectionDelay) await groupProjectionDelay;
       break;
     }
@@ -261,6 +262,7 @@ globalThis.fetch = async (url, opts) => {
   return { ok: true, json: async () => result };
 };
 const sharedAssetRowScope = "data-v-asset-row-fixture";
+const creditPeriodScope = "data-v-credit-period-fixture", creditPostingScope = "data-v-credit-posting-fixture";
 const bundle = await build({
   stdin: {
     resolveDir: process.cwd(),
@@ -312,6 +314,28 @@ const bundle = await build({
         }));
         b.onLoad({ filter: /\.vue$/ }, ({ path }) => {
           const {descriptor} = parse(readFileSync(path, "utf8"));
+          const creditScope = path.endsWith("/CreditActivityPeriod.vue") ? creditPeriodScope
+            : path.endsWith("/AccountPostingRow.vue") ? creditPostingScope : undefined;
+          if (creditScope) {
+            const style = descriptor.styles.find(s => s.scoped);
+            assert.ok(style, "credit layout styles stay scoped");
+            const {code, errors} = compileStyle({source: style.content, filename: path, id: creditScope, scoped: true});
+            assert.equal(errors.length, 0);
+            if (creditScope === creditPeriodScope) {
+              assert.match(code, /\.credit-activity-period\[data-v-credit-period-fixture\][^}]*border-radius:\s*17px/);
+              assert.match(code, /\.credit-period-heading[^}]*min-block-size:\s*80px;[^}]*padding:\s*8px 15px/);
+              assert.match(code, /\[data-loan\][^}]*min-block-size:\s*64px/);
+              assert.match(code, /\.credit-period-chevron\[data-v-credit-period-fixture\][^}]*rotate\(90deg\)/);
+              assert.match(code, /prefers-reduced-motion: reduce[\s\S]*animation: none/);
+            } else {
+              assert.match(code, /\.credit-posting\[data-v-credit-posting-fixture\][^}]*--symbol-size:\s*35px/);
+              assert.match(code, /\.credit-posting\s*\+\s*\.credit-posting[^}]*inset: 0 0 auto 43px/);
+              assert.match(code, /\.credit-posting-time[^}]*overflow:\s*hidden;[^}]*text-overflow:\s*ellipsis/);
+            }
+            assert.doesNotMatch(code, /scaleX\(/);
+            const script = compileScript(descriptor, {id: creditScope, inlineTemplate: true, genDefaultAs: "creditLayout"});
+            return {loader: "ts", contents: `${script.content}\nObject.assign(creditLayout, {__scopeId: ${JSON.stringify(creditScope)}});\nexport default creditLayout;`};
+          }
           if (!path.endsWith("/AssetRowContent.vue")) {
             return {loader: "ts", contents: compileScript(descriptor, {id: path, inlineTemplate: true}).content};
           }
@@ -1620,18 +1644,23 @@ for (const [name, expected, rowAmount, exclusions] of [
   await clickAssetTarget(quota);
   const grouped = find(e => e.type === 'dialog' && e.props['data-credit-group'] === '8/73,74,75');
   const groupPostings = descendants(grouped).filter(e => e.type === 'button' && e.props['data-event-id']);
-  assert.deepEqual(groupPostings.map(e => e.props['data-event-id']), [7810, 7811, 7812, 7815, 7816], 'the real detail merges and sorts only current members, once per event');
+  assert.deepEqual(groupPostings.map(e => e.props['data-event-id']), [7810, 7811, 7812, 7816, 7815], 'one row per original event; verified benefit immediately precedes the related repayment');
   assert.match(contents(groupPostings[1]), /USD.*HKD/);
   const periods = descendants(grouped).filter(e => e.type === 'details' && e.props['data-statement-date']);
   assert.deepEqual(periods.map(e => e.props['data-statement-date']), ['2024-03-24']);
-  assert.match(contents(periods[0].children[0]), /账单金额 ¥21\.30000.*流出 ¥36\.00000.*流入 缺少汇率/);
-  assert.match(contents(groupPostings[0]), /GBP.*4\.00000/);
+  assert.equal(periods[0].children[0].props[creditPeriodScope], true);
+  assert.equal(groupPostings[0].props[creditPostingScope], true);
+  assert.match(contents(periods[0].children[0]), /2024年03月\s*02月24日 - 03月23日\s*账单金额: ¥21\.30000.*流出: ¥36\.00000.*流入: 缺少汇率/);
+  assert.match(contents(groupPostings[0]), /-¥36\.00000.*欠款：¥72\.00000/);
   assert.match(contents(groupPostings[0]), /分期 2\/5/);
-  assert.match(contents(groupPostings[3]), /还款.*合成还款备注.*优惠.*1\.20000/);
-  assert.match(contents(groupPostings[4]), /还款优惠.*合成原始优惠/);
-  const iconColor = row => descendants(row).find(e => e.props.class === 'system-symbol')?.props.style?.backgroundColor;
-  assert.ok(['#f9bf42', '#fff5ca'].includes(iconColor(groupPostings[3])), 'repayment symbol uses the yellow transfer palette');
-  assert.ok(['#6cc073', '#d1f4df'].includes(iconColor(groupPostings[4])), 'verified bonus uses the green benefit palette');
+  assert.equal(descendants(groupPostings[0]).filter(e => e.type === 'small' && contents(e) === '分期 2/5').length, 1);
+  assert.ok(descendants(groupPostings[0]).some(e => e.props['data-category-path'] === '示例' && e.props.style?.backgroundColor === '#eb6755'));
+  assert.doesNotMatch(contents(groupPostings[0]), /不计收支/);
+  assert.match(contents(groupPostings[2]), /HK\$7\.38000.*待核对/);
+  assert.match(contents(groupPostings[3]), /还款优惠.*03-01 12:00 · 还款.*\+¥1\.09000/);
+  assert.match(contents(groupPostings[4]), /还款.*合成还款备注.*测试账户 ➜ .*优惠 ¥1\.09000.*\+¥8\.40000.*余额：¥0\.00000/);
+  assert.equal(groupPostings[3].props['data-credit-tone'], 'benefit');
+  assert.equal(groupPostings[4].props['data-credit-tone'], 'payment');
   assert.match(contents(grouped), /分期待入账金额: ¥23\.45000 \(含利息: ¥1\.20000\)/);
   assert.match(contents(grouped), /2024年3月账单.*剩余应还 ¥12\.30000/);
   const olderBill = descendants(grouped).find(e => e.props['aria-label'] === '上一期账单');
@@ -1641,16 +1670,16 @@ for (const [name, expected, rowAmount, exclusions] of [
   const unpaid = descendants(grouped).find(e => e.props['aria-label'] === '下一期账单');
   unpaid.props.onClick();
   await settle();
-  const balanceMode = descendants(grouped).find(e => e.props['aria-label'] === '切换逐笔欠款或余额');
-  assert.match(contents(groupPostings[0]), /欠款/);
-  balanceMode.props.onClick();
-  await settle();
-  assert.match(contents(groupPostings[0]), /余额/);
-  assert.ok(descendants(periods[0]).some(e => e.type === 'summary' && contents(e).includes('流入 ¥9.49000')));
+  assert.ok(!descendants(grouped).some(e => e.props['aria-label'] === '切换逐笔欠款或余额'));
+  assert.ok(descendants(periods[0]).some(e => e.props.class === 'credit-day-heading' && contents(e).includes('流入: ¥9.49000')));
   await openPosting(groupPostings[1], 7811);
   history.back();
   await settle();
   assert.ok(document.activeElement === groupPostings[1]);
+  assert.match(contents(await openPosting(groupPostings[3], 7816)), /合成原始优惠/);
+  history.back();
+  await settle();
+  assert.ok(document.activeElement === groupPostings[3]);
   const pencil = descendants(grouped).find(e => e.props['aria-label'] === '调整余额');
   pencil.props.onClick({currentTarget:pencil});
   await settle();
@@ -1672,7 +1701,8 @@ for (const [name, expected, rowAmount, exclusions] of [
   await click(e => e.type === 'button' && contents(e) === '遮蔽金额');
   await clickAssetTarget(nameButton);
   const maskedGroup = find(isCreditDetail);
-  assert.match(contents(maskedGroup), /当前欠款 \(CNY\)••••.*可用额度: ••••.*流出 ••••流入 ••••.*GBP ••••/);
+  assert.match(contents(maskedGroup), /流出: ••••流入: ••••.*欠款：••••/);
+  assert.doesNotMatch(contents(maskedGroup), /[¥$]|8\.40000|72\.00000/);
   assert.doesNotMatch(contents(maskedGroup), /575\.00000|420\.00000|21\.30000|4\.00000/);
   await click(e => e.type === 'button' && e.props['aria-label'] === '返回' && descendants(maskedGroup).includes(e));
   await click(e => e.type === 'button' && contents(e) === '显示金额');
@@ -3023,18 +3053,25 @@ await chooseStatement("上一期账单");
 const byStatement = key => descendants(hiddenDialog).find(e => e.props["data-statement-date"] === key);
 const augustCreditFlow = byStatement("2023-08-31");
 const septemberCreditFlow = byStatement("2023-09-30");
-assert.match(contents(augustCreditFlow), /2023-07-31.*2023-08-30.*账单金额.*流出.*流入/);
+assert.match(contents(augustCreditFlow), /2023年08月\s*07月31日 - 08月30日.*账单金额: \$29\.00000.*流出: \$29\.00000.*流入: \$0\.00000/);
+assert.match(contents(septemberCreditFlow.children[0]), /2023年09月.*账单金额: 未出账/);
+assert.doesNotMatch(contents(septemberCreditFlow.children[0]), /账单金额: 未出账\s*\$/);
 assert.ok(descendants(augustCreditFlow).some(isPosting(271)) && descendants(augustCreditFlow).some(isPosting(272)));
 assert.ok(!descendants(augustCreditFlow).some(isPosting(273)) && descendants(septemberCreditFlow).some(isPosting(273)));
 assert.deepEqual(tagChips(descendants(descendants(septemberCreditFlow).find(isPosting(273)))), ["#test"], "credit statement repayment row uses the saved tag");
 assert.equal(augustCreditFlow.type, "details");
-assert.equal(descendants(augustCreditFlow).filter(e => e !== augustCreditFlow && e.type === "details").length, 2);
+assert.equal(descendants(augustCreditFlow).filter(e => e.props.class === "credit-day-heading").length, 2);
+assert.equal(septemberCreditFlow.props.open, true);
+assert.equal(augustCreditFlow.props.open, false);
+const expenseDay = descendants(augustCreditFlow).find(e => e.props.class === "credit-day-heading");
+assert.match(contents(expenseDay), /08-30 星期三.*流出:/);
+assert.doesNotMatch(contents(expenseDay), /流入:/);
 augustCreditFlow.props.onToggle({currentTarget:{open:true}});
 await settle();
 assert.equal(augustCreditFlow.props.open, true);
 const creditExpense = descendants(augustCreditFlow).find(isPosting(271));
 assert.deepEqual(tagChips(descendants(creditExpense)), ["#test"], "historical credit statement expense uses the saved tag");
-assert.match(contents(creditExpense), /-\$10\.25000.*欠款/);
+assert.match(contents(creditExpense), /-\$10\.25000.*欠款：/);
 const creditExpenseDetail = await openPosting(creditExpense, 271);
 assert.deepEqual(tagChips(descendants(creditExpenseDetail)), ["#test"]);
 await click(transactionClose);
@@ -3509,14 +3546,28 @@ const previousPosting = {
   }
   const creditDetail = mount(mod.exports.AccountDetail, {
     account: credit, mobile: true, showSigns: true, display: ledgerFmt,
-    flows: { "2024-03": [{ ...payment, delta: 500, balance: -5000 }] },
+    credit:{statementAsOf:'2024-03-06', statements:{
+      '2024-03-05':{statementDate:'2024-03-05', start:'2024-02-05', end:'2024-03-04', total:350, remaining:350},
+      '2024-01-05':{statementDate:'2024-01-05', start:'2023-12-05', end:'2024-01-04', total:200, remaining:0},
+    }},
+    flows: { "2024-03": [{ ...payment, delta: 500, balance: -5000 },
+      {event:{...payment.event, id:696, kind:'adjust', operationLabel:'余额调整', date:'2024-03-02', postings:[[credit.id,0]]}, delta:0, balance:0},
+      {event:{...payment.event, id:695, kind:'income', operationLabel:undefined, date:'2024-03-01', postings:[[credit.id,100]]}, delta:100, balance:100}],
+      '2023-12': [{event:{...payment.event,id:694,kind:'expense',operationLabel:undefined,date:'2023-12-22',postings:[[credit.id,-300]]},delta:-300,balance:-300}] },
   });
   const creditRow = creditDetail.all().find(isPosting(699));
   assert.deepEqual(tagChips(descendants(creditRow)), ["#还款样例"]);
-  assert.match(contents(creditRow), /\+\$5\.00.*欠款 \$50\.00/);
-  creditDetail.all().find(e => e.props['aria-label'] === '切换逐笔欠款或余额').props.onClick();
-  await settle();
-  assert.match(contents(creditRow), /\+\$5\.00.*余额 -\$50\.00/);
+  assert.match(contents(creditRow), /\+\$5\.00.*欠款：\$50\.00/);
+  const zero = creditDetail.all().find(isPosting(696));
+  assert.match(contents(zero), /余额调整.*03-02.*\$0\.00.*余额：\$0\.00/);
+  assert.equal(zero.props['data-credit-tone'], 'payment');
+  const zeroDay = creditDetail.all().find(e => e.props.class === 'credit-day-heading' && contents(e).includes('03-02'));
+  assert.doesNotMatch(contents(zeroDay), /流入|流出/);
+  assert.match(contents(creditDetail.all().find(isPosting(695))), /余额：\$1\.00/);
+  const yearPeriod = creditDetail.all().find(e => e.props['data-statement-date'] === '2024-01-05');
+  assert.equal(yearPeriod.props.open, false);
+  assert.match(contents(yearPeriod.children[0]), /2024年01月12月05日 - 01月04日\s*账单金额: \$2\.00.*流出: \$3\.00.*流入: \$0\.00/);
+  assert.match(contents(yearPeriod), /12-22 星期五/);
   creditDetail.unmount();
   s.accounts.splice(-2, 2);
 }

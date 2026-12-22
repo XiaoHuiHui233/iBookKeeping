@@ -7441,6 +7441,7 @@
 !/ledger/revolving_statements.py
 !/tests/test_revolving_credit.py
 !/ui/RevolvingCreditActivity.vue
+!/ui/CreditActivityPeriod.vue
 !/ui/RevolvingCreditCards.vue
 !/ui/revolvingCredit.ts
 !/docs/historical-loan-plan.md
@@ -7471,6 +7472,6 @@
 !/tests/test_transfer_endpoints.py
 !/dist/assets/BillMap-B_2XlUEk.css
 !/ui/transferProjection.ts
-!/dist/assets/BillMap-x7WNLcdc.js
-!/dist/assets/index-CknxqVmK.js
-!/dist/assets/index-Dux4Zx5q.css
+!/dist/assets/BillMap-DItaFnkx.js
+!/dist/assets/index-DQX9K6Fo.css
+!/dist/assets/index-Dwi7bvDK.js

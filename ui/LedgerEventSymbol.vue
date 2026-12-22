@@ -13,6 +13,7 @@ const props = defineProps<{
   fallback?: boolean;
   automaticOnly?: boolean;
   categoryOnly?: boolean;
+  creditExpense?: boolean;
 }>();
 const palette = {
   expense: { legacy: "#f16554", automatic: "#EF6454" },
@@ -57,10 +58,16 @@ const presentation = computed(() => {
 
 <template>
   <template v-if="!automaticOnly || (automatic && category)">
-    <SystemSymbol v-if="flowIcon && !categoryOnly" :name="flowIcon" />
+    <span v-if="creditExpense && !operation" class="credit-expense-symbol" aria-hidden="true"><Icon name="receipt" :size="20" /></span>
+    <CategorySymbol v-else-if="creditExpense" :row="category" :path="path" credit-expense />
+    <SystemSymbol v-else-if="flowIcon && !categoryOnly" :name="flowIcon" />
     <CategorySymbol v-else-if="operation" :row="presentation" :path="path" />
     <span v-else-if="fallback" class="badge">
       <Icon :name="['transfer', 'repayment'].includes(event.kind) ? 'transfer' : 'receipt'" />
     </span>
   </template>
 </template>
+
+<style scoped>
+.credit-expense-symbol { display: grid; place-items: center; width: 35px; height: 35px; border-radius: 50%; background: #eb6755; color: #fff; }
+</style>

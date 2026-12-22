@@ -6,6 +6,7 @@ export type CreditGroupProjection = RevolvingView<string | null> & {
   book: number; members: number[]; asOf: string; currency: "CNY"; schedule: Row;
   configuration: CreditGroupConfiguration;
   billingCycle: Period | null; statements: Record<string, RevolvingStatement<string | null>>; flowsCny: Record<number, string | null>;
+  balancesCny?: Record<number, string | null>;
 };
 export type CreditGroupConfiguration = {
   book: number; members: number[]; currency: "CNY"; revision: number; name: string; note: string;
@@ -16,10 +17,46 @@ export type CreditGroupPosting = { event: Row; legs: {account: Row; amount: numb
 export type CreditGroupSurface = "visible" | "hidden" | "archive";
 export type CreditGroupEntry = {members: number[]; surface: Exclude<CreditGroupSurface, "archive">; currency: string; side: "from" | "to"};
 
+export type CreditFlowMinor = bigint | number | null;
 export type Flow = { incoming: bigint | null; outgoing: bigint | null };
-export type CreditActivityRow = { event: Row; flow: CreditMinor; incoming: boolean; outgoing: boolean; debt: string;
-  posting: {event: Row; time: string; amount: string; balance: string; progress?: string;
-    route?: string; discount?: string; originalAmount?: string; initialBalance?: string; systemIcon?: string; mobile?: boolean; disabled?: boolean} };
+export type CreditPostingTone = "expense" | "payment" | "benefit" | "income";
+export type CreditPosting = {
+  event: Row; time: string; amount: string; balance: string; balanceTitle: string;
+  creditTone: CreditPostingTone; route?: string; progress?: string; discount?: string;
+  initialBalance?: string; originalAmount?: string; unverified?: boolean; disabled?: boolean;
+};
+export type CreditActivityRow = {
+  event: Row; flow: CreditMinor; incoming: boolean; outgoing: boolean;
+  posting: CreditPosting; bonus?: number;
+};
+
+export function creditBalance(value: bigint, format: (n: bigint) => string): { balanceTitle: string; balance: string };
+export function creditBalance(value: number, format: (n: number) => string): { balanceTitle: string; balance: string };
+export function creditBalance<T extends number | bigint>(value: T, format: (n: T) => string) {
+  return {balanceTitle: value < 0 ? "欠款" : "余额", balance: format((value < 0 ? -value : value) as T)};
+}
+export function creditTone(event: Row, outgoing = false): CreditPostingTone {
+  if (event.operationLabel === "还款优惠") return "benefit";
+  if (["还款", "贷款还款"].includes(event.operationLabel) || ["transfer", "repayment", "adjust", "opening", "metadata"].includes(event.kind)) return "payment";
+  return outgoing || ["expense", "installment"].includes(event.kind) ? "expense" : "income";
+}
+export const creditRoute = (route?: string) => route?.replace(/(^| )→(?= |$)/, "$1➜");
+export const creditTime = (event: Row, showClock: boolean) =>
+  [event.date.slice(5), showClock && event.time?.slice(0, 5)].filter(Boolean).join(" ");
+
+function pairBenefits(rows: CreditActivityRow[]) {
+  const byId = new Map(rows.map(row => [row.event.id, row]));
+  const above = new Map<number, CreditActivityRow>();
+  for (const row of rows) {
+    const bonus = row.bonus === undefined ? undefined : byId.get(row.bonus);
+    if (bonus) above.set(row.event.id, bonus);
+  }
+  const paired = new Set(above.values());
+  return rows.flatMap(row => {
+    const bonus = above.get(row.event.id);
+    return paired.has(row) ? [] : bonus ? [bonus, row] : [row];
+  });
+}
 const emptyFlow = () => ({incoming:0n, outgoing:0n});
 function addFlow(totals: Flow, row: CreditActivityRow) {
   if (row.event.kind === "opening") return;
@@ -56,12 +93,15 @@ export function groupPeriods(rows: CreditActivityRow[], statements?: Record<stri
     addFlow(day, row);
     addFlow(group, row);
   }
-  return groups;
+  return [...groups].sort(([a], [b]) => b.localeCompare(a)).map(([key, group]) => ({
+    key, ...group, days: [...group.days].sort(([a], [b]) => b.localeCompare(a))
+      .map(([date, day]) => ({date, ...day, rows: pairBenefits(day.rows)})),
+  }));
 }
 
-export function calendarMonthRange(day: string) {
+export function calendarMonthRange(day: string): [string, string] {
   const month = day.slice(0, 7);
   const end = new Date(`${month}-01T00:00:00Z`);
   end.setUTCMonth(end.getUTCMonth() + 1, 0);
-  return `${month}-01 至 ${month}-${end.getUTCDate()}`;
+  return [`${month}-01`, end.toISOString().slice(0, 10)];
 }

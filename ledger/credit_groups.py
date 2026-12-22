@@ -224,6 +224,28 @@ def _valuation(state, members):
     return convert
 
 
+def _running_balances_cny(rows, members, permitted, convert):
+    """Value the whole card after each original posting at its own dated quote.
+
+    The conversion of a transfer leg is not a quote for the existing balance.
+    Include all journal legs in the balances but emit only permitted row IDs.
+    """
+    def journal_key(row):
+        event, _ = row
+        clock = event.get("time") or "00:00"
+        return event["date"], clock + ":00" if len(clock) == 5 else clock, event["id"]
+
+    running = dict.fromkeys(members, 0)
+    values = {}
+    for event, legs in sorted(rows, key=journal_key):
+        for ident, amount in legs:
+            running[ident] += amount
+        if permitted is None or event["id"] in permitted:
+            amounts = [convert(event["date"], ident, amount, None) for ident, amount in running.items()]
+            values[event["id"]] = None if None in amounts else str(sum(amounts))
+    return values
+
+
 def group_detail(state, request):
     book, ids, surface, as_of = (request.get(k) for k in ("book", "members", "surface", "asOf"))
     require(2 <= iso_date(as_of).year <= 9997, "账单日期无效")
@@ -250,6 +272,7 @@ def group_detail(state, request):
     bonus_ids = {row["bonus"] for row in benefits.values()}
     convert = _valuation(scoped, members)
     flows = {}
+    journal_rows = []
     payments = defaultdict(int)
     net = defaultdict(int)
     openings = defaultdict(int)
@@ -264,6 +287,7 @@ def group_detail(state, request):
         legs = [(i, n) for i, n in event["postings"] if i in members]
         if not legs:
             continue
+        journal_rows.append((event, legs))
         if permitted is None or event["id"] in permitted:
             amounts = [convert(day, i, n, event) for i, n in legs]
             flows[event["id"]] = None if None in amounts else str(sum(amounts))
@@ -335,4 +359,5 @@ def group_detail(state, request):
                 installmentProgress={i: row for i, row in progress.items() if i in flows},
                 repaymentBenefits={i: row for i, row in benefits.items() if i in flows and row["bonus"] in flows},
                 billingCycle=active_cycle, statements=periods, flowsCny=flows,
+                balancesCny=_running_balances_cny(journal_rows, members, permitted, convert),
                 **({"currentBill": bill} if bill is not None else {}))

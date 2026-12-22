@@ -94,11 +94,12 @@ export function loanReminder(view: LoanView, account: Row, asOf: string) {
   return repayment === undefined ? "" : repayment === 0 ? "今日" : `${repayment} 天后`;
 }
 
-export function loanMonths(flows: LoanFlows, plan: HistoricalLoanPlan | undefined, monthOf: (date: string) => string) {
+export function loanMonths(flows: LoanFlows, plan: HistoricalLoanPlan | undefined) {
   type Day = { date: string; rows: { posting: LoanPosting; payment?: LoanPayment }[]; adjustments: LoanAdjustment[];
     incoming: number; outgoing: number };
   const months = new Map<string, Map<string, Day>>();
-  const add = (period: string, date: string) => {
+  const add = (date: string) => {
+    const period = date.slice(0, 7);
     let days = months.get(period);
     if (!days) months.set(period, days = new Map());
     let day = days.get(date);
@@ -106,9 +107,9 @@ export function loanMonths(flows: LoanFlows, plan: HistoricalLoanPlan | undefine
     return day;
   };
   const payments = new Map(plan?.payments.map(row => [row.principalEvent, row]));
-  for (const [period, postings] of Object.entries(flows)) for (const posting of postings) {
+  for (const postings of Object.values(flows)) for (const posting of postings) {
     const {event, delta} = posting;
-    const day = add(plan?.version === 2 ? event.date.slice(0, 7) : period, event.date), payment = payments.get(event.id);
+    const day = add(event.date), payment = payments.get(event.id);
     day.rows.push({posting, payment});
     // No money is moved by an opening balance or a plan-only change. A verified
     // interest leg is shown as part of the debit's account-side inflow only.
@@ -117,9 +118,9 @@ export function loanMonths(flows: LoanFlows, plan: HistoricalLoanPlan | undefine
       day.outgoing -= payment ? 0 : Math.min(0, delta);
     }
   }
-  for (const adjustment of plan?.adjustments ?? []) add(monthOf(adjustment.date), adjustment.date).adjustments.push(adjustment);
+  for (const adjustment of plan?.adjustments ?? []) add(adjustment.date).adjustments.push(adjustment);
   return [...months.keys()].sort().reverse().map(period => {
     const days = [...months.get(period)!.values()].sort((a, b) => b.date.localeCompare(a.date));
-    return {period, days, incoming: days.reduce((n, d) => n + d.incoming, 0), outgoing: days.reduce((n, d) => n + d.outgoing, 0)};
+    return {period, days, hasPostings: days.some(day => day.rows.length > 0), incoming: days.reduce((n, d) => n + d.incoming, 0), outgoing: days.reduce((n, d) => n + d.outgoing, 0)};
   });
 }

@@ -7318,6 +7318,7 @@
 !ui/AssetHeadline.vue
 !ledger/revolving_statements.py
 !ui/RevolvingCreditActivity.vue
+!ui/CreditActivityPeriod.vue
 !ui/RevolvingCreditCards.vue
 !ui/revolvingCredit.ts
 !ledger/historical_loan_plan.py
@@ -7335,6 +7336,6 @@
 !ledger/transfer_endpoints.py
 !dist/assets/BillMap-B_2XlUEk.css
 !ui/transferProjection.ts
-!dist/assets/BillMap-x7WNLcdc.js
-!dist/assets/index-CknxqVmK.js
-!dist/assets/index-Dux4Zx5q.css
+!dist/assets/BillMap-DItaFnkx.js
+!dist/assets/index-DQX9K6Fo.css
+!dist/assets/index-Dwi7bvDK.js

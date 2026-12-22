@@ -2367,7 +2367,7 @@ const detailDialog = ref<HTMLDialogElement>();
 type AccountTransactionOrigin = {
   key: string; id: number; account: number; scope: string; path: string; scroll?: number;
   view: "asset" | "hidden" | "archive" | "creditGroup"; groupToken?: string;
-  trigger: HTMLElement; returning?: boolean; after?: (row: Row) => void;
+  trigger: HTMLElement; returning?: boolean; after?: (row: Row) => void; loanPrincipal?: number;
 };
 const accountTransaction = shallowRef<AccountTransactionOrigin>();
 const archiveTransactionReadOnly = computed(() => accountTransaction.value?.view === "archive" ||
@@ -2418,6 +2418,26 @@ function accountTransactionEvent(id: number, accountId: number, view: AccountTra
     const principal = currentBookTransaction(payment.principalEvent);
     if (principal && principal.postings.some(([id]: number[]) => id === accountId) && accountReceiptVisible(account, principal, archived)) return event;
   }
+}
+const linkedLoanReceipt = computed(() => {
+  const origin = accountTransaction.value;
+  if (!origin || origin.view === "creditGroup" || !sameAccountTransactionOrigin(origin)) return;
+  const account = accounts.value.find(a => a.id === origin.account);
+  const principal = origin.loanPrincipal ?? origin.id;
+  const payment = account && assetLoanView(account)?.plan?.payments.find(row => row.principalEvent === principal);
+  if (!payment || payment.interestEvent == null) return;
+  const showingInterest = origin.id === payment.interestEvent;
+  const target = showingInterest ? principal : payment.interestEvent;
+  const event = accountTransactionEvent(target, origin.account, origin.view);
+  if (event) return {principal, event, label: showingInterest ? "本金原流水" : "利息原流水"};
+});
+function switchLoanReceipt() {
+  const origin = accountTransaction.value, link = linkedLoanReceipt.value;
+  if (!origin || origin.returning || !link || detail.value?.id !== origin.id) return;
+  // Keep the original modal/history entry and its row focus target. Only the
+  // exact, currently viewable receipt from the verified plan may be shown.
+  accountTransaction.value = {...origin, id:link.event.id, loanPrincipal:link.principal};
+  detail.value = link.event;
 }
 function openAccountTransaction(id: number, trigger: HTMLButtonElement, account?: number, view: AccountTransactionOrigin["view"] = "asset") {
   if (account === undefined || detail.value || accountTransaction.value || balanceAdjustment.value || editor.value || assetAction.value || assetActionBusy.value || hiddenAssetsReturning || !hiddenScope.value) return;
@@ -3473,6 +3493,7 @@ window.addEventListener("keydown", (e) => {
       <TransactionTags :event="detail" />
       </template>
       <small v-if="phoneBill" class="bill-reference">流水详情 #{{ detail.id }}<template v-if="billClock(detail.time) && detail.timezone"> · {{ detail.timezone }}</template></small>
+      <button v-if="linkedLoanReceipt" type="button" @click="switchLoanReceipt">{{ linkedLoanReceipt.label }}</button>
       <p>
         {{
           detail.location
@@ -3511,7 +3532,7 @@ window.addEventListener("keydown", (e) => {
     aria-label="账户详情" :data-credit-group="creditGroup.key" :data-credit-surface="activeAssetCreditGroup?.surface"
     @cancel.stop.prevent="creditGroupDetail?.back()" @keydown="cycleFocus($event, creditGroupDialog)">
     <AssetCreditGroupDetail ref="creditGroupDetail" :members="creditGroupMembers" :as-of="assetDisplayDay"
-      :masked="hidden" :show-signs="personal.showSigns" :archived="activeAssetCreditGroup?.surface === 'archive'"
+      :masked="hidden" :archived="activeAssetCreditGroup?.surface === 'archive'"
       :rows="creditGroupPostings" :projection="groupProjection" :load-failed="groupProjectionFailed"
       :debt="creditGroupDebt" :quota="creditGroup.quota" :fallback-hint="creditGroup.schedule?.hint"
       :choices="creditGroupChoices" :account-name="id => creditGroupNames.get(id)" :native-money="creditAssetMoney" :cny-money="formatCnyMoney"
