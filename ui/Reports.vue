@@ -13,6 +13,8 @@ import CategorySymbol from "./CategorySymbol.vue";
 import LedgerCategory from "./LedgerCategory.vue";
 import TransactionTags from "./TransactionTags.vue";
 import ReportCategoryRing from "./ReportCategoryRing.vue";
+import AnnualReportSummary from "./AnnualReportSummary.vue";
+import { annualMonths, summarizeAnnualMonths } from "./reportPeriods";
 import Icon from "./Icon.vue";
 import { ref, computed, watch } from "vue";
 import {
@@ -154,6 +156,10 @@ function dayLabel(date: string) {
   return period.value === "week" ? "周" + "日一二三四五六"[new Date(date + "T00:00:00Z").getUTCDay()] : date.slice(5);
 }
 const tableDays = computed(() => tablet.value ? detailDays.value : [...detailDays.value].reverse());
+const annualColor = ref(false);
+const annualSummary = computed(() => period.value === "year" && r.value
+  ? summarizeAnnualMonths(annualMonths(r.value.days, r.value.today ?? today()), statistics.value.showEmpty !== false)
+  : undefined);
 const expand = ref({ balance: false, claims: true, flow: false, exchange: false });
 const drill = ref<HTMLDialogElement>();
 const drillLabel = ref("");
@@ -427,6 +433,18 @@ function openSheet(kind: "filters" | "share") {
 }
 function closeSheet() {
   dialog.value?.close();
+}
+function saveSharedReport() {
+  if (!r.value) return;
+  if (annualSummary.value) {
+    const data: Row = { ...r.value, annualSummary: annualSummary.value };
+    // Drill-down IDs are internal to the report, not a part of the shared annual summary.
+    delete data.metricRows;
+    download(data, "期间报表.json");
+  } else {
+    download(r.value, "期间报表.json");
+  }
+  closeSheet();
 }
 function applyFilters() {
   if (draft.value) filters.value = draft.value;
@@ -779,7 +797,11 @@ const area = computed(() =>
           资产按所选账本、账户及币种统计，包含期初余额。标签筛选仅作用于收支。
         </p>
       </section>
-      <section v-if="chart==='summary'">
+      <section v-if="chart==='summary' && annualSummary" class="annual-summary-card">
+        <AnnualReportSummary :summary="annualSummary" :currency="r.currency" :color="annualColor"
+          @toggle-color="annualColor = !annualColor" @share="openSheet('share')" />
+      </section>
+      <section v-else-if="chart==='summary'">
         <div class="heading">
           <h2><Icon name="layers"/>{{ {month:"月",week:"周",year:"年",custom:"自定义"}[period] }}账单汇总 ({{ currency }})</h2>
           <button :aria-pressed="color" @click="color=!color">{{ tablet || color ? '显示结余颜色' : '不显示结余颜色' }} ⇄</button>
@@ -819,7 +841,7 @@ const area = computed(() =>
         </div><button v-if="tablet" @click="openSheet('share')">分享预览</button>
         <p :class="{'sr-only':!tablet}">日均按区间全部 {{ r.days.length }} 天计算</p>
       </section>
-      <button v-if="chart==='summary' && !tablet" class="share-report" @click="openSheet('share')">分享当前页面 <Icon name="right" :size="14"/></button>
+      <button v-if="chart==='summary' && !annualSummary && !tablet" class="share-report" @click="openSheet('share')">分享当前页面 <Icon name="right" :size="14"/></button>
       </template></div></div>
     </template>
     <dialog class="metric-drill" ref="drill" :aria-label="drillLabel">
@@ -896,16 +918,11 @@ const area = computed(() =>
             {{ labels[k] }} · {{ scopeNames(k) }}
           </p>
           <p>{{ tablet && period==="month" ? r.start.slice(0,4)+"年"+Number(r.start.slice(5,7))+"月" : r.start+" 至 "+r.end }} · {{ currency }}</p>
-          <p>支出 {{ fmt(r.expense) }}　收入 {{ fmt(r.income) }}</p>
-          <p>导出内容含当前筛选的每日汇总、资产趋势及分类排行。</p>
-          <button
-            @click="
-              download(r, '期间报表.json');
-              closeSheet();
-            "
-          >
-            保存报表
-          </button>
+          <AnnualReportSummary v-if="annualSummary" class="annual-preview" preview
+            :summary="annualSummary" :currency="r.currency" :color="annualColor" />
+          <p v-else>支出 {{ fmt(r.expense) }}　收入 {{ fmt(r.income) }}</p>
+          <p>导出内容含当前筛选的{{ annualSummary ? '月度汇总、' : '' }}每日汇总、资产趋势及分类排行。</p>
+          <button @click="saveSharedReport">保存报表</button>
         </div>
       </div>
     </dialog>
@@ -1285,6 +1302,7 @@ const area = computed(() =>
   overflow: auto;
   padding: 4px 16px max(24px, env(safe-area-inset-bottom));
 }
+.annual-preview { margin-block: 15px 12px; }
 .reports fieldset {
   min-width: 0;
   border: 0;
@@ -1353,6 +1371,7 @@ const area = computed(() =>
   .period button { display: grid; place-items: center; background: transparent; }
   .period button svg { width: 24px; height: 24px; background: #3478f6; color:white; border-radius:50%; fill:none; stroke:currentColor; stroke-width:3; stroke-linecap:round; stroke-linejoin:round; }
   .reports section { padding: 9px 15px 10px; border-radius: 22px; margin-block: 10px; }
+  .reports .annual-summary-card { background: light-dark(var(--card), #1c1c1e); }
   .heading { min-height: 22px; gap: 5px; }
   .heading h2 { margin-right: auto; font-size: 15px; display: flex; align-items: center; font-weight: 500; }
   .heading h2 svg { width: 16px; height: 16px; margin-right: 8px; border-radius: 5px; color: white; background: #ffce34; padding: 2px; }
@@ -1484,4 +1503,7 @@ const area = computed(() =>
   color: var(--text);
 }
 .category-tabs button[aria-pressed="true"] { background: #555459; color: white; }
+@media (max-width: 600px) {
+  .annual-summary-card { margin-inline: 2px; }
+}
 </style>

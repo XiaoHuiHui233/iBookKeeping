@@ -41,3 +41,29 @@ export function annualMonths(days: Row[], asOf: string): Row[] {
   }
   return months;
 }
+
+const annualAmounts = ["expense", "income", "surplus"] as const;
+type AnnualAmounts = Record<typeof annualAmounts[number], number>;
+export type AnnualSummary = ReturnType<typeof summarizeAnnualMonths>;
+
+export function summarizeAnnualMonths(months: Row[], showEmpty: boolean) {
+  const total = months.reduce<AnnualAmounts>((sum, month) => {
+    for (const key of annualAmounts) sum[key] += month[key];
+    return sum;
+  }, { expense: 0, income: 0, surplus: 0 });
+  const monthCount = months.length;
+  const perMonth = (amount: number) => {
+    const magnitude = Math.round(Math.abs(amount) / monthCount);
+    return amount < 0 && magnitude ? -magnitude : magnitude;
+  };
+  const average = monthCount ? {
+    expense: perMonth(total.expense), income: perMonth(total.income), surplus: perMonth(total.surplus),
+  } : null;
+  return {
+    total, average, monthCount,
+    months: months.filter(month => showEmpty || month.hasActivity).reverse().map(month => ({
+      month: month.month as string, expense: month.expense as number,
+      income: month.income as number, surplus: month.surplus as number,
+    })),
+  };
+}

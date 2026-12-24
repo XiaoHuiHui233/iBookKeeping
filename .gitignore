@@ -7257,6 +7257,7 @@
 !/tests/category-report.mjs
 !/tests/category-report-ranking.mjs
 !/tests/report-periods.mjs
+!/tests/annual-summary.mjs
 !/tests/test_category_report.py
 !/tests/reimbursement-flow-browser.mjs
 !/tests/savings-creation.mjs
@@ -7286,6 +7287,7 @@
 !/ui/AccountPostingRow.vue
 !/ui/AmountCalculator.vue
 !/ui/AmountExpressionField.vue
+!/ui/AnnualReportSummary.vue
 !/ui/App.vue
 !/ui/AppearanceSettings.vue
 !/ui/ArchivedAccounts.vue
