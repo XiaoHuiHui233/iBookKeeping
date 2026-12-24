@@ -20,8 +20,10 @@ export type CategoryRankContext = Omit<CategoryReportRequest, "owner" | "categor
 };
 export type OpenCategoryRank = (id: string, descendants: boolean, event: MouseEvent, rank: CategoryRankContext) => void;
 export type CategoryReportRow = { event: Row; amount: number };
+type UnlinkedCategoryDay = { date: string; amount: number; count: number };
 export type CategoryReportData = {
   start: string; end: string; today: string; currency: string; amount: number; rows: CategoryReportRow[];
+  unlinkedDays?: UnlinkedCategoryDay[];
 };
 
 export const dayCount = (start: string, end: string) => (Date.parse(end) - Date.parse(start)) / 86400000 + 1;
@@ -46,6 +48,7 @@ export function categoryPeriodTitle(start: string, end: string, period: string) 
 export const dayOfWeek = (date: string) => "日一二三四五六"[new Date(date + "T00:00:00Z").getUTCDay()];
 export function categoryDays(data: CategoryReportData) {
   const groups = new Map<string, CategoryReportRow[]>();
+  const unlinkedDays = new Map(data.unlinkedDays?.map(day => [day.date, day]));
   for (const row of data.rows) {
     const date = row.event.date;
     const group = groups.get(date) ?? [];
@@ -55,17 +58,21 @@ export function categoryDays(data: CategoryReportData) {
   return Array.from({ length: dayCount(data.start, data.end) }, (_, i) => {
     const date = moveDate(data.start, i);
     const rows = groups.get(date) ?? [];
-    return { date, rows, amount: rows.reduce((sum, row) => sum + row.amount, 0) };
+    const unlinked = unlinkedDays.get(date);
+    return { date, rows, unlinked, count: rows.length + (unlinked?.count ?? 0),
+      amount: rows.reduce((sum, row) => sum + row.amount, unlinked?.amount ?? 0) };
   });
 }
 
 export function categoryMeans(data: CategoryReportData, days: ReturnType<typeof categoryDays>) {
-  const activeDays = days.filter(day => day.rows.length).length;
+  const activeDays = days.filter(day => day.count > 0).length;
+  const count = days.reduce((sum, day) => sum + day.count, 0);
   const elapsed = days.filter(day => day.date <= data.today);
   // Inferred from the provided example: the summary divides by active days;
   // the chart includes elapsed zero-activity days but never future days.
   return {
-    perBill: data.rows.length ? data.amount / data.rows.length : 0,
+    count,
+    perBill: count ? data.amount / count : 0,
     activeDay: activeDays ? data.amount / activeDays : 0,
     trend: elapsed.length ? elapsed.reduce((sum, day) => sum + day.amount, 0) / elapsed.length : 0,
   };

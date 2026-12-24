@@ -46,7 +46,7 @@ export async function assertCategoryReport({ application, settle, contents, desc
     for (const fn of node.fixtureHandlers?.get(name) ?? []) fn({ target:node });
   };
   const requests = [];
-  let hold, rejectRows = false;
+  let hold, rejectRows = false, includeUnlinked = false;
   const originalFetch = globalThis.fetch;
   const originalQueryAll = document.querySelectorAll;
   const originalEvents = s.events, priorTablet = tablet.value;
@@ -105,6 +105,10 @@ export async function assertCategoryReport({ application, settle, contents, desc
       const rows = totals(metric).filter(r => r.event.book === book && r.event.kind === operation &&
         path === (descendants ? r.root : r.path));
       const response = { rows, amount:sum(rows), start, end, today:tuesday, currency:p.currency };
+      if (includeUnlinked && path === solo) {
+        response.unlinkedDays = [{date:baseDay, amount:700, count:2}, {date:tuesday, amount:-100, count:1}];
+        response.amount += 600;
+      }
       if (rejectRows && rows.length) response.rows = [{...rows[0], event:{...rows[0].event, book:666}}];
       return {ok:true, json:async () => response};
     }
@@ -157,6 +161,24 @@ export async function assertCategoryReport({ application, settle, contents, desc
     assert.equal(document.activeElement === leafless, true, "return focuses the same source row");
     assert.equal(window.scrollY, 416);
     assert.equal(named("周").props["aria-pressed"], true);
+
+    includeUnlinked = true;
+    await click(leafless);
+    assert.deepEqual([stat("总金额"), stat("统计笔数"), stat("平均每笔"), stat("平均每日")], ["¥18.00", "4", "¥4.50", "¥9.00"]);
+    assert.deepEqual(plotDays().slice(0, 2).map(day => day.props["aria-label"]), [`${baseDay} ¥7.00`, `${tuesday} ¥11.00`]);
+    const unlinked = date => pageNodes().find(n => n.props["data-category-unlinked-day"] === date);
+    assert.equal(unlinked(baseDay)?.type, "div", "historical subtotal has no transaction button");
+    assert.match(contents(unlinked(baseDay)), /仅有汇总.*2.*¥7\.00/);
+    assert.match(contents(unlinked(tuesday)), /仅有汇总.*1.*-¥1\.00/);
+    assert.deepEqual(postedIds(), [126]);
+    await click(plotDays()[0]);
+    await click(pageButton(`查看 ${baseDay} 账单`));
+    assert.equal(unlinked(baseDay)?.type, "div", "single-day details retain a subtotal with no original event");
+    assert.equal(unlinked(tuesday), undefined);
+    assert.deepEqual(postedIds(), []);
+    await pageBack();
+    await pageBack();
+    includeUnlinked = false;
 
     // Independent arrow, exact secondary path, same-name direct row, and all-level mode.
     const head = marker(8, "expense", root, "root"), expand = arrow(root);

@@ -27,17 +27,23 @@ export async function assertReportMetricTiles({ application, settle, contents, d
   const events = [row(6100), row(6101,{book:9}), row(6103,{postings:[[4,-500]]}),
     row(6104,{date:"2029-12-31"}), row(6105,{postings:[[80,-500]]}), row(6106,{excludeStats:true}), row(6107,{tags:["其他"]}), row(6108),
     row(6110,{kind:"refund"}), row(6111,{kind:"transfer",currency:"USD",gross:300,postings:[[81,-300],[3,2145]]}),
-    row(6112,{currency:"USD",gross:200,postings:[[81,-200]]})];
+    row(6112,{currency:"USD",gross:200,postings:[[81,-200]]}), row(6120,{expense:340,postings:[[3,-340]]}),
+    row(6121,{expense:1200,postings:[[3,-1200]]}), row(6122,{kind:"receipt",isReimbursementReceipt:true,income:250,postings:[[3,1450]]}),
+    row(6123,{expense:1100,postings:[[3,-1100]]}),
+    row(51,{expense:800,postings:[[3,-800]]}), row(52,{expense:1200,postings:[[3,-1200]]}),
+    row(53,{kind:"refund",isReimbursementReceipt:true,date:"2030-02-08",postings:[[3,800]]}),
+    row(54,{kind:"refund",isReimbursementReceipt:true,date:"2030-02-08",postings:[[3,1300]]}),
+    row(55,{expense:500,date:"2030-02-10",postings:[[3,-500]]})];
   const originalFetch = globalThis.fetch;
   const before = Object.fromEntries(["books", "events", "accounts", "settings", "tagCatalogs"].map(key => [key, s[key]]));
   const beforeState = Object.fromEntries(Object.keys(before).map(key => [key, state[key]]));
   const [oldBook, oldCurrency, oldTablet, writeCount] = [book.value, currency.value, tablet.value, writes.length];
   const requestLog = [];
-  let legacy = false, noDays = false, verifiedRefund = false;
+  let legacy = false, noDays = false, verifiedRefund = false, incomplete = false, verifiedClaims = false, migratedClaims = false;
   Object.assign(state, { books:[{id:8,name:"合成甲"},{id:9,name:"合成乙"}], events,
     accounts:[{id:3,name:"合成账户",currency:"CNY"},{id:4,name:"另一账户",currency:"CNY"},{id:80,name:"隐藏账户",currency:"CNY",visible:false},{id:81,name:"外币账户",currency:"USD"}],
     settings:{...s.settings, multiBookEnabled:true, showRefundReceipts:false,
-      assetBooks:{8:{enabled:true,hiddenBills:false}}, statistics:{order:["flow","balance","claims"], customRange:true}},
+      assetBooks:{8:{enabled:true,hiddenBills:false}}, statistics:{order:["flow","balance","claims","assets","summary"], customRange:true}},
     tagCatalogs:{8:{enabled:true,groups:[],tags:[{name:"合成",color:"#ffcc44",group:null}]}} });
   Object.assign(s, Object.fromEntries(Object.keys(before).map(key => [key, state[key]])));
   book.value = 8;
@@ -60,6 +66,24 @@ export async function assertReportMetricTiles({ application, settle, contents, d
         {eventId:6103,amount:600}, {eventId:6104,amount:700}, {eventId:6105,amount:800},
         {eventId:6106,amount:900}, {eventId:6107,amount:1000}, {eventId:6108,amount:100}, {eventId:6108,amount:200},
         {eventId:6110,amount:500},{eventId:99999,amount:1000}], 转账:[{eventId:6111,amount:2145}], 支出:[{eventId:6112,amount:1437}], 已报销:[{eventId:6100,amount:50}] };
+      if (incomplete && params.convert) {
+        response.flowMissing = ["JPY", "USD"];
+        response.metricTotals.支出 = null;
+        delete response.metricTotals.结余;
+      }
+      if (verifiedClaims) {
+        Object.assign(response.metricTotals, {待报销:340, 已报销:2300, 报销入账:1450, 报销收入:250});
+        Object.assign(response.metricRows, {待报销:[{eventId:6120,amount:340}],
+          已报销:[{eventId:6121,amount:1200},{eventId:6123,amount:1100}],
+          报销入账:[{eventId:6122,amount:1450}], 报销收入:[{eventId:6122,amount:250}]});
+      }
+      if (migratedClaims) {
+        // Match the four metrics and authorized IDs of the SQLite projection's migrated claim fixture.
+        Object.assign(response.metricTotals, {待报销:300, 已报销:2000, 报销入账:2100, 报销收入:100});
+        Object.assign(response.metricRows, {待报销:[{eventId:55,amount:300}],
+          已报销:[{eventId:51,amount:800},{eventId:52,amount:1200}],
+          报销入账:[{eventId:53,amount:800},{eventId:54,amount:1300}], 报销收入:[]});
+      }
     }
     if (noDays) response.days = [];
     return {ok:true,json:async () => response};
@@ -152,10 +176,68 @@ export async function assertReportMetricTiles({ application, settle, contents, d
     assert.equal(amount("退款"), "¥9.30", "cash refund, including excess, is separate from refund income");
     assert.equal(amount("退款收入"), "¥2.20");
 
+    incomplete = true;
+    await click(button("汇率折算设置"));
+    const conversion = nodes().find(n => n.type === "input" && contents(n.parent).includes("按各日有效汇率折算为"));
+    assert.ok(conversion, "the report exposes the conversion toggle");
+    conversion.checked = true;
+    for (const fn of conversion.fixtureHandlers.get("change") ?? []) fn({target:conversion});
+    await settle();
+    assert.equal(requestLog.at(-1).convert, true);
+    assert.equal(amount("支出"), "—", "a proved subtotal must not replace the missing complete expense");
+    assert.equal(amount("月均支出"), "—");
+    assert.equal(amount("结余"), "—");
+    const fxNote = scope => scope.find(n => n.props["data-report-flow-warning"] !== undefined);
+    assert.match(contents(fxNote(nodes())), /JPY、USD.*缺少.*只统计已核实金额/);
+    await click(tile("支出"));
+    assert.deepEqual(drillIds(), [6112]);
+    assert.match(contents(fxNote(descendants(drill()))), /只统计已核实金额/);
+    assert.match(contents(drill()), /¥14\.37/);
+    assert.doesNotMatch(contents(drill()), /¥1,400\.45/);
+    await click(descendants(drill()).find(n => n.type === "button" && contents(n) === "返回"));
+    await click(nodes().find(n => n.type === "button" && n.props.class === "annual-share"));
+    const share = nodes().find(n => n.type === "dialog" && n.open);
+    assert.ok(fxNote(descendants(share)), "the shared-report preview must also identify the subtotal");
+    await click(descendants(share).find(n => n.props["aria-label"] === "关闭"));
+    incomplete = false;
+
+    verifiedClaims = true;
+    await click(button("下期"));
+    await click(toggle());
+    const claimCases = [
+      ["待报销", "¥3.40", [[6120, "¥3.40"]]],
+      ["已报销", "¥23.00", [[6123, "¥11.00"], [6121, "¥12.00"]]],
+      ["报销入账", "¥14.50", [[6122, "¥14.50"]]],
+      ["报销收入", "¥2.50", [[6122, "¥2.50"]]],
+    ];
+    for (const [label, total, contributions] of claimCases) {
+      assert.equal(amount(label), total, `${label} uses the precise independent server total`);
+      await click(tile(label));
+      assert.deepEqual(drillIds(), contributions.map(([id]) => id));
+      for (const [id, value] of contributions) {
+        const row = descendants(drill()).find(n => n.props["data-report-metric-event"] === id);
+        assert.equal(contents(row.children.at(-1)), value, `${label}: contribution is not recomputed from the receipt`);
+      }
+      await click(descendants(drill()).find(n => n.type === "button" && contents(n) === "返回"));
+    }
+    verifiedClaims = false;
+    migratedClaims = true;
+    s.settings.showRefundReceipts = true;
+    await click(button("上期"));
+    assert.deepEqual(ordered("claims").map(amount), ["¥3.00", "¥20.00", "¥21.00", "¥1.00"]);
+    for (const [label, ids] of [["待报销",[55]],["已报销",[52,51]],["报销入账",[54,53]]]) {
+      await click(tile(label));
+      assert.deepEqual(drillIds(), ids);
+      await click(descendants(drill()).find(n => n.type === "button" && contents(n) === "返回"));
+    }
+    assert.equal(tile("报销收入").type, "div", "a migrated aggregate without an event is not a detail link");
+    await click(toggle());
+
     legacy = true;
     currency.value = "USD";
     await settle();
     assert.equal(requestLog.at(-1).currency, "USD");
+    assert.equal(fxNote(nodes()), undefined, "an older report without missing rates gets no spurious warning");
     assert.equal(amount("退款"), "—", "the legacy refund offset does not establish cash received");
     await click(toggle());
     assert.match(amount("报销入账"), /12\.40/);

@@ -35,9 +35,9 @@ watch([query, () => s.events, retry], async ([request], [previous], onCleanup) =
       throw Error("返回的账本或币种与分类筛选不一致");
     result.value = data;
     if (request !== previous || selected.value < data.start || selected.value > data.end) {
-      const recent = data.rows[0]?.event.date;
+      const recent = [...(data.unlinkedDays ?? []).map(day => day.date), data.rows[0]?.event.date ?? ""].sort().at(-1);
       selected.value = data.today >= data.start && data.today <= data.end ? data.today
-        : recent ?? (data.today < data.start ? data.start : data.end);
+        : recent || (data.today < data.start ? data.start : data.end);
     }
   } catch (error) {
     if (!controller.signal.aborted) failed.value = error instanceof Error ? error.message : "无法读取分类统计";
@@ -59,13 +59,13 @@ const activeDay = computed(() => days.value.find(day => day.date === selected.va
 const means = computed(() => result.value ? categoryMeans(result.value, days.value) : undefined);
 const cards = computed(() => [
   { label: "总金额", value: money(result.value?.amount ?? 0) },
-  { label: "账单数", value: String(result.value?.rows.length ?? 0) },
+  { label: result.value?.unlinkedDays?.length ? "统计笔数" : "账单数", value: String(means.value?.count ?? 0) },
   { label: "平均每笔", value: money(means.value?.perBill ?? 0) },
   { label: "平均每日", value: money(means.value?.activeDay ?? 0) },
 ]);
 const bounds = computed(() => result.value && categoryPeriodTitle(result.value.start, result.value.end, query.value.period));
-const groups = computed(() => days.value.filter(day => bills.value && bills.value !== "all"
-  ? day.date === bills.value && day.rows.length : day.rows.length).reverse());
+const groups = computed(() => days.value.filter(day => (day.rows.length || day.unlinked) &&
+  (!bills.value || bills.value === "all" || day.date === bills.value)).reverse());
 const plot = computed(() => {
   const extents = days.value.map(day => day.amount);
   const max = Math.max(0, ...extents), min = Math.min(0, ...extents), span = max - min || 1;
@@ -184,6 +184,9 @@ watch([selected, days, bills], () => {
                 <span class="category-posting-amount"><b>{{ signedMoney(row.amount) }}</b>
                   <small>{{ row.event.postings.length ? acct(row.event.postings[0][0]) : '无账户' }}</small></span>
               </button>
+              <div v-if="group.unlinked" class="category-unlinked" :data-category-unlinked-day="group.date">
+                <span>仅有汇总 · {{ group.unlinked.count }} 项</span><b>{{ money(group.unlinked.amount) }}</b>
+              </div>
             </div>
           </section>
         </section>
@@ -247,6 +250,9 @@ watch([selected, days, bills], () => {
 .category-ledger-card { border-radius: 15px; background: var(--card); overflow: hidden; }
 .category-posting { display: grid; grid-template-columns: 35px minmax(0, 1fr) minmax(0, auto); gap: 9px; align-items: start; width: 100%; min-height: 64px; text-align: start; padding: 10px 11px; background: none; border-radius: 0; }
 .category-posting + .category-posting { border-top: 1px solid var(--line); }
+.category-posting + .category-unlinked { border-top: 1px solid var(--line); }
+.category-unlinked { display: flex; justify-content: space-between; gap: 8px; padding: 10px 11px; font-size: 13px; }
+.category-unlinked span { color: var(--muted); }
 .category-posting :deep(:is(.category-symbol, .system-symbol, .badge)) { width: 35px; height: 35px; }
 .category-posting :deep(.grow) { min-width: 0; overflow-wrap: anywhere; }
 .category-posting-note { text-overflow: ellipsis; white-space: nowrap; overflow: hidden; }

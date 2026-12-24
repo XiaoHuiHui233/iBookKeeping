@@ -174,6 +174,12 @@ const metricFormat = computed(() => new Intl.NumberFormat("zh-CN", {
   style: "currency", currency: r.value?.currency ?? currency.value, minimumFractionDigits: 2, maximumFractionDigits: 2,
 }));
 const metricMoney = (amount: number | null) => amount === null ? "—" : metricFormat.value.format(amount / 100);
+const flowWarning = computed(() => {
+  const missing: unknown = r.value?.flowMissing;
+  if (!Array.isArray(missing)) return "";
+  const currencies = [...new Set(missing.filter((code): code is string => typeof code === "string" && /^[A-Z]{3}$/.test(code)))];
+  return currencies.length ? `${currencies.join("、")} 部分流水缺少交易日折算凭据，收支相关图表和汇总只统计已核实金额。` : "";
+});
 const detailEvents = computed(() => {
   const books = new Set(selectableBooks.value.map(b => b.id));
   return new Map(visibleBills.value.filter(e => books.has(e.book) &&
@@ -666,6 +672,7 @@ const area = computed(() =>
           <Icon v-if="tablet" name="back" style="transform: rotate(180deg)" :size="16" /><svg v-else viewBox="0 0 24 24"><path d="M7 12h10m-4-4 4 4-4 4"/></svg>
         </button>
       </div>
+      <p v-if="flowWarning" role="status" data-report-flow-warning>{{ flowWarning }}</p>
       <p v-if="!home && !visibleCharts.length">所有图表已隐藏，可在统计设置中开启。</p>
       <div class="report-columns"><div class="report-column" v-for="(column,index) in columns" :key="index">
       <template v-for="chart in column" :key="chart">
@@ -885,6 +892,7 @@ const area = computed(() =>
       <template v-if="currentMetric && r">
         <p>{{ r.start }} 至 {{ r.end }} · {{ r.currency }}</p>
         <p class="metric-drill-total">{{ isMonthSummary(drillLabel) ? '月均支出' : '期间汇总' }} <b>{{ metricMoney(currentMetric.amount) }}</b></p>
+        <p v-if="flowWarning" data-report-flow-warning>{{ flowWarning }}</p>
         <template v-if="isMonthSummary(drillLabel)">
           <p>按 {{ annualReportMonths.length }} 个有效月份计算，含已到期的无流水月份。</p>
           <dl class="metric-months">
@@ -969,6 +977,7 @@ const area = computed(() =>
             {{ labels[k] }} · {{ scopeNames(k) }}
           </p>
           <p>{{ tablet && period==="month" ? r.start.slice(0,4)+"年"+Number(r.start.slice(5,7))+"月" : r.start+" 至 "+r.end }} · {{ currency }}</p>
+          <p v-if="flowWarning" data-report-flow-warning>{{ flowWarning }}</p>
           <AnnualReportSummary v-if="annualSummary" class="annual-preview" preview
             :summary="annualSummary" :currency="r.currency" :color="annualColor" />
           <p v-else>支出 {{ fmt(r.expense) }}　收入 {{ fmt(r.income) }}</p>
@@ -987,6 +996,7 @@ const area = computed(() =>
   color-scheme: inherit;
   font-variant-numeric: tabular-nums;
 }
+.reports [data-report-flow-warning] { color: var(--muted); font-size: 13px; line-height: 1.5; }
 .reports section:not(.report-metric-group),
 .totals article,
 .balance {
