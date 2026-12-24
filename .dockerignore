@@ -3592,6 +3592,7 @@
 !ledger/recurrence.py
 !ledger/reimbursements.py
 !ledger/reports.py
+!ledger/report_projection.py
 !ledger/revisions.py
 !ledger/service.py
 !ledger/settings.py

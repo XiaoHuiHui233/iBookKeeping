@@ -3622,6 +3622,7 @@
 !/docs/currency-controls.md
 !/docs/installment-rebuild.md
 !/docs/mobile-ui-consistency.md
+!/docs/report-statistics.md
 !/docs/ui-surfaces.md
 !/index.html
 !/ledger/__init__.py
@@ -3666,6 +3667,7 @@
 !/ledger/recurrence.py
 !/ledger/reimbursements.py
 !/ledger/reports.py
+!/ledger/report_projection.py
 !/ledger/revisions.py
 !/ledger/service.py
 !/ledger/settings.py
@@ -7260,6 +7262,7 @@
 !/tests/report-periods.mjs
 !/tests/annual-summary.mjs
 !/tests/test_category_report.py
+!/tests/test_report_projection.py
 !/tests/reimbursement-flow-browser.mjs
 !/tests/savings-creation.mjs
 !/tests/settings-back.mjs

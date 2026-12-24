@@ -1,9 +1,9 @@
 from django.utils import timezone
-from .asset_preferences import settings_for, visible_events
 from datetime import date, timedelta
 from calendar import monthrange
-from .categories import catalogs, event_path
+from .categories import catalogs
 from .historical_loan_plan import balance_projection
+from .report_projection import METRICS, archived_rows, cutoff_books, report_projection, report_scope
 from .service import require, supported_currency
 from .valuation import summarize_balances
 
@@ -45,44 +45,12 @@ def report_bounds(s, p):
     return start, end
 
 
-def report_events(s, p, start, end, currency):
-    """The same posted-event scope for charts, rankings and category receipts."""
-    books, accounts, tags = (p.get(k) or () for k in ("books", "accounts", "tags"))
-    for e in visible_events(s):
-        if books and e["book"] not in books:
-            continue
-        if not start <= e["date"] <= end or e["currency"] != currency:
-            continue
-        if accounts and not any(i in accounts for i, _ in e["postings"]):
-            continue
-        if tags and not set(e["tags"]).intersection(tags):
-            continue
-        yield e
-
-
-def category_contributions(s, event):
-    """One contribution per event and identity; never use the individual legs."""
-    if event.get("excludeStats") or not (event["income"] or event["expense"]):
-        return
-    path = event_path(s, event)
-    operation = "income" if event["kind"] == "income" else "expense"
-    if event["income"]:
-        yield "income", operation, path, event["income"]
-    if event["expense"]:
-        if event["kind"] in ("transfer", "repayment", "principal"):
-            for label, key in (("手续费", "fee"), ("房贷利息", "interest")):
-                if event.get(key):
-                    yield "expense", "", label, event[key]
-        else:
-            yield "expense", operation, path, event["expense"]
-
-
 def category_root(definitions, book, operation, path):
     row = definitions.get(str(book), {}).get(operation, {}).get(path)
     return (row["parent"] or path) if row is not None else path.partition("/")[0] or path
 
 
-def category_report(s, p):
+def category_report(s, p, *, owner=None):
     category = p.get("category")
     require(type(category) is dict, "分类无效")
     book, metric, operation, path, descendants = (category.get(k) for k in (
@@ -91,31 +59,41 @@ def category_report(s, p):
     require(s["settings"].get("multiBookEnabled") is True or s["books"][0]["id"] == book, "账本无效")
     require(metric in ("income", "expense") and operation in ("income", "expense", "")
             and type(path) is str and type(descendants) is bool, "分类无效")
-    for key, item_type in (("books", int), ("accounts", int), ("tags", str)):
-        values = p.get(key, [])
-        require(type(values) is list and all(type(value) is item_type for value in values), "统计筛选无效")
+    report_scope(s, p)
     require(not p.get("books") or book in p["books"], "分类不在统计账本范围内")
     start, end = (d.isoformat() for d in report_bounds(s, p))
     currency = supported_currency(p.get("currency", "CNY"))
     definitions = catalogs(s) if descendants else None
     rows = []
-    for event in report_events(s, {**p, "books": [book]}, start, end, currency):
-        amounts = [amount for direction, op, key, amount in category_contributions(s, event)
+    unlinked = {}
+    today = timezone.localdate().isoformat()
+    for contribution in report_projection(s, {**p, "books": [book]}, start, end, currency, archived_rows(s, owner),
+                                          today=today):
+        amounts = [amount for (direction, op, key), amount in contribution.categories.items()
                    if direction == metric and op == operation and path == (
                        category_root(definitions, book, op, key) if definitions is not None else key)]
         if amounts:
-            rows.append((event, sum(amounts)))
+            if contribution.event is not None and contribution.event["currency"] == currency:
+                rows.append((contribution.event, sum(amounts)))
+            else:
+                day = unlinked.setdefault(contribution.date, dict(date=contribution.date, amount=0, count=0))
+                day["amount"] += sum(amounts)
+                day["count"] += 1
     rows.sort(key=lambda row: (row[0]["date"], row[0].get("time") or "", row[0]["id"]), reverse=True)
-    return dict(start=start, end=end, today=timezone.localdate().isoformat(), currency=currency,
-                amount=sum(amount for _, amount in rows)), rows
+    return dict(start=start, end=end, today=today, currency=currency,
+                amount=sum(amount for _, amount in rows) + sum(day["amount"] for day in unlinked.values()),
+                unlinkedDays=sorted(unlinked.values(), key=lambda day: day["date"])), rows
 
 
-def report(s, p, compare=True, *, definitions=None):
+def report(s, p, compare=True, *, owner=None, definitions=None, history=None):
     period = p.get("period", "month")
     start, end = report_bounds(s, p)
     if definitions is None:
         definitions = catalogs(s)
+    if history is None:
+        history = archived_rows(s, owner)
     currency = supported_currency(p.get("currency", "CNY"))
+    books, _, _ = report_scope(s, p)
     valued_accounts = [
         a
         for a in s["accounts"]
@@ -124,7 +102,7 @@ def report(s, p, compare=True, *, definitions=None):
         and (not p.get("accounts") or a["id"] in p["accounts"])
     ]
     accounts = dict.fromkeys((a["id"] for a in valued_accounts), 0)
-    loan_balances = balance_projection(s, set(p.get("books") or ()))
+    loan_balances = balance_projection(s, books)
     days = {}
     for i in range((end - start).days + 1):
         key = (start + timedelta(days=i)).isoformat()
@@ -134,38 +112,44 @@ def report(s, p, compare=True, *, definitions=None):
 
     ranks = {}
     root_ranks = {}
-    components = dict(refund=0, refundIncome=0, discount=0, fee=0)
-    receipts = 0
+    metric_totals = dict.fromkeys(METRICS, 0)
+    uncertain_metrics = set()
+    flow_missing = set()
+    metric_rows = {label: {} for label in METRICS}
     matched = 0
     today = timezone.localdate().isoformat()
-    cutoff_books = set()
-    for book in s["books"]:
-        prefs = settings_for(s, book["id"])
-        if prefs["enabled"] and prefs["throughToday"]:
-            cutoff_books.add(book["id"])
+    capped = cutoff_books(s, books)
     # Account visibility filters bill rows, not owned assets or liabilities.
     for e in s["events"]:
-        if p.get("books") and e["book"] not in p["books"]:
+        if e["book"] not in books:
             continue
         dt = e["date"]
         if dt > end.isoformat():
             continue
         for ident, delta in e["postings"]:
-            if ident in accounts and (dt <= today or e["book"] not in cutoff_books):
+            if ident in accounts and (dt <= today or e["book"] not in capped):
                 if dt < start.isoformat():
                     accounts[ident] += delta
                 else:
                     changes.setdefault(dt, []).append((ident, delta))
-    for e in report_events(s, p, start.isoformat(), end.isoformat(), currency):
-        dt = e["date"]
+    for fact in report_projection(s, p, start.isoformat(), end.isoformat(), currency, history,
+                                  today=today):
+        dt = fact.date
         days[dt]["activity"] += 1
         matched += 1
-        if e.get("excludeStats"):
-            continue
-        for k in ("expense", "income"):
-            days[dt][k] += e[k]
-        for direction, op, path, amount in category_contributions(s, e):
-            book = e["book"]
+        if fact.missing_currency:
+            flow_missing.add(fact.missing_currency)
+        for label, amount in fact.metrics.items():
+            if amount is None:
+                uncertain_metrics.add(label)
+            else:
+                metric_totals[label] += amount
+                if fact.event is not None:
+                    ident = fact.event["id"]
+                    metric_rows[label][ident] = metric_rows[label].get(ident, 0) + amount
+        for (direction, op, path), amount in fact.categories.items():
+            days[dt][direction] += amount
+            book = fact.book
             identity = (book, op, path, direction)
             row = category_totals.get(identity)
             if row is None:
@@ -177,13 +161,6 @@ def report(s, p, compare=True, *, definitions=None):
                 ranks[path] = ranks.get(path, 0) + amount
                 root = row["root"]
                 root_ranks[root] = root_ranks.get(root, 0) + amount
-        components["refund"] += e.get("refunded", 0)
-        components["discount"] += e.get("discount", 0)
-        components["fee"] += e.get("fee", 0)
-        if e["kind"] == "refund":
-            components["refundIncome"] += e["income"]
-        if e["kind"] == "receipt":
-            receipts += received_minor(e)
     for dt, row in days.items():
         for ident, delta in changes.get(dt, []):
             accounts[ident] += delta
@@ -200,13 +177,19 @@ def report(s, p, compare=True, *, definitions=None):
         converted=bool(p.get("convert")),
         start=start.isoformat(),
         end=end.isoformat(),
+        today=today,
         currency=currency,
         days=list(days.values()),
         categoryTotals=list(category_totals.values()),
         ranks=ranks,
         rootRanks=root_ranks,
-        receipts=receipts,
-        components=components,
+        receipts=metric_totals["报销入账"],
+        components={key: metric_totals[label] for key, label in (
+            ("refund", "退款"), ("refundIncome", "退款收入"), ("discount", "优惠"), ("fee", "手续费"))},
+        metricTotals={label: None if label in uncertain_metrics else n for label, n in metric_totals.items()},
+        flowMissing=sorted(flow_missing),
+        metricRows={label: [dict(eventId=ident, amount=amount) for ident, amount in values.items() if amount]
+                    for label, values in metric_rows.items()},
         expense=sum(x["expense"] for x in days.values()),
         income=sum(x["income"] for x in days.values()),
     )
@@ -214,7 +197,9 @@ def report(s, p, compare=True, *, definitions=None):
         prior = {**p, "date": (start - timedelta(days=1)).isoformat()}
         if period == "custom":
             prior.update(start=(start - timedelta(days=len(days))).isoformat(), end=prior["date"])
-        prev = report(s, prior, False, definitions=definitions)
-        result.update(previousStart=prev["start"], previousEnd=prev["end"])
-        result["previousExpense"] = prev["expense"]
+        prev_start, prev_end = (day.isoformat() for day in report_bounds(s, prior))
+        previous = report_projection(s, prior, prev_start, prev_end, currency, history, today=today)
+        result.update(previousStart=prev_start, previousEnd=prev_end,
+                      previousExpense=sum(n for fact in previous for (direction, _, _), n in fact.categories.items()
+                                          if direction == "expense"))
     return result

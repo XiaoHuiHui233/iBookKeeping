@@ -23,6 +23,7 @@ class CategoryReportTests(unittest.TestCase):
         self.state = initial()
         self.state["books"] = [{"id": 101, "name": "Fixture A"}, {"id": 102, "name": "Fixture B"}]
         self.state["settings"].update(multiBookEnabled=True, timePreferences={"weekStart": 1, "monthStart": 15},
+            assetBooks={"101": {"throughToday": False}},
             categoryCatalog={"101": {"expense": {"异路径/甲": {"parent": "合成", "name": "同名"},
                                                    "合成/甲": {"parent": "合成", "name": "同名"}}}})
         self.state["accounts"] = [dict(id=i, name=f"Fixture {i}", currency=c, kind="银行", balance=0,

@@ -14,11 +14,14 @@ class TimeSettingsTest(TestCase):
     def test_report_counts_only_contributing_postings_at_their_exact_category(self):
         db = Mock()
         db.transaction.atomic = lambda fn: fn
-        with patch.dict(sys.modules, {"django.db": db, "django.utils": Mock(), "ledger.models": Mock()}):
+        django_utils = Mock()
+        django_utils.timezone.localdate.return_value = date(2024, 3, 10)
+        with patch.dict(sys.modules, {"django.db": db, "django.utils": django_utils, "ledger.models": Mock()}):
             from ledger.service import initial
             from ledger.reports import report
             state = initial()
             state["books"] = [{"id": i} for i in (1, 2)]
+            state["settings"]["multiBookEnabled"] = True
             def event(book, category, expense, **changes):
                 return dict(book=book, category=category, date="2024-03-05", currency="CNY",
                             kind="expense", expense=expense, income=0, postings=[[1, -expense]],
@@ -35,6 +38,8 @@ class TimeSettingsTest(TestCase):
                 event(1, "餐/面", 500, tags=[]),
                 event(1, "餐/面", 100, date="2024-02-05"),
             ]
+            for ident, row in enumerate(state["events"], 10):
+                row["id"] = ident
             before = deepcopy(state)
             result = report(state, dict(date="2024-03-10", accounts=[1], tags=["样例"]))
             self.assertEqual((result["expense"], result["income"], result["previousExpense"]), (2670, 600, 100))

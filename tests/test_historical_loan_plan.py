@@ -389,6 +389,7 @@ class NativeValuation(unittest.TestCase):
             state["events"].append(dict(id=100, book=5, date="2024-01-20", kind="adjust", currency="USD", tags=[],
                                         income=0, expense=0, postings=[[2, -1000]]))
             self.assertEqual(value_accounts(state, "CNY", "2024-01-20")["debt"], 508000)
+            state["settings"]["multiBookEnabled"] = True
             self.assertEqual(report(state, {"date":"2024-01-20","books":[5],"convert":True}, False)["days"][19]["debt"], 7000)
             plan["rows"] = []
             self.assertNotIn("loanDisplay", summary(state, 1, "CNY"))
