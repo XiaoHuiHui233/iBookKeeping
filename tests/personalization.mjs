@@ -7,6 +7,7 @@ import { parse, compileScript, compileStyle } from "@vue/compiler-sfc";
 import { createRenderer, nextTick, ref, h, markRaw } from "vue";
 import { assertOpeningView, openingFixture } from "./historical-opening.mjs";
 import { assertCategoryReport } from "./category-report.mjs";
+import { assertAnnualCategoryRanking } from "./category-report-ranking.mjs";
 const storage = new Map();
 globalThis.localStorage = {
   getItem: (k) => storage.get(k) ?? null,
@@ -296,6 +297,7 @@ const bundle = await build({
  export {default as BillMap} from './ui/BillMap.vue';
  export {default as SupplementalHistory} from './ui/SupplementalHistory.vue';
  export {default as Reports} from './ui/Reports.vue';
+ export {choose as chooseDeviceAppearance, prefs as deviceAppearance} from './ui/deviceAppearance';
  export {default as Page} from './ui/PersonalizationPage.vue';
  export {default as Entry} from './ui/EntrySheet.vue';
  export {default as LedgerRow} from './ui/LedgerRow.vue';
@@ -3880,8 +3882,7 @@ console.log("Phone account period, per-posting currency, date, masking and colla
       assert.deepEqual(requests.at(-1)[key], requests.at(-2)[key]);
     const readsBeforeToggle = requests.length;
     const totals = () => part(center(report), e => e.type === "b");
-    const rowAmounts = () => ranks(report).map(row => descendants(row).find(cls("ranklabel")).children
-      .filter(e => e.type === "b").slice(1).map(visibleText).join(""));
+    const rowAmounts = () => ranks(report).map(row => part(row, cls("rank-money")));
     const changes = () => ranks(report).map(row => part(row, e => e.type === "small" && !!e.props["data-flow"]));
     const root = [["餐", "3 笔"], ["餐", "1 笔"], ["书", "1 笔"]];
     const all = [["餐-面", "2 笔"], ["餐", "1 笔"], ["餐-面", "1 笔"], ["书", "1 笔"]];
@@ -4061,6 +4062,10 @@ console.log("Phone account period, per-posting currency, date, masking and colla
     await activate(center(empty));
     assert.ok(empty.all().some(e => e.type === "p" && contents(e) === "所选范围没有分类支出"));
     assert.equal(writes.length, writesBefore);
+    close();
+    await assertAnnualCategoryRanking({chart, close, activate, ranks, control, ring, center, cls, part,
+      descendants, settle, s, chooseDeviceAppearance: mod.exports.chooseDeviceAppearance,
+      deviceAppearance: mod.exports.deviceAppearance, setFixture: fixture => { categoryReportFixture = fixture; }});
   } finally {
     while (clients.length) close();
     globalThis.ResizeObserver = saved.resize;

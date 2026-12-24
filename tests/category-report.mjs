@@ -218,9 +218,12 @@ export async function assertCategoryReport({ application, settle, contents, desc
     const level = () => buttons().find(n => /^(一级分类|全部分类)/.test(contents(n)));
     await click(level());
     assert.equal(!!arrow(root), false);
-    await click(marker(8, "expense", otherChild, "exact"));
+    const exactRank = marker(8, "expense", otherChild, "exact");
+    const exactChevron = descendants(exactRank).find(n => n.props.class === "rank-link-icon");
+    await click(exactChevron);
     assert.equal(stat("总金额"), "-¥2.00");
     await pageBack();
+    assert.equal(document.activeElement === exactRank, true);
     assert.match(contents(level()), /全部分类/);
 
     // Set the real report filter sheet, then navigate an identically named row from the other book.

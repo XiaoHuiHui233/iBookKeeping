@@ -330,13 +330,15 @@ function pick(e: MouseEvent, assets: boolean) {
     Math.abs((line ? t.x : t.barX) - fraction) * rect.width < 1);
   selection.value = tick ? tick.date : r.value!.days[Math.max(0, Math.min(i, n - 1))].date;
 }
-const colors = ["#e27673", "#eead68", "#679fce", "#8ebeaa", "#a494c9"];
+const colors = ["#F26E6F", "#F4974F", "#F9C449", "#3FB4DB", "#6994F7", "#6B72F6", "#CF75F1", "#F27FAB"];
 const segmentColors = computed(() => new Map(
   ranks.value.filter(([, rank]) => rank.amount > 0)
     .map(([id], index) => [id, colors[index % colors.length]]),
 ));
 const rankColor = (id: string) => segmentColors.value.get(id) ?? "var(--muted)";
+const rankIconColor = (id: string) => devicePrefs.value.icons === "跟随饼图颜色" ? {backgroundColor:rankColor(id)} : undefined;
 const positiveTotal = computed(() => ranks.value.reduce((sum, [, rank]) => sum + Math.max(0, rank.amount), 0));
+const rankShare = (amount: number) => positiveTotal.value ? 100 * amount / positiveTotal.value : 0;
 const ringSectors = computed(() => ranks.value.map(([id, rank]) => ({ id, label: rank.label, amount: rank.amount, color: rankColor(id) })));
 function lineX(index: number, length: number) {
   return length === 1 ? 0.5 : index / (length - 1);
@@ -589,27 +591,34 @@ const area = computed(() =>
         <ReportCategoryRing :sectors="ringSectors" :metric="categoryMetric" :total="formatReport(r[categoryMetric])"
           :currency="tablet ? currency : undefined" @toggle="categoryMetric = categoryMetric === 'expense' ? 'income' : 'expense'" />
         <div class="segments category-tabs"><button v-for="k in categoryMetrics" :key="k" type="button" :aria-pressed="categoryMetric===k" @click="categoryMetric=k">{{ labels[k] }}</button></div>
-        <div v-for="([name, rank], i) in ranks" :key="name" class="rank-item">
+        <div v-for="[name, rank] in ranks" :key="name" class="rank-item">
           <div class="rank" :style="{'--rank': rankColor(name)}">
             <component :is="openCategory && rank.book ? 'button' : 'div'" :type="openCategory && rank.book ? 'button' : undefined"
               class="rank-main" :data-category-rank="name" :data-category-scope="allCategories ? 'exact' : 'root'"
               @click="selectRank(name, rank, !allCategories, $event)">
-              <CategorySymbol v-if="rank.row" :has-children="!tablet && parentPaths.has(name)" :style="devicePrefs.icons==='跟随饼图颜色' ? {backgroundColor:rankColor(name)} : undefined" :row="rank.row" :path="rank.path" />
-              <SystemSymbol v-else-if="rank.systemIcon" :name="rank.systemIcon" :style="devicePrefs.icons==='跟随饼图颜色' ? {backgroundColor:rankColor(name)} : undefined" />
-              <span v-else class="badge">{{ i + 1 }}</span>
+              <SystemSymbol v-if="rank.systemIcon" :name="rank.systemIcon" :style="rankIconColor(name)" />
+              <CategorySymbol v-else :has-children="!allCategories && (parentPaths.has(name) || groupedDetails.get(name)?.some(([id]) => id !== name))"
+                :style="rankIconColor(name)" :row="rank.row" :path="rank.path" />
               <span class="rank-body">
-                <span class="ranklabel">
-                  <b>{{ rank.label }}</b>
-                  <span v-if="!tablet && positiveTotal">{{ (100*rank.amount/positiveTotal).toFixed(2) }}%</span>
-                  <small v-if="!tablet && showRankChange" :data-flow="changeFlow(rankChange(name, rank.amount))">
-                    {{ money(rankChange(name, rank.amount)) }}
-                  </small>
-                  <b>{{ formatReport(rank.amount) }}<small v-if="tablet && positiveTotal"> · {{ (100*rank.amount/positiveTotal).toFixed(2) }}%</small></b>
+                <span class="rank-head">
+                  <span class="ranklabel">
+                    <b>{{ rank.label }}</b>
+                    <span class="rank-share">{{ rankShare(rank.amount).toFixed(2) }}%</span>
+                  </span>
+                  <span class="rank-amount">
+                    <small v-if="!tablet && showRankChange" :data-flow="changeFlow(rankChange(name, rank.amount))">
+                      {{ money(rankChange(name, rank.amount)) }}
+                    </small>
+                    <b class="rank-money">{{ formatReport(rank.amount) }}</b>
+                  </span>
                 </span>
                 <small v-if="tablet && showRankChange">环比 {{ fmt(rankChange(name, rank.amount)) }} {{ currency }}</small>
-                <small v-if="categoryCounts.has(name)" class="rank-count">{{ categoryCounts.get(name) }} 笔</small>
-                <span class="track"><i :style="{width: (Math.max(0, rank.amount) / (ranks[0][1].amount || 1)) * 100 + '%'}"></i></span>
+                <span class="rank-under">
+                  <span class="track" aria-hidden="true"><i :style="{width: Math.max(0, rankShare(rank.amount)) + '%'}"></i></span>
+                  <small v-if="categoryCounts.has(name)" class="rank-count">{{ categoryCounts.get(name) }} 笔</small>
+                </span>
               </span>
+              <Icon v-if="openCategory && rank.book && !groupedDetails.has(name)" name="right" :size="16" class="rank-link-icon" />
             </component>
             <button v-if="groupedDetails.has(name)" type="button" class="rank-expand" :data-category-expand="name" :aria-expanded="rankExpanded(name)"
               :aria-label="`${rankExpanded(name) ? '收起' : '展开'}${rank.label}分类明细`" @click.stop="toggleRank(name)"><Icon name="right" :size="16" /></button>
@@ -900,7 +909,6 @@ const area = computed(() =>
 .segments,
 .sheethead,
 .balance,
-.ranklabel,
 .axis,
 .switch,
 .filter {
@@ -1021,7 +1029,7 @@ const area = computed(() =>
 .rank {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
-  gap: 4px;
+  --rank-chevron: 36px;
   align-items: center;
 }
 .rank .rank-main {
@@ -1036,8 +1044,11 @@ const area = computed(() =>
   text-align: start;
   border-radius: 8px;
 }
+.rank-main:has(> .rank-link-icon) { grid-template-columns: var(--symbol-size) minmax(0, 1fr) var(--rank-chevron); column-gap: 0; }
+.rank-main:has(> .rank-link-icon) .rank-body { margin-inline-start: 10px; }
+.rank-link-icon { color: var(--muted); justify-self: center; }
 .rank-expand, .rank-main:is(button), .rank-detail:is(button) { cursor: pointer; }
-.rank button.rank-expand { border-radius: 50%; color: var(--muted); padding: 0; width: 36px; display: grid; place-items: center; background: transparent; }
+.rank button.rank-expand { border-radius: 8px; color: var(--muted); padding: 0; width: var(--rank-chevron); min-height: 44px; display: grid; place-items: center; background: transparent; }
 .rank-expand[aria-expanded="true"] svg { transform: rotate(90deg); }
 .rank-details { margin: 0 0 8px min(30px, 5vw); display: grid; gap: 4px; }
 .rank-item .rank-detail {
@@ -1057,29 +1068,30 @@ const area = computed(() =>
 .rank-detail-name { overflow-wrap: anywhere; }
 .rank-detail-value { display: flex; flex-wrap: wrap; justify-content: end; align-items: baseline; column-gap: 5px; max-width: min(42vw, 160px); overflow-wrap: anywhere; }
 .rank-detail-share { color: var(--muted); font-size: 10px; }
-.badge {
-  display: grid;
-  place-items: center;
-  border-radius: 50%;
-  background: var(--rank);
-  color: #161616;
-  font-size: 13px;
-  font-weight: 700;
-  width: 26px;
-  height: 26px;
-}
+.rank-body { display: grid; gap: 4px; min-width: 0; }
+.rank-head, .rank-under { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .ranklabel {
-  flex-wrap: wrap;
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  align-items: baseline;
+  gap: 4px;
   overflow-wrap: anywhere;
   font-size: 14px;
 }
-.rank-count { float: right; font-size: 11px; color: var(--muted); }
+.ranklabel b { min-width: 0; }
+.rank-share { color: var(--muted); font-size: 12px; white-space: nowrap; }
+.rank-amount { display: flex; align-items: baseline; justify-content: flex-end; flex-wrap: wrap; gap: 4px; min-width: 0; max-width: 65%; text-align: end; }
+.rank-money { font-family: var(--amount-font, inherit); font-weight: 500; line-height: 1.25; overflow-wrap: anywhere; }
+.rank-count { margin-inline-start: auto; font-size: 11px; line-height: 16px; color: var(--muted); white-space: nowrap; }
 .track {
   display: block;
+  flex: 1;
+  min-width: 0;
   background: var(--cell, #232323);
-  border-radius: 4px;
+  border-radius: 99px;
   height: 4px;
-  margin-top: 6px;
+  overflow: hidden;
 }
 .track i {
   display: block;
@@ -1310,16 +1322,13 @@ const area = computed(() =>
   .chart .segments button, .category-tabs button { font-size: 11px; min-width: 46px; min-height: 26px; border-radius: 15px; padding: 3px 8px; color:var(--text); }
   .category-tabs button { min-width: 36px; }
   .category-tabs { margin-bottom: 4px; }
-  .rank .rank-main { min-height: 64px; }
+  .rank { --rank-chevron: 32px; }
+  .rank .rank-main { --symbol-size: 35px; min-height: 64px; }
   .rank-item + .rank-item { border-top: 1px solid var(--line); }
-  .ranklabel { gap: 4px; justify-content: flex-start; }
-  .ranklabel span { color: var(--muted); font-size: 13px; margin-right: auto; }
-  .ranklabel b:last-child { font-weight: 400; }
-  .ranklabel small[data-flow=income]::before { content: "▼ "; }
-  .ranklabel small[data-flow=expense]::before { content: "▲ "; }
-  .ranklabel small { font-size: 10px; font-weight: 600; background:var(--cell); padding:1px 3px; border-radius:4px; }
-  .rank-count { line-height: 18px; }
-  .track { height: 6px; margin-right: 64px; }
+  .rank-amount > small[data-flow=income]::before { content: "▼ "; }
+  .rank-amount > small[data-flow=expense]::before { content: "▲ "; }
+  .rank-amount > small { font-size: 10px; font-weight: 600; background:var(--cell); padding:1px 3px; border-radius:999px; }
+  .track { flex: 0 1 195px; background: light-dark(var(--line), #38383c); height: 6px; }
   .chart {
     display: flex; flex-direction: column; align-items: center; margin: 0; padding: 41px 3px 0; position: relative;
     --plot-height: 208px;
