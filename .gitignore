@@ -7487,6 +7487,9 @@
 !/tests/test_transfer_endpoints.py
 !/dist/assets/BillMap-B_2XlUEk.css
 !/ui/transferProjection.ts
-!/dist/assets/BillMap-BkVyEx8z.js
-!/dist/assets/index-6NMy1yUh.js
-!/dist/assets/index-BQovt9kr.css
+!/dist/assets/BillMap-CpRPlZqR.js
+!/dist/assets/index-B0N5JrRg.js
+!/dist/assets/index-DodDRD3c.css
+!/ui/AnnualReportChart.vue
+!/tests/annual-report-charts.mjs
+!/tests/test_annual_chart_report_contract.py

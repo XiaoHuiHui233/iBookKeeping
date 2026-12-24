@@ -14,6 +14,7 @@ import LedgerCategory from "./LedgerCategory.vue";
 import TransactionTags from "./TransactionTags.vue";
 import ReportCategoryRing from "./ReportCategoryRing.vue";
 import AnnualReportSummary from "./AnnualReportSummary.vue";
+import AnnualReportChart from "./AnnualReportChart.vue";
 import { annualMonths, summarizeAnnualMonths } from "./reportPeriods";
 import Icon from "./Icon.vue";
 import { ref, computed, watch } from "vue";
@@ -157,8 +158,11 @@ function dayLabel(date: string) {
 }
 const tableDays = computed(() => tablet.value ? detailDays.value : [...detailDays.value].reverse());
 const annualColor = ref(false);
+const annualCutoff = computed(() => r.value?.today ?? today());
+const annualReportMonths = computed(() => period.value === "year" && r.value
+  ? annualMonths(r.value.days, annualCutoff.value) : []);
 const annualSummary = computed(() => period.value === "year" && r.value
-  ? summarizeAnnualMonths(annualMonths(r.value.days, r.value.today ?? today()), statistics.value.showEmpty !== false)
+  ? summarizeAnnualMonths(annualReportMonths.value, statistics.value.showEmpty !== false)
   : undefined);
 const expand = ref({ balance: false, claims: true, flow: false, exchange: false });
 const drill = ref<HTMLDialogElement>();
@@ -168,6 +172,8 @@ function showRows(label: string) {
   drill.value?.showModal();
 }
 const lineChart = ref(false);
+const annualMetric = ref("surplus"), annualLine = ref(false);
+const annualFlowMonth = ref(""), annualAssetMonth = ref("");
 const comparePreference = ref<boolean>();
 const compareRanks = computed(() => comparePreference.value ?? (!props.home && period.value === "year"));
 const previous = ref<Row>();
@@ -708,7 +714,20 @@ const area = computed(() =>
           </component>
         </div>
       </section>
-      <section v-if="chart==='spending' || chart==='assets'" :class="{ 'asset-trend': chart==='assets' }">
+      <AnnualReportChart v-if="period==='year' && chart==='spending'"
+        kind="spending" :months="annualReportMonths" :year="r.start.slice(0,4)" :as-of="annualCutoff"
+        :money="money" :axis-money="fmt" v-model:metric="annualMetric" v-model:month="annualFlowMonth"
+        :line="annualLine" @toggle-line="annualLine=!annualLine" />
+      <AnnualReportChart v-else-if="period==='year' && chart==='assets'"
+        kind="assets" :months="annualReportMonths" :year="r.start.slice(0,4)" :as-of="annualCutoff"
+        :money="money" :axis-money="fmt" v-model:metric="stock" v-model:month="annualAssetMonth"
+        :exchange="expand.exchange" @toggle-exchange="expand.exchange=!expand.exchange">
+        <template v-if="expand.exchange">
+          <label class="switch">按各日有效汇率折算为 {{ currency }}<input type="checkbox" v-model="convert" /></label>
+          <p>资产按所选账本、账户及币种统计，包含期初余额。标签筛选仅作用于收支。</p>
+        </template>
+      </AnnualReportChart>
+      <section v-else-if="chart==='spending' || chart==='assets'" :class="{ 'asset-trend': chart==='assets' }">
         <div class="heading">
           <h2><Icon name="trend"/>{{ chart==='assets' ? labels[stock]+'趋势图' : labels[metric]+'统计图' }}</h2>
           <small v-if="!tablet && chart==='spending'">平均值: {{ money(average.value) }}</small>
