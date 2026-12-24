@@ -3944,7 +3944,7 @@ console.log("Phone account period, per-posting currency, date, masking and colla
     assert.ok(descendants(tabs).find(textButton("收入")).props["aria-pressed"]);
     assert.match(center(report).props["aria-label"], /总收入.*切换为支出/);
     assert.deepEqual(readRanks(report), [["工作", "1 笔"]]);
-    assert.deepEqual(annotationText(report), ["100.00%工作"]);
+    assert.deepEqual(annotationText(report), ["100%工作"]);
     assert.equal(totals(), "¥6.00");
     await activate(toggle);
     assert.deepEqual(readRanks(report), [["工作-薪", "1 笔"]]);
@@ -3967,15 +3967,15 @@ console.log("Phone account period, per-posting currency, date, masking and colla
     await settle();
     const legend = () => annotationText(home).sort();
     assert.match(contents(control(home)), /^一级分类\s*⇄$/);
-    assert.deepEqual(legend(), ["9.09%书", "90.91%餐"]);
+    assert.deepEqual(legend(), ["90.91%餐", "书 9.09%"]);
     assert.deepEqual(annotations(home).map(e => e.props["data-side"]).sort(), ["left", "right"]);
     assert.deepEqual(home.all().filter(e => e.type === "polyline" && e.parent.props.class === "ring-leaders")
       .map(e => e.props.stroke).sort(), ranks(home).map(e => e.props.style["--rank"]).sort());
     await activate(control(home));
-    assert.deepEqual(legend(), ["36.36%餐", "54.55%餐-面", "9.09%书"]);
+    assert.deepEqual(legend(), ["36.36%餐", "54.55%餐-面", "书 9.09%"]);
     assert.deepEqual(readRanks(home), [["餐-面", "2 笔"], ["餐", "1 笔"], ["书", "1 笔"]]);
     await activate(control(home));
-    assert.deepEqual(legend(), ["9.09%书", "90.91%餐"]);
+    assert.deepEqual(legend(), ["90.91%餐", "书 9.09%"]);
     close();
 
     tablet.value = false;
@@ -4007,13 +4007,20 @@ console.log("Phone account period, per-posting currency, date, masking and colla
     const longName = "必须完全显示且不能裁切的合成超长分类名称";
     const dense = [item(8, "零额合计/正", 300, 1), item(8, "零额合计/负", -300, 1),
       item(8, longName, 170, 1), ...Array.from({length: 18}, (_, i) => item(8, `类${i+1}`, 120 - i*6, 1))];
-    categoryReportFixture = params => ({...response(params, dense, false), categoryTotals: dense});
+    categoryReportFixture = params => ({...response(params, dense, false), categoryTotals: dense,
+      ...(params.period === "year" ? {start:"2024-01-01", end:"2024-12-31"} : {})});
     const crowded = chart();
     await settle();
+    await activate(crowded.all().find(textButton("年")));
+    const annualTotal = () => part(center(crowded), e => e.type === "b");
+    const sectorCount = () => (ring(crowded).props.style.background.match(/%(?:,|\))/g) ?? []).length;
+    // 170 cents plus the 18-term 120..18 cent series, and a cancelling +300/-300 pair.
+    assert.equal(annualTotal(), "¥14.12");
+    assert.equal(sectorCount(), 19);
     resizeRing(780);
     await nextTick();
     assert.ok(annotations(crowded).length > 5, "space, not a fixed count, controls callouts");
-    assert.ok(annotationText(crowded).some(text => text.endsWith(longName)), "long names stay intact when measured space allows");
+    assert.ok(annotationText(crowded).some(text => text.includes(longName)), "long names stay intact when measured space allows");
     const wideCount = annotations(crowded).length;
     resizeRing(240);
     await nextTick();
@@ -4025,25 +4032,24 @@ console.log("Phone account period, per-posting currency, date, masking and colla
     const h = parseFloat(ring(crowded).parent.props.style.height);
     const points = lines.map(e => e.props.points.split(" ").map(p => p.split(",").map(Number)));
     assert.ok(points.flat().every(([x,y]) => x >= 0 && x <= 240 && y >= 0 && y <= h));
-    for (const side of ["left", "right"]) {
-      const boxes = annotations(crowded).filter(e => e.props["data-side"] === side)
-        .map(e => ({x: parseFloat(e.props.style.left), y: parseFloat(e.props.style.top), text: visibleText(e)}))
-        .sort((a,b) => a.y - b.y);
-      for (const [i, box] of boxes.entries()) {
-        const width = Math.max(...box.text.split(/(?<=%)/).map(measureText));
-        assert.ok(side === "left" ? box.x - width >= 0 : box.x + width <= 240);
-        assert.ok(box.y >= 0 && box.y + 22 <= h);
-        if (i) assert.ok(box.y - boxes[i-1].y >= 22);
-      }
-      const rail = points.filter(p => side === "left" ? p[3][0] < 120 : p[3][0] > 120)
-        .sort((a,b) => a[2][1] - b[2][1]);
-      assert.ok(rail.every((p,i) => i === 0 || p[3][1] > rail[i-1][3][1]), "elbows preserve vertical order");
+    for (const [i, label] of annotations(crowded).entries()) {
+      const x = parseFloat(label.props.style.left), y = parseFloat(label.props.style.top);
+      const lines = label.children.filter(el => el.type === "span");
+      const width = Math.max(...lines.map(el => measureText(visibleText(el))));
+      assert.ok(label.props["data-side"] === "left" ? x - width >= 0 : x + width <= 240);
+      assert.ok(y >= 0 && y + lines.length * 11 <= h);
+      assert.ok(Math.abs(points[i].at(-1)[1] - (y + lines.length * 11 / 2)) < .01);
     }
     const zero = ranks(crowded).find(row => part(row, cls("ranklabel")).startsWith("零额合计"));
     await activate(descendants(zero).find(cls("rank-expand")));
     assert.deepEqual(crowded.all().filter(cls("rank-detail")).map(e => part(e, cls("rank-detail-share"))), ["[1笔/—]", "[1笔/—]"]);
     await activate(control(crowded));
     assert.equal(ranks(crowded).length, dense.length);
+    assert.equal(annualTotal(), "¥14.12");
+    assert.equal(sectorCount(), 20, "the flat positive entry survives its zero-sum parent");
+    await activate(control(crowded));
+    assert.equal(sectorCount(), 19);
+    assert.equal(annualTotal(), "¥14.12");
     close();
 
     categoryReportFixture = params => ({...response(params, [], false), categoryTotals: [], ranks: {餐: 999}});

@@ -7255,6 +7255,7 @@
 !/tests/personalization-browser.mjs
 !/tests/personalization.mjs
 !/tests/category-report.mjs
+!/tests/report-category-ring.mjs
 !/tests/category-report-ranking.mjs
 !/tests/report-periods.mjs
 !/tests/annual-summary.mjs
@@ -7486,6 +7487,6 @@
 !/tests/test_transfer_endpoints.py
 !/dist/assets/BillMap-B_2XlUEk.css
 !/ui/transferProjection.ts
-!/dist/assets/BillMap-C4qeoHYI.js
-!/dist/assets/index-ChbsnXDD.css
-!/dist/assets/index-DYxuW10b.js
+!/dist/assets/BillMap-BkVyEx8z.js
+!/dist/assets/index-6NMy1yUh.js
+!/dist/assets/index-BQovt9kr.css
