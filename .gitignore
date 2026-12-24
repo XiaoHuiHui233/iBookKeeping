@@ -7256,6 +7256,7 @@
 !/tests/personalization.mjs
 !/tests/category-report.mjs
 !/tests/category-report-ranking.mjs
+!/tests/report-periods.mjs
 !/tests/test_category_report.py
 !/tests/reimbursement-flow-browser.mjs
 !/tests/savings-creation.mjs
@@ -7406,6 +7407,7 @@
 !/ui/presetLogoSources.json
 !/ui/reimbursement.ts
 !/ui/reportMetrics.ts
+!/ui/reportPeriods.ts
 !/ui/rule-field-sheets.css
 !/ui/rules.css
 !/ui/savingTitles.ts
