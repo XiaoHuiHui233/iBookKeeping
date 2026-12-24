@@ -227,7 +227,10 @@ def native_contribution(state, event, archive_row=None, *, archive_status=None, 
     kind = event["kind"]
     operation = "income" if kind == "income" else "expense"
     path = event_path(state, event)
-    fact.category("income", operation, path, event["income"])
+    # The independently archived surplus is the income source for migrated
+    # reimbursement cash; the same surplus must not also come from its cash leg.
+    if not (kind == "refund" and archive_status == "报销入账" and archive_row is not None):
+        fact.category("income", operation, path, event["income"])
     if kind in FLOW_KINDS:
         for label, key in (("手续费", "fee"), ("房贷利息", "interest")):
             fact.category("expense", "", label, event.get(key, 0))
@@ -273,9 +276,8 @@ def add_archived_metrics(fact, event, status, row, currency, accounts):
     elif status == "报销入账" and event["kind"] == "refund":
         cash = sum(n for i, n in event["postings"] if accounts.get(i, {}).get("currency") == currency)
         fact.metric("报销入账", cash)
-        covered = event.get("refunded", max(0, -event["expense"]))
-        fact.metric("已报销", covered if covered or not cash else None)
-        fact.metric("报销收入", event["income"])
+        if row is None:
+            fact.metric("报销收入", event["income"])
 
 
 def top_up_account(account):
@@ -344,6 +346,16 @@ def pending_as_of(claim, settlements, as_of, latest):
         return None
     return claim["remaining"] + sum(e.get("settledMinor", e.get("allocated", 0))
                                     for e in settlements if e["date"] > as_of)
+
+
+def archived_reimbursed_amount(row, event, claim):
+    # Use the verified original claim, not the independently posted receipt.
+    # A multi-event row cannot establish the amount of each individual claim.
+    if (claim is None or claim.get("remaining") != 0 or row.currency != event["currency"]
+            or row.events != (event["id"],) or row.amount is None):
+        return None
+    amount = claim.get("expense", event["expense"])
+    return amount if type(amount) is int and amount == abs(row.amount) else None
 
 
 def cutoff_books(state, books):
@@ -476,7 +488,10 @@ def report_projection(state, query, start, end, currency, history, *, today):
                                 source is not None and source["id"] in legacy_claims)
             fact = native_contribution(state, event, row, archive_status=status, outside_expenses=outside_expenses)
             add_archived_metrics(fact, event, status, row, event["currency"], account_index)
-            if (claim := claims.get(ident)) is not None and event["date"] <= as_of:
+            claim = claims.get(ident)
+            if status == "已报销" and event["kind"] in ("expense", "installment"):
+                fact.metric("已报销", archived_reimbursed_amount(row, event, claim))
+            elif claim is not None and event["date"] <= as_of:
                 fact.metric("待报销", pending_as_of(claim, settlements[ident], as_of, today))
             if event["currency"] != currency:
                 fact = fact.converted(currency)

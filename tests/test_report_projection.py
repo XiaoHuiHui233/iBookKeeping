@@ -193,19 +193,91 @@ class ReportProjectionTests(unittest.TestCase):
 
         body = self.request()
         self.assertEqual((body["expense"], body["income"]), (-70, 190))
-        expected = {"报销入账": 850, "已报销": 850, "报销收入": 150, "还款": 600, "还款优惠": 40,
+        expected = {"报销入账": 850, "已报销": 1050, "报销收入": 150, "还款": 600, "还款优惠": 40,
                     "转账手续费": 30, "转账": 0, "退款入账": 100, "退款收入": None}
         self.assertEqual({key: body["metricTotals"][key] for key in expected}, expected)
         self.assertEqual(body["metricRows"]["还款"], [])
+        self.assertEqual(body["metricRows"]["已报销"], [dict(eventId=36, amount=1050)])
         self.assertEqual(body["metricRows"]["报销入账"], [dict(eventId=37, amount=850)])
         jan = self.request(period="month", date="2024-01-14")
         self.assertEqual((jan["expense"], jan["income"]), (0, 0))
-        self.assertEqual(jan["metricTotals"]["待报销"], None)
+        self.assertEqual((jan["metricTotals"]["已报销"], jan["metricTotals"]["待报销"]), (1050, 0))
         feb = self.request(period="month", date="2024-02-14")
-        self.assertEqual((feb["expense"], feb["metricTotals"]["已报销"]), (-70, 850))
+        self.assertEqual((feb["expense"], feb["metricTotals"]["已报销"]), (-70, 0))
         filtered = self.request(accounts=[11])
         self.assertEqual((filtered["metricTotals"]["还款"], filtered["metricTotals"]["转账"]), (0, 0))
         self.assertEqual(filtered["metricTotals"]["报销收入"], 0)
+
+    def test_migrated_claim_origins_cash_surplus_and_pending_have_independent_scopes(self):
+        self.event(51, "expense", "2024-01-09", [[11, -800]], expense=800, sources=["full-origin"],
+                   category="合成/全额", tags=["original"])
+        self.event(52, "expense", "2024-01-10", [[11, -1200]], expense=1200, sources=["surplus-origin"],
+                   category="合成/溢收", tags=["original"])
+        self.event(53, "refund", "2024-02-08", [[14, 800]], expense=-800, sources=["full-cash"], tags=["cash"])
+        self.event(54, "refund", "2024-02-08", [[14, 1300]], expense=-1200, income=100,
+                   sources=["surplus-cash"], tags=["cash"])
+        self.event(55, "expense", "2024-02-10", [[11, -500]], expense=500, sources=["pending-origin"])
+        self.event(56, "expense", "2024-01-11", [[11, -333]], expense=333, sources=["excluded-origin"],
+                   excludeStats=True)
+        self.state["claims"] = [
+            dict(id=61, event=51, original=800, expense=800, displayMinor=800, remaining=0, receiptEvents=[53]),
+            dict(id=62, event=52, original=1200, expense=1200, displayMinor=1200, actual=None, remaining=0,
+                 receiptEvents=[54, 54]),
+            dict(id=63, event=55, original=500, expense=500, displayMinor=300, remaining=300),
+            dict(id=64, event=56, original=333, expense=333, displayMinor=333, remaining=0),
+        ]
+        self.save()
+        archive = self.archive(version=1, hashes={}, records_sha256="synthetic")
+        for ref, status, day, amount, ident in [
+            ("full-origin", "已报销", "2024-01-09", "-8.000", 51),
+            ("surplus-origin", "已报销", "2024-01-10", "12.000", 52),
+            ("full-cash", "报销入账", "2024-02-08", "8.000", 53),
+            ("surplus-cash", "报销入账", "2024-02-08", "13.000", 54),
+            ("pending-origin", "待报销", "2024-02-10", "5.000", 55),
+            ("excluded-origin", "已报销", "2024-01-11", "3.330", 56),
+        ]:
+            self.source(archive, "row-" + ref, status, day, amount, [(ref, ident)])
+        self.source(archive, "surplus-only", "报销收入", "2024-02-08", "1.000")
+
+        def figures(report):
+            return tuple(report["metricTotals"][label] for label in ("已报销", "报销入账", "报销收入", "待报销"))
+
+        year = self.request()
+        self.assertEqual(figures(year), (2000, 2100, 100, 300))
+        self.assertEqual(figures(self.request(period="month", date="2024-01-15")), (2000, 0, 0, 0))
+        self.assertEqual(figures(self.request(period="month", date="2024-02-15")), (0, 2100, 100, 300))
+        self.assertEqual(figures(self.request(accounts=[11], tags=["original"])), (2000, 0, 0, 0))
+        self.assertEqual(figures(self.request(accounts=[14], tags=["cash"])), (0, 2100, 0, 0))
+        self.assertEqual(figures(self.request(books=[2])), (0, 0, 0, 0))
+        self.assertCountEqual(year["metricRows"]["已报销"], [dict(eventId=51, amount=800), dict(eventId=52, amount=1200)])
+        self.assertCountEqual(year["metricRows"]["报销入账"], [dict(eventId=53, amount=800), dict(eventId=54, amount=1300)])
+        self.assertEqual(year["metricRows"]["报销收入"], [])
+        self.assertEqual(year["metricRows"]["待报销"], [dict(eventId=55, amount=300)])
+        self.assertEqual((year["income"], year["expense"]), (100, 0))
+        detail = self.request("report-category", category=dict(book=1, metric="income", operation="",
+                                                              path="报销收入", descendants=False))
+        self.assertEqual((detail["amount"], detail["rows"], detail["unlinkedDays"]),
+                         (100, [], [dict(date="2024-02-08", amount=100, count=1)]))
+        self.ledger.refresh_from_db()
+        self.assertEqual(self.ledger.state, self.state)
+        self.assertEqual(self.ledger.command_set.count(), 0)
+
+    def test_cash_without_verified_origin_never_supplies_reimbursed_amount(self):
+        self.event(56, "refund", "2024-02-09", [[11, 1700]], expense=-1700, sources=["cash-only"])
+        self.event(57, "refund", "2024-02-10", [[11, 400]], expense=-400, refunded=300)
+        self.event(58, "expense", "2024-02-09", [[11, -1700]], expense=1700, sources=["no-claim"])
+        self.state["reimbursementReceiptInventory"] = [57]
+        self.save()
+        fallback = self.request()
+        self.assertEqual((fallback["metricTotals"]["已报销"], fallback["receipts"]), (0, 400))
+        archive = self.archive(book=1)
+        self.source(archive, "cash-only-row", "报销入账", "2024-02-09", "17.00", [("cash-only", 56)])
+        report = self.request()
+        self.assertEqual((report["metricTotals"]["已报销"], report["receipts"]), (0, 2100))
+        self.source(archive, "unverified-original-row", "已报销", "2024-02-09", "17.00", [("no-claim", 58)])
+        report = self.request()
+        self.assertEqual((report["metricTotals"]["已报销"], report["receipts"]), (None, 2100))
+        self.assertEqual(report["metricRows"]["已报销"], [])
 
     def test_archive_only_requires_proven_book_no_fake_category_bills(self):
         self.save()
@@ -286,6 +358,28 @@ class ReportProjectionTests(unittest.TestCase):
                                                                               path="合成/甲", descendants=False))
         self.assertEqual((detail["amount"], detail["rows"], detail["unlinkedDays"]),
                          (798, [], [dict(date="2024-02-05", amount=798, count=1)]))
+
+    def test_migrated_reimbursed_amount_uses_its_own_rate_never_the_cash_rate(self):
+        self.state["settings"]["rates"] = {"USD/CNY": {"2024-01-01": "10", "2024-02-18": "20"}}
+        self.event(61, "expense", "2024-02-05", [[13, -110]], expense=110, currency="USD",
+                   confirmedRate="7.25", rateTarget="CNY", sources=["valid"])
+        self.event(62, "expense", "2024-02-05", [[13, -111]], expense=111, currency="USD", sources=["no-rate"])
+        self.event(63, "refund", "2024-02-06", [[13, 221]], expense=-221, currency="USD",
+                   confirmedRate="7.05", rateTarget="CNY", sources=["combined-cash"])
+        self.state["claims"] = [dict(id=ident + 100, event=ident, original=amount, expense=amount,
+                                     remaining=0, receiptEvents=[63]) for ident, amount in [(61, 110), (62, 111)]]
+        self.save()
+        archive = self.archive(book=1)
+        self.source(archive, "r-61", "已报销", "2024-02-05", "1.10", [("valid", 61)], currency="USD")
+        self.source(archive, "r-62", "已报销", "2024-02-05", "1.11", [("no-rate", 62)], currency="USD")
+        self.source(archive, "r-63", "报销入账", "2024-02-06", "2.21", [("combined-cash", 63)], currency="USD")
+        usd = self.request(currency="USD")
+        self.assertEqual((usd["metricTotals"]["已报销"], usd["receipts"]), (221, 221))
+        converted = self.request(convert=True)
+        self.assertEqual(converted["metricTotals"]["报销入账"], 1558)
+        self.assertIsNone(converted["metricTotals"]["已报销"])
+        self.assertEqual(converted["metricRows"]["已报销"], [dict(eventId=61, amount=798)])
+        self.assertEqual(converted["flowMissing"], ["USD"])
 
 
     def test_refund_cash_includes_overage_but_original_month_offset_is_capped_once(self):
