@@ -3883,12 +3883,12 @@ console.log("Phone account period, per-posting currency, date, masking and colla
     const readsBeforeToggle = requests.length;
     const totals = () => part(center(report), e => e.type === "b");
     const rowAmounts = () => ranks(report).map(row => part(row, cls("rank-money")));
-    const changes = () => ranks(report).map(row => part(row, e => e.type === "small" && !!e.props["data-flow"]));
+    const changes = () => ranks(report).map(row => part(row, cls("rank-delta")));
     const root = [["餐", "3 笔"], ["餐", "1 笔"], ["书", "1 笔"]];
     const all = [["餐-面", "2 笔"], ["餐", "1 笔"], ["餐-面", "1 笔"], ["书", "1 笔"]];
     assert.deepEqual(readRanks(report), root);
     assert.deepEqual(rowAmounts(), ["¥20.00", "¥4.00", "¥2.00"]);
-    assert.deepEqual(changes(), ["¥14.00", "-¥3.00", "¥2.00"]);
+    assert.deepEqual(changes(), ["▲¥14.00", "▼¥3.00", "▲¥2.00"]);
     const rootRing = ring(report).props.style.background;
     assert.ok(annotationText(report).includes("76.92%餐"));
     const groups = report.all().filter(e => e.type === "button" && e.props.class === "rank-expand");
@@ -3925,7 +3925,7 @@ console.log("Phone account period, per-posting currency, date, masking and colla
     assert.equal(toggle.props["aria-label"], "分类层级：全部分类，切换为一级分类");
     assert.deepEqual(readRanks(report), all);
     assert.deepEqual(rowAmounts(), ["¥12.00", "¥8.00", "¥4.00", "¥2.00"]);
-    assert.deepEqual(changes(), ["¥7.00", "¥7.00", "-¥3.00", "¥2.00"]);
+    assert.deepEqual(changes(), ["▲¥7.00", "▲¥7.00", "▼¥3.00", "▲¥2.00"]);
     assert.notEqual(ring(report).props.style.background, rootRing);
     assert.ok(annotationText(report).includes("46.15%餐-面"));
     assert.equal(report.all().filter(cls("rank-expand")).length, 0);
@@ -3956,7 +3956,7 @@ console.log("Phone account period, per-posting currency, date, masking and colla
     await activate(descendants(tabs).find(textButton("收入")));
     assert.match(center(report).props["aria-label"], /总收入/);
     await activate(descendants(tabs).find(textButton("支出")));
-    assert.deepEqual(changes(), ["¥14.00", "-¥3.00", "¥2.00"]);
+    assert.deepEqual(changes(), ["▲¥14.00", "▼¥3.00", "▲¥2.00"]);
     assert.equal(requests.length, readsBeforeToggle, "levels and metric tabs don't refetch or change filters");
     await activate(report.all().find(e => e.type === "button" && e.props["aria-label"] === "下期"));
     assert.equal(details().length, 0, "a different period does not inherit expanded rows");
@@ -4061,6 +4061,101 @@ console.log("Phone account period, per-posting currency, date, masking and colla
     assert.ok(empty.all().some(e => e.type === "p" && contents(e) === "所选范围没有分类收入"));
     await activate(center(empty));
     assert.ok(empty.all().some(e => e.type === "p" && contents(e) === "所选范围没有分类支出"));
+    close();
+
+    const yearRequests = [];
+    const currentYear = [item(8, "甲", 1434567, 2), item(8, "乙", 455678, 1), item(8, "丙", 100000, 1), item(8, "丁", 45000, 1)];
+    const priorYear = [item(8, "甲", 200000, 1), item(8, "乙", 110000, 1), item(8, "丙", 200000, 1), item(8, "丁", 45000, 1)];
+    let supplyPrior = payload => payload;
+    categoryReportFixture = params => {
+      if (params.period !== "year") return {...response(params, [], false), categoryTotals: []};
+      yearRequests.push(params);
+      const year = Number(params.date.slice(0,4));
+      const items = params.start ? priorYear : currentYear;
+      const report = {...response(params, items, false), categoryTotals: items,
+        start: `${year}-01-01`, end: `${year}-12-31`, previousStart: `${year-1}-01-01`, previousEnd: `${year-1}-12-31`};
+      return params.start ? supplyPrior(report) : report;
+    };
+    const annual = chart();
+    await settle();
+    await activate(annual.all().find(textButton("年")));
+    const compareControl = () => annual.all().find(textButton("显示环比金额 ⇄"));
+    const badges = () => annual.all().filter(e => String(e.props.class).split(" ").includes("rank-delta"));
+    assert.equal(compareControl()?.props["aria-pressed"], true, "annual ranks show comparison by default");
+    assert.equal(yearRequests.length, 2);
+    assert.equal(yearRequests[1].date, `${Number(yearRequests[0].date.slice(0,4))-1}-12-31`);
+    assert.deepEqual(badges().map(visibleText), ["▲¥1.23万", "▲¥3,456.78", "▼¥1,000.00"]);
+    assert.deepEqual(badges().map(badge => badge.props["data-direction"]), ["up", "up", "down"]);
+    assert.equal(badges()[0].props.title, "较上期增加¥12,345.67");
+    const annualHeading = annual.all().find(cls("heading category-heading"));
+    assert.ok(descendants(annualHeading).includes(compareControl()) && descendants(annualHeading).includes(control(annual)));
+    assert.equal(annualHeading.children.find(node => node.type === "h2").children[0].type, "svg");
+    const reportFile = "ui/Reports.vue";
+    const reportStyle = parse(readFileSync(reportFile, "utf8")).descriptor.styles.find(style => style.scoped);
+    const {code: comparisonCss, errors: comparisonCssErrors} = compileStyle({
+      filename: reportFile, source: reportStyle.content, id: "data-v-report-comparison", scoped: true,
+    });
+    assert.equal(comparisonCssErrors.length, 0);
+    assert.match(comparisonCss, /\.category-heading h2 svg\[data-v-report-comparison\]\s*\{[^}]*background:\s*#ffce34/);
+    assert.match(comparisonCss, /\.category-actions > button\[data-v-report-comparison\]\s*\{[^}]*border-radius:\s*7px[^}]*background:\s*light-dark\([^,]+, #303030\)/);
+    assert.match(comparisonCss, /\.category-tabs\[data-v-report-comparison\]\s*\{[^}]*inline-size:\s*80px[^}]*block-size:\s*30px/);
+    assert.match(comparisonCss, /\.category-tabs button\[aria-pressed="true"\]\[data-v-report-comparison\]\s*\{[^}]*background:\s*#555459[^}]*color:\s*white/);
+    assert.match(comparisonCss, /\.rank-delta\[data-v-report-comparison\]\s*\{[^}]*max-inline-size:\s*100%[^}]*overflow-wrap:\s*anywhere/);
+    assert.ok(visibleText(ranks(annual)[0]).includes("¥14,345.67"), "the current amount is not abbreviated");
+    await activate(compareControl());
+    assert.equal(compareControl().props["aria-pressed"], false);
+    assert.equal(badges().length, 0);
+    await activate(control(annual));
+    assert.equal(badges().length, 0);
+    await activate(compareControl());
+    assert.deepEqual(badges().map(visibleText), ["▲¥1.23万", "▲¥3,456.78", "▼¥1,000.00"]);
+    await activate(center(annual));
+    assert.equal(badges().length, 0);
+    assert.equal(compareControl(), undefined);
+    await activate(center(annual));
+    assert.equal(badges().length, 3);
+
+    // The server echo must describe the prior period and scope, not just contain totals.
+    const nextYear = () => annual.all().find(e => e.props["aria-label"] === "下期");
+    for (const invalid of [
+      data => ({...data, end: data.previousEnd}),
+      data => ({...data, scope: {...data.scope, books: [9]}}),
+      data => ({...data, currency: "USD"}),
+      data => ({...data, categoryTotals: {}}),
+    ]) {
+      supplyPrior = invalid;
+      await activate(nextYear());
+      assert.equal(badges().length, 0, "unverified prior data does not become a zero or a difference");
+    }
+    const delayed = [];
+    supplyPrior = data => new Promise(resolve => delayed.push(payload => resolve({...data, categoryTotals: payload})));
+    await activate(nextYear());
+    await activate(nextYear());
+    assert.equal(badges().length, 0);
+    assert.equal(delayed.length, 2);
+    delayed[1](priorYear);
+    await settle();
+    assert.equal(badges().length, 3);
+    delayed[0]([]);
+    await settle();
+    assert.equal(badges().length, 3, "older pending response cannot replace the accepted previous period");
+    await activate(nextYear());
+    await activate(compareControl());
+    delayed[2](priorYear);
+    await settle();
+    assert.equal(badges().length, 0, "a pending response cannot override hiding the comparison");
+
+    // Exact threshold, a full long current amount, and a known empty comparison.
+    currentYear.splice(0, currentYear.length, item(8, "长金额", 1234567890123, 1),
+      item(8, "边界", 1000000, 1), item(8, "边界下", 999999, 1));
+    const emptyPrior = data => ({...data, categoryTotals: [], expense: 0});
+    supplyPrior = emptyPrior;
+    await activate(compareControl());
+    await activate(nextYear());
+    assert.deepEqual(badges().map(visibleText), ["▲¥1,234,567.89万", "▲¥1.00万", "▲¥9,999.99"]);
+    assert.ok(visibleText(ranks(annual)[0]).includes("¥12,345,678,901.23"));
+    assert.equal(badges()[0].parent.children[badges()[0].parent.children.indexOf(badges()[0]) + 1].props.class, "rank-money",
+      "comparison stays immediately before the original amount, outside the count/track/navigation");
     assert.equal(writes.length, writesBefore);
     close();
     await assertAnnualCategoryRanking({chart, close, activate, ranks, control, ring, center, cls, part,

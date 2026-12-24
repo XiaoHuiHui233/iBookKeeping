@@ -162,19 +162,32 @@ function showRows(label: string) {
   drill.value?.showModal();
 }
 const lineChart = ref(false);
-const compareRanks = ref(false);
+const comparePreference = ref<boolean>();
+const compareRanks = computed(() => comparePreference.value ?? (!props.home && period.value === "year"));
 const previous = ref<Row>();
-watch([r, compareRanks], async ([report, enabled], _, onCleanup) => {
+const rankChartVisible = computed(() => columns.value.some(lane => lane.includes("category")));
+const comparableScope = (current: Row, prior: Row) =>
+  current.currency === prior.currency && Boolean(current.converted) === Boolean(prior.converted) &&
+  ["books", "accounts", "tags"].every(key => {
+    const a = current.scope?.[key], b = prior.scope?.[key];
+    return Array.isArray(a) && Array.isArray(b) && a.length === b.length && a.every((value, i) => value === b[i]);
+  });
+watch([r, compareRanks, rankChartVisible], async ([report, enabled, visible], _, onCleanup) => {
   previous.value = undefined;
-  if (!enabled || !report) return;
-  let active = true;
-  onCleanup(() => { active = false; });
+  if (!enabled || !visible || !report || !/^\d{4}-\d{2}-\d{2}$/.test(report.previousStart) ||
+      !/^\d{4}-\d{2}-\d{2}$/.test(report.previousEnd) || report.previousStart > report.previousEnd) return;
   const preceding = new Date(report.start+"T12:00:00Z");
   preceding.setUTCDate(preceding.getUTCDate()-1);
+  if (!Number.isFinite(preceding.getTime()) || preceding.toISOString().slice(0,10) !== report.previousEnd) return;
+  let active = true;
+  onCleanup(() => { active = false; });
   try {
-    const result = await api("report",{...report.scope,period:period.value,start:report.previousStart,end:report.previousEnd,date:preceding.toISOString().slice(0,10),currency:currency.value,convert:convert.value});
-    if (active) previous.value = result;
-  } catch (e) { if (active) error.value=String(e); }
+    const result = await api("report",{...report.scope,period:period.value,start:report.previousStart,end:report.previousEnd,date:report.previousEnd,currency:currency.value,convert:convert.value});
+    if (active && r.value === report && result?.start === report.previousStart && result.end === report.previousEnd &&
+        comparableScope(report, result)) previous.value = result;
+  } catch {
+    // Comparison is optional; keep the current report visible when its prior read fails.
+  }
 });
 const categoryMetric = ref<CategoryMetric>("expense");
 const categoryMetrics = ["expense", "income"] as const;
@@ -235,12 +248,41 @@ function scopedRanks(report: Row | undefined, root: boolean) {
 }
 const exactRankRows = computed(() => scopedRanks(r.value, false));
 const rankRows = computed(() => allCategories.value ? exactRankRows.value : scopedRanks(r.value, true));
-const previousRows = computed(() => scopedRanks(previous.value, !allCategories.value));
-// A legacy aggregate cannot be compared to a single book's modern row.
-const showRankChange = computed(() => compareRanks.value && previous.value && categoryMetric.value === "expense" &&
-  Boolean(r.value?.categoryTotals) === Boolean(previous.value.categoryTotals));
-const rankChange = (name: string, amount: number) => amount - (previousRows.value.get(name)?.amount ?? 0);
-const changeFlow = (delta: number) => delta > 0 ? "expense" : delta < 0 ? "income" : undefined;
+function hasExpenseRanks(report: Row, root: boolean) {
+  const totals = report.categoryTotals;
+  if (totals != null) return Array.isArray(totals) && totals.every(row => row &&
+    (row.metric === "income" || row.metric === "expense" && Number.isSafeInteger(row.book) &&
+      typeof row.operation === "string" && typeof row.path === "string" && Number.isSafeInteger(row.amount)));
+  const ranks = (root ? report.rootRanks : undefined) ?? report.ranks;
+  return ranks != null && typeof ranks === "object" && !Array.isArray(ranks) &&
+    Object.values(ranks).every(Number.isSafeInteger);
+}
+const rankComparison = computed(() => {
+  const changes = new Map<string, {text: string; direction: string; title: string}>();
+  const current = r.value, prior = previous.value, root = !allCategories.value;
+  // A legacy aggregate cannot be compared to a single book's modern row.
+  if (!compareRanks.value || categoryMetric.value !== "expense" || !current || !prior ||
+      Array.isArray(current.categoryTotals) !== Array.isArray(prior.categoryTotals) ||
+      !hasExpenseRanks(current, root) || !hasExpenseRanks(prior, root)) return changes;
+  const before = scopedRanks(prior, root);
+  const format = new Intl.NumberFormat("zh-CN", {
+    style: "currency", currency: currency.value, minimumFractionDigits: 2, maximumFractionDigits: 2,
+  });
+  for (const [id, rank] of rankRows.value) {
+    const beforeAmount = before.get(id)?.amount ?? 0;
+    if (!Number.isSafeInteger(rank.amount) || !Number.isSafeInteger(beforeAmount)) continue;
+    const delta = rank.amount - beforeAmount;
+    if (!Number.isSafeInteger(delta) || delta === 0) continue;
+    const absolute = Math.abs(delta);
+    const large = absolute >= 1_000_000;
+    changes.set(id, {
+      text: `${delta > 0 ? "▲" : "▼"}${format.format(absolute / (large ? 1_000_000 : 100))}${large ? "万" : ""}`,
+      direction: delta > 0 ? "up" : "down",
+      title: `较上期${delta > 0 ? "增加" : "减少"}${format.format(absolute / 100)}`,
+    });
+  }
+  return changes;
+});
 const ranks = computed(() => [...rankRows.value].sort(([, a], [, b]) => b.amount - a.amount));
 const parentPaths = computed(() => {
   const parents = new Set<string>();
@@ -582,7 +624,7 @@ const area = computed(() =>
         <div class="heading category-heading">
           <h2><Icon name="pie"/>{{ labels[categoryMetric] }}分类详情</h2>
           <div class="category-actions">
-            <button v-if="categoryMetric==='expense'" type="button" :aria-pressed="compareRanks" @click="compareRanks=!compareRanks">{{ compareRanks ? "隐藏环比金额" : "显示环比金额" }} ⇄</button>
+            <button v-if="categoryMetric==='expense'" type="button" class="category-compare" :aria-pressed="compareRanks" @click="comparePreference=!compareRanks">显示环比金额 ⇄</button>
             <button type="button" class="category-level" :aria-label="`分类层级：${categoryLevel}，切换为${nextCategoryLevel}`" @click="allCategories=!allCategories">
               <span :key="categoryLevel">{{ categoryLevel }} ⇄</span>
             </button>
@@ -590,7 +632,7 @@ const area = computed(() =>
         </div>
         <ReportCategoryRing :sectors="ringSectors" :metric="categoryMetric" :total="formatReport(r[categoryMetric])"
           :currency="tablet ? currency : undefined" @toggle="categoryMetric = categoryMetric === 'expense' ? 'income' : 'expense'" />
-        <div class="segments category-tabs"><button v-for="k in categoryMetrics" :key="k" type="button" :aria-pressed="categoryMetric===k" @click="categoryMetric=k">{{ labels[k] }}</button></div>
+        <div class="segments category-tabs" role="group" aria-label="分类统计收支"><button v-for="k in categoryMetrics" :key="k" type="button" :aria-pressed="categoryMetric===k" @click="categoryMetric=k">{{ labels[k] }}</button></div>
         <div v-for="[name, rank] in ranks" :key="name" class="rank-item">
           <div class="rank" :style="{'--rank': rankColor(name)}">
             <component :is="openCategory && rank.book ? 'button' : 'div'" :type="openCategory && rank.book ? 'button' : undefined"
@@ -606,13 +648,12 @@ const area = computed(() =>
                     <span class="rank-share">{{ rankShare(rank.amount).toFixed(2) }}%</span>
                   </span>
                   <span class="rank-amount">
-                    <small v-if="!tablet && showRankChange" :data-flow="changeFlow(rankChange(name, rank.amount))">
-                      {{ money(rankChange(name, rank.amount)) }}
+                    <small v-if="rankComparison.has(name)" class="rank-delta" :data-direction="rankComparison.get(name)?.direction" :title="rankComparison.get(name)?.title">
+                      {{ rankComparison.get(name)?.text }}
                     </small>
                     <b class="rank-money">{{ formatReport(rank.amount) }}</b>
                   </span>
                 </span>
-                <small v-if="tablet && showRankChange">环比 {{ fmt(rankChange(name, rank.amount)) }} {{ currency }}</small>
                 <span class="rank-under">
                   <span class="track" aria-hidden="true"><i :style="{width: Math.max(0, rankShare(rank.amount)) + '%'}"></i></span>
                   <small v-if="categoryCounts.has(name)" class="rank-count">{{ categoryCounts.get(name) }} 笔</small>
@@ -1010,16 +1051,6 @@ const area = computed(() =>
 .heading {
   flex-wrap: wrap;
 }
-.category-heading h2 { margin-inline-end: auto; }
-.category-actions { display: flex; align-items: center; gap: 5px; margin-inline-start: auto; white-space: nowrap; }
-.heading button.category-level {
-  min-block-size: 36px;
-  padding-inline: 8px;
-  color: var(--text);
-  background: var(--cell);
-  font-size: 12px;
-}
-.heading button.category-level::before { content: none; }
 .category-level span { display: inline-block; }
 @media (prefers-reduced-motion: no-preference) {
   .category-level span { animation: category-level-in 140ms ease-out; }
@@ -1084,6 +1115,24 @@ const area = computed(() =>
 .rank-amount { display: flex; align-items: baseline; justify-content: flex-end; flex-wrap: wrap; gap: 4px; min-width: 0; max-width: 65%; text-align: end; }
 .rank-money { font-family: var(--amount-font, inherit); font-weight: 500; line-height: 1.25; overflow-wrap: anywhere; }
 .rank-count { margin-inline-start: auto; font-size: 11px; line-height: 16px; color: var(--muted); white-space: nowrap; }
+.rank-delta {
+  box-sizing: border-box;
+  min-inline-size: 0;
+  max-inline-size: 100%;
+  overflow-wrap: anywhere;
+  color: light-dark(#8d272c, #ff9396);
+  background: light-dark(#e847511c, #fc60632b);
+  padding: 1px 4px;
+  border-radius: 5px;
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1.4;
+  font-variant-numeric: tabular-nums;
+}
+.rank-delta[data-direction="down"] {
+  color: light-dark(#1d6844, #88d8aa);
+  background: light-dark(#3eaa6d20, #54b9842c);
+}
 .track {
   display: block;
   flex: 1;
@@ -1318,16 +1367,11 @@ const area = computed(() =>
   .heading:has(> small) h2 { margin-right: 4px; }
   .heading small { font-size: 10px; margin-right: auto; }
 
-  .chart .segments, .category-tabs { margin: 0 auto; width: max-content; padding: 2px; border-radius: 18px; background:light-dark(var(--cell),#29282d); }
-  .chart .segments button, .category-tabs button { font-size: 11px; min-width: 46px; min-height: 26px; border-radius: 15px; padding: 3px 8px; color:var(--text); }
-  .category-tabs button { min-width: 36px; }
-  .category-tabs { margin-bottom: 4px; }
+  .chart .segments { margin: 0 auto; width: max-content; padding: 2px; border-radius: 18px; background:light-dark(var(--cell),#29282d); }
+  .chart .segments button { font-size: 11px; min-width: 46px; min-height: 26px; border-radius: 15px; padding: 3px 8px; color:var(--text); }
   .rank { --rank-chevron: 32px; }
   .rank .rank-main { --symbol-size: 35px; min-height: 64px; }
   .rank-item + .rank-item { border-top: 1px solid var(--line); }
-  .rank-amount > small[data-flow=income]::before { content: "▼ "; }
-  .rank-amount > small[data-flow=expense]::before { content: "▲ "; }
-  .rank-amount > small { font-size: 10px; font-weight: 600; background:var(--cell); padding:1px 3px; border-radius:999px; }
   .track { flex: 0 1 195px; background: light-dark(var(--line), #38383c); height: 6px; }
   .chart {
     display: flex; flex-direction: column; align-items: center; margin: 0; padding: 41px 3px 0; position: relative;
@@ -1371,4 +1415,73 @@ const area = computed(() =>
   .heading button { font-size:11px; padding-inline:3px; }
   .chart .axis { font-size:10px; }
 }
+.category-heading { gap: 5px 8px; }
+.category-heading h2 {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin: 0 auto 0 0;
+  font-size: 15px;
+  font-weight: 600;
+  white-space: nowrap;
+  color: light-dark(var(--text), #f7f7f7);
+}
+.category-heading h2 svg {
+  box-sizing: border-box;
+  flex: none;
+  width: 17px;
+  height: 17px;
+  padding: 2px;
+  margin: 0;
+  border-radius: 4px;
+  color: white;
+  background: #ffce34;
+}
+.category-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: end;
+  align-items: center;
+  gap: 5px;
+  margin-inline-start: auto;
+}
+.category-heading .category-actions > button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  position: relative;
+  border-radius: 7px;
+  min-height: 24px;
+  padding: 2px 7px;
+  color: light-dark(var(--text), #efefef);
+  background: light-dark(var(--cell), #303030);
+  font-size: 12px;
+  line-height: 1.2;
+  white-space: nowrap;
+}
+.category-heading .category-actions > button::before { content: ""; position: absolute; inset: -4px 0; }
+.category-heading .category-actions > .category-compare[aria-pressed="false"] { color: var(--muted); }
+.category-tabs {
+  box-sizing: border-box;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  inline-size: 80px;
+  block-size: 30px;
+  margin: 0 auto 4px;
+  padding: 2px;
+  gap: 2px;
+  border-radius: 16px;
+  background: light-dark(var(--cell), #29282d);
+}
+.category-tabs button {
+  min-width: 0;
+  min-height: 0;
+  block-size: 100%;
+  border-radius: 14px;
+  padding: 0;
+  font-size: 11px;
+  background: transparent;
+  color: var(--text);
+}
+.category-tabs button[aria-pressed="true"] { background: #555459; color: white; }
 </style>
