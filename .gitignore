@@ -612,6 +612,12 @@
 !/dist/account-logos/reference-preset-ea67a1b7c3f9067d.png
 !/dist/account-logos/reference-preset-ef536bfde409d07b.png
 !/dist/account-logos/reference-preset-fc97e90df18bcc95.png
+!/dist/assets/BillMap-B_2XlUEk.css
+!/dist/assets/BillMap-CbSVobz5.js
+!/dist/assets/index-CNIFQJzZ.css
+!/dist/assets/index-DtfeuYM6.js
+!/dist/assets/maplibre-gl-csp-worker-IWcPH1Lr.js
+!/dist/assets/world-land-D8MPixL-.svg
 !/dist/category-art/color/三明治.png
 !/dist/category-art/color/元宵.png
 !/dist/category-art/color/包子.png
@@ -7260,6 +7266,7 @@
 !/tests/report-category-ring.mjs
 !/tests/category-report-ranking.mjs
 !/tests/report-periods.mjs
+!/tests/report-metric-tiles.mjs
 !/tests/annual-summary.mjs
 !/tests/test_category_report.py
 !/tests/test_report_projection.py
@@ -7350,6 +7357,7 @@
 !/ui/Reimbursements.vue
 !/ui/Reports.vue
 !/ui/ReportCategoryRing.vue
+!/ui/ReportMetricGroup.vue
 !/ui/RuleAmountSheet.vue
 !/ui/RuleBillSortMenu.vue
 !/ui/RuleBills.vue
@@ -7443,8 +7451,6 @@
 !/ui/HiddenAssetsList.vue
 !/ui/useRowSwipe.ts
 !/ui/useAssetRowGestures.ts
-!/dist/assets/maplibre-gl-csp-worker-IWcPH1Lr.js
-!/dist/assets/world-land-D8MPixL-.svg
 !/ledger/credit_accounts.py
 !/ui/AccountBalanceField.vue
 !/ui/CreditAccountFields.vue
@@ -7488,11 +7494,7 @@
 !/docs/legacy-transfer-endpoints.md
 !/ledger/transfer_endpoints.py
 !/tests/test_transfer_endpoints.py
-!/dist/assets/BillMap-B_2XlUEk.css
 !/ui/transferProjection.ts
-!/dist/assets/BillMap-CpRPlZqR.js
-!/dist/assets/index-B0N5JrRg.js
-!/dist/assets/index-DodDRD3c.css
 !/ui/AnnualReportChart.vue
 !/tests/annual-report-charts.mjs
 !/tests/test_annual_chart_report_contract.py

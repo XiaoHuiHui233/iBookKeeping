@@ -3,7 +3,8 @@ import { monthAnchor } from "./ledgerRange";
 import { billClock, timePrefs } from "./store";
 import { billVisible } from "./assetPreferences";
 import { catalog as tagCatalog, sections as tagSections, tagStyle, type Tag } from "./tagCatalog";
-import { eventsInReport, metricTotal, reportMetrics, claimLabels, flowLabels } from "./reportMetrics";
+import { eventsInReport, metricTotal, metricEventRows, balanceLabels, claimLabels, flowLabels,
+  type MetricContribution } from "./reportMetrics";
 import type { OpenCategoryRank } from "./categoryReport";
 import {catalog, categoryLabel, type Category, type Catalog} from "./categoryCatalog";
 import AccountBadge from "./AccountBadge.vue";
@@ -16,6 +17,7 @@ import ReportCategoryRing from "./ReportCategoryRing.vue";
 import AnnualReportSummary from "./AnnualReportSummary.vue";
 import AnnualReportChart from "./AnnualReportChart.vue";
 import { annualMonths, summarizeAnnualMonths } from "./reportPeriods";
+import ReportMetricGroup from "./ReportMetricGroup.vue";
 import Icon from "./Icon.vue";
 import { ref, computed, watch } from "vue";
 import {
@@ -137,7 +139,6 @@ function move(direction: number) {
 }
 const visibleBills = computed(() => s.events.filter(billVisible));
 const scopedEvents = computed(() => r.value ? eventsInReport(visibleBills.value,r.value) : []);
-const metricRows = computed(() => reportMetrics(scopedEvents.value, s.claims));
 const moneyFormat = computed(() => new Intl.NumberFormat("zh-CN", {style:"currency",currency:currency.value}));
 const fmt = (n: number) => formatAmount(n, currency.value);
 const money = (cents: number | null) => cents === null ? "—" : moneyFormat.value.format(cents / 100);
@@ -160,17 +161,70 @@ const tableDays = computed(() => tablet.value ? detailDays.value : [...detailDay
 const annualColor = ref(false);
 const annualCutoff = computed(() => r.value?.today ?? today());
 const annualReportMonths = computed(() => period.value === "year" && r.value
-  ? annualMonths(r.value.days, annualCutoff.value) : []);
+  ? annualMonths(r.value.days ?? [], annualCutoff.value) : []);
 const annualSummary = computed(() => period.value === "year" && r.value
   ? summarizeAnnualMonths(annualReportMonths.value, statistics.value.showEmpty !== false)
   : undefined);
-const expand = ref({ balance: false, claims: true, flow: false, exchange: false });
+const expand = ref({ exchange: false });
+type MetricGroup = "balance" | "claims" | "flow";
+const metricGroups = { balance: "coins", claims: "coins", flow: "transfer" };
+const groupState = ref<Partial<Record<MetricGroup, boolean>>>({});
+const metricGroupOpen = (group: MetricGroup) => groupState.value[group] ?? (period.value === "year" || group !== "flow" || tablet.value);
+const metricFormat = computed(() => new Intl.NumberFormat("zh-CN", {
+  style: "currency", currency: r.value?.currency ?? currency.value, minimumFractionDigits: 2, maximumFractionDigits: 2,
+}));
+const metricMoney = (amount: number | null) => amount === null ? "—" : metricFormat.value.format(amount / 100);
+const detailEvents = computed(() => {
+  const books = new Set(selectableBooks.value.map(b => b.id));
+  return new Map(visibleBills.value.filter(e => books.has(e.book) &&
+    (e.kind !== "refund" || s.settings.showRefundReceipts !== false) &&
+    ((e.kind !== "receipt" && e.isReimbursementReceipt !== true) || s.settings.showReceipts !== false))
+    .map(e => [e.id as number, e] as const));
+});
+const metricDetails = computed<Map<string, { amount: number | null; rows: MetricContribution[] }>>(() => {
+  const report = r.value;
+  if (!report || props.home) return new Map();
+  const year = period.value === "year";
+  const labels = [...balanceLabels(year), ...claimLabels, ...flowLabels];
+  const periods = year ? annualReportMonths.value.length : report.days?.length ?? 0;
+  return new Map(labels.map(label => [label, {
+    amount: metricTotal(report, label, periods),
+    rows: metricEventRows(report, label, detailEvents.value),
+  }]));
+});
+const isMonthSummary = (label: string) => label === "月均支出" && annualReportMonths.value.length > 0 &&
+  metricDetails.value.get(label)?.amount != null;
+const canDrillMetric = (label: string) => isMonthSummary(label) || !!metricDetails.value.get(label)?.rows.length;
+function metricTiles(group: MetricGroup) {
+  const labels = group === "balance" ? balanceLabels(period.value === "year") : group === "claims" ? claimLabels : flowLabels;
+  return labels.map(label => {
+    const detail = metricDetails.value.get(label);
+    return { label, amount: metricMoney(detail?.amount ?? null), drillable: canDrillMetric(label) };
+  });
+}
 const drill = ref<HTMLDialogElement>();
 const drillLabel = ref("");
-function showRows(label: string) {
+const currentMetric = computed(() => metricDetails.value.get(drillLabel.value));
+let metricTrigger: HTMLElement | undefined;
+function showRows(label: string, trigger: HTMLElement) {
+  if (!canDrillMetric(label) || !drill.value || drill.value.open) return;
   drillLabel.value = label;
-  drill.value?.showModal();
+  metricTrigger = trigger;
+  drill.value.showModal();
+  drill.value.scrollTop = 0;
 }
+function resetMetricDrill() {
+  if (drill.value?.open) return;
+  drillLabel.value = "";
+  if (metricTrigger?.isConnected) metricTrigger.focus({ preventScroll: true });
+  metricTrigger = undefined;
+}
+function closeMetricDrill() {
+  drill.value?.close();
+  resetMetricDrill();
+}
+watch(r, () => { if (drill.value?.open) closeMetricDrill(); });
+watch(currentMetric, () => { if (drill.value?.open && !canDrillMetric(drillLabel.value)) closeMetricDrill(); });
 const lineChart = ref(false);
 const annualMetric = ref("surplus"), annualLine = ref(false);
 const annualFlowMonth = ref(""), annualAssetMonth = ref("");
@@ -615,35 +669,10 @@ const area = computed(() =>
       <p v-if="!home && !visibleCharts.length">所有图表已隐藏，可在统计设置中开启。</p>
       <div class="report-columns"><div class="report-column" v-for="(column,index) in columns" :key="index">
       <template v-for="chart in column" :key="chart">
-      <template v-if="chart==='balance'">
-        <section class="report-summary">
-          <div class="heading">
-            <h2><Icon name="coins"/>收支统计</h2>
-            <button v-if="!tablet" aria-label="更多收支指标" :aria-expanded="expand.balance" @click="expand.balance=!expand.balance"><Icon :name="expand.balance?'down':'right'" :size="16"/></button>
-          </div>
-          <div v-if="tablet" class="details">
-            <div v-for="[label,value] in [['支出',r.expense],['收入',r.income],['结余',r.income-r.expense],['日均支出',r.expense/r.days.length],['退款',r.components.refund],['退款收入',r.components.refundIncome],['优惠',r.components.discount],['手续费',r.components.fee]]" :key="label">
-              <span>{{ label }}</span>
-              <b :data-flow="label==='收入'?'income':label==='支出'?'expense':undefined">{{ money(value) }}</b>
-            </div>
-          </div>
-          <div v-else class="details totals metric-grid">
-            <article v-for="key in ['expense', 'income']" :key="key" :class="key">
-              <span>{{ labels[key] }}</span>
-              <strong>{{ money(r[key]) }}</strong>
-            </article>
-            <div v-for="[name, n] in [
-              ['结余', r.income - r.expense], ['日均支出', r.expense / (r.days.length || 1)],
-              ['退款', r.components.refund], ['退款收入', r.components.refundIncome],
-              ['优惠', r.components.discount], ['手续费', r.components.fee],
-              ...(expand.balance ? [['上期支出', r.previousExpense], ['支出变化', r.expense - r.previousExpense], ['报销实际到账', r.receipts]] : []),
-            ]" :key="name">
-              <span>{{ name }}</span><b>{{ money(n) }}</b>
-            </div>
-          </div>
-        </section>
-        <p v-if="!r.matched">当前期间和筛选条件无匹配流水</p>
-      </template>
+      <ReportMetricGroup v-if="chart==='balance' || chart==='claims' || chart==='flow'"
+        :group="chart" :title="charts[chart]" :icon="metricGroups[chart]" :tiles="metricTiles(chart)"
+        :expanded="metricGroupOpen(chart)" @toggle="groupState[chart]=!metricGroupOpen(chart)" @open="showRows" />
+      <p v-if="chart==='balance' && !r.matched">当前期间和筛选条件无匹配流水</p>
       <section v-if="chart==='category'">
         <div class="heading category-heading">
           <h2><Icon name="pie"/>{{ labels[categoryMetric] }}分类详情</h2>
@@ -701,18 +730,6 @@ const area = computed(() =>
           </div>
         </div>
         <p v-if="!ranks.length">所选范围没有分类{{ labels[categoryMetric] }}</p>
-      </section>
-      <section v-if="chart==='claims' || chart==='flow'">
-        <div class="heading">
-          <h2><Icon :name="chart==='claims' ? 'coins' : 'transfer'"/>{{ charts[chart] }}</h2>
-          <button v-if="!tablet" :aria-label="'展开'+charts[chart]" :aria-expanded="expand[chart]" @click="expand[chart]=!expand[chart]"><Icon :name="expand[chart]?'down':'right'" :size="16"/></button>
-        </div>
-        <div class="details metric-grid">
-          <component v-for="label in (chart==='claims' ? claimLabels : flowLabels).slice(0, tablet || expand[chart] ? undefined : 2)" :key="label" :is="metricRows[label].length ? 'button' : 'div'" @click="metricRows[label].length && showRows(label)">
-            <span>{{ label }}</span><b>{{ money(metricTotal(label,metricRows[label])) }}</b>
-            <Icon v-if="metricRows[label].length" name="right" :size="16"/>
-          </component>
-        </div>
       </section>
       <AnnualReportChart v-if="period==='year' && chart==='spending'"
         kind="spending" :months="annualReportMonths" :year="r.start.slice(0,4)" :as-of="annualCutoff"
@@ -863,14 +880,29 @@ const area = computed(() =>
       <button v-if="chart==='summary' && !annualSummary && !tablet" class="share-report" @click="openSheet('share')">分享当前页面 <Icon name="right" :size="14"/></button>
       </template></div></div>
     </template>
-    <dialog class="metric-drill" ref="drill" :aria-label="drillLabel">
-      <div class="heading"><h2>{{ drillLabel }}</h2><button @click="drill?.close()">关闭</button></div>
-      <div class="row" v-for="row in metricRows[drillLabel]" :key="row.event.id">
-        <LedgerCategory :event="row.event">
-          <small>{{ row.event.date }} {{ billClock(row.event.time) }}</small>
-          <TransactionTags :event="row.event" />
-        </LedgerCategory><b>{{ money(row.amount) }}</b>
-      </div>
+    <dialog v-if="!home" class="metric-drill" ref="drill" :aria-label="drillLabel" @close="resetMetricDrill">
+      <div class="heading"><h2>{{ drillLabel }}</h2><button type="button" autofocus @click="closeMetricDrill">返回</button></div>
+      <template v-if="currentMetric && r">
+        <p>{{ r.start }} 至 {{ r.end }} · {{ r.currency }}</p>
+        <p class="metric-drill-total">{{ isMonthSummary(drillLabel) ? '月均支出' : '期间汇总' }} <b>{{ metricMoney(currentMetric.amount) }}</b></p>
+        <template v-if="isMonthSummary(drillLabel)">
+          <p>按 {{ annualReportMonths.length }} 个有效月份计算，含已到期的无流水月份。</p>
+          <dl class="metric-months">
+            <div class="row" v-for="row in annualReportMonths" :key="row.month" :data-report-metric-month="row.month">
+              <dt>{{ row.month }}</dt><dd>{{ metricMoney(row.expense) }}</dd>
+            </div>
+          </dl>
+        </template>
+        <template v-else>
+          <p>明细仅列此范围内可查看、可核实的原流水。</p>
+          <div class="row" v-for="row in currentMetric.rows" :key="row.event.id" :data-report-metric-event="row.event.id">
+            <LedgerCategory :event="row.event">
+              <small>{{ row.event.date }} {{ billClock(row.event.time) }}</small>
+              <TransactionTags :event="row.event" />
+            </LedgerCategory><b>{{ metricMoney(row.amount) }}</b>
+          </div>
+        </template>
+      </template>
     </dialog>
     <dialog
       ref="dialog"
@@ -955,7 +987,7 @@ const area = computed(() =>
   color-scheme: inherit;
   font-variant-numeric: tabular-nums;
 }
-.reports section,
+.reports section:not(.report-metric-group),
 .totals article,
 .balance {
   background: var(--card, #1c1c1c);
@@ -1292,6 +1324,8 @@ const area = computed(() =>
   top: -16px;
   background: var(--card);
 }
+.metric-drill-total b { color: var(--text); }
+.metric-months dd { margin-inline-start: 0; }
 .reports dialog::backdrop {
   background: #000a;
 }

@@ -8,6 +8,7 @@ import { createRenderer, nextTick, ref, h, markRaw } from "vue";
 import { assertOpeningView, openingFixture } from "./historical-opening.mjs";
 import { assertCategoryReport } from "./category-report.mjs";
 import { assertAnnualCategoryRanking } from "./category-report-ranking.mjs";
+import { assertReportMetricTiles } from "./report-metric-tiles.mjs";
 const storage = new Map();
 globalThis.localStorage = {
   getItem: (k) => storage.get(k) ?? null,
@@ -278,7 +279,7 @@ const bundle = await build({
     resolveDir: process.cwd(),
     contents: `
  export * from './ui/store';export * from './ui/personalLedger';export * from './ui/personalization';
- export {reportMetrics} from './ui/reportMetrics';
+ export {metricEventRows} from './ui/reportMetrics';
  export {recommended} from './ui/assetPreferences';
  export {phone, tablet} from './ui/appearance';
  export {appearance as systemAppearance} from './ui/systemAppearance';
@@ -1315,8 +1316,11 @@ set("minimumDecimals", 5);
   });
   const received = make(851, "out", 3123), sent = make(852, "in", -764), zero = make(853, "in", 0, "metadata");
   const both = {...make(854, "both", 0), historical: undefined, postings: [], gross: 8765};
-  const metrics = mod.exports.reportMetrics([received, sent, zero, both], []);
-  assert.deepEqual(metrics["转账"].map(x => [x.event.id, x.amount]), [[851, 3123], [852, 764], [854, 8765]]);
+  const approved = new Map([received, sent, zero, both].map(event => [event.id, event]));
+  const scoped = { currency: "CNY", start: received.date, end: received.date, scope: {books:[8]},
+    metricRows: {转账:[{eventId:851,amount:3123},{eventId:852,amount:764},{eventId:854,amount:8765}]} };
+  assert.deepEqual(mod.exports.metricEventRows(scoped, "转账", approved).map(x => [x.event.id, x.amount]),
+    [[854, 8765], [852, 764], [851, 3123]]);
   s.events.push(received, sent, zero, both);
   find(e => e.props.type === "search").props["onUpdate:modelValue"]("单边夹具");
   await settle();
@@ -3440,6 +3444,7 @@ delete state.accountPresentationGroups;
 state.events.pop();
 delete s.settings.assetBooks;
 await assertCategoryReport({ application, settle, contents, descendants, writes, source, state, windowEvents, store: mod.exports });
+await assertReportMetricTiles({ application, settle, contents, descendants, writes, source, state, windowEvents, store: mod.exports });
 application.unmount();
 console.log(
   "Wide, phone, hidden/currency and loan postings open the canonical detail; close, Escape, Back, masking, scoped errors and no-write viewing passed.",
@@ -4194,11 +4199,17 @@ console.log("Phone account period, per-posting currency, date, masking and colla
   const reportMovement = { ...preset, kind: "repayment", operationLabel: "还款", postings: [[3, -1234], [5, 234]], expense: 0 };
   s.events = [reportMovement];
   s.settings.statistics = { order: ["flow"] };
+  const priorReportFixture = categoryReportFixture;
+  categoryReportFixture = ({ currency, books, tags, accounts }) => ({
+    start: "2020-01-01", end: "2099-01-01", days: [], expense: 0, income: 0,
+    currency, components: {}, scope: {books, tags, accounts},
+    metricTotals: {还款:1234}, metricRows: {还款:[{eventId:123, amount:1234}]},
+  });
   const report = mount(mod.exports.Reports, {});
   await settle();
   const repaymentMetric = report.all().find(el => el.type === "button" && contents(el).startsWith("还款"));
   assert.ok(repaymentMetric, "report repayment metric opens a visible row drilldown");
-  repaymentMetric.props.onClick();
+  repaymentMetric.props.onClick({currentTarget:repaymentMetric});
   await nextTick();
   const rows = report.all().find(el => el.props.class === "metric-drill");
   assert.equal(rows.open, true);
@@ -4225,6 +4236,7 @@ console.log("Phone account period, per-posting currency, date, masking and colla
     .map(el => [el.props.title, el.props.style["--tag-color"]]), [["合成甲", "#ffcc42"], ["合成乙", "#6558d3"]]);
   report.all().find(el => el.props["aria-label"] === "关闭" && el.type === "button" && el.parent.props.class === "sheethead").props.onClick();
   report.unmount();
+  categoryReportFixture = priorReportFixture;
   s.tagCatalogs = priorTagCatalogs;
   s.books = priorBooks;
   const map = mount(mod.exports.BillMap, { rows: [preset] });

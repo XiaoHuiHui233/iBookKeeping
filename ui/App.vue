@@ -2410,6 +2410,20 @@ function shiftMonth(delta: number) {
 const focusProfilePassword = ref(route.value === "password" || Boolean(history.state?.focusPassword));
 
 const pageTitle = ref<HTMLElement>();
+const compactReportHeader = computed(() => route.value === "reports" && !tablet.value && rootTab.value);
+const reportTitleCompact = ref(false);
+watch([compactReportHeader, pageTitle, assetHeader], ([active, title, header], _, cleanup) => {
+  reportTitleCompact.value = false;
+  if (!active || !title || !header) return;
+  const sync = () => { reportTitleCompact.value = title.getBoundingClientRect().bottom <= header.getBoundingClientRect().bottom; };
+  sync();
+  window.addEventListener("scroll", sync, { passive: true });
+  window.addEventListener("resize", sync);
+  cleanup(() => {
+    window.removeEventListener("scroll", sync);
+    window.removeEventListener("resize", sync);
+  });
+}, { flush: "post" });
 watch([phoneAssetHome, phoneAssetDetail, pageTitle, assetHeader], ([active, detailOpen, title, header], _, cleanup) => {
   assetTitleCompact.value = false;
   if (!active || detailOpen || !title || !header) return;
@@ -2902,7 +2916,7 @@ window.addEventListener("keydown", (e) => {
       </template>
     </LoanManagement>
     <main v-show="!loanPage || !s.books.length" :key="bookReset" :class="['page', assetHomeRoute ? 'assets' : route, { 'home-page': (rootTab || !!loanPage) && (!assetHomeRoute || !assetPanel), 'phone-asset-home': phoneAssetHome, 'phone-asset-detail': phoneAssetDetail }]" :inert="!!editor || !!detail || !!categoryPage">
-      <header v-if="!phoneAssetDetail && !['theme','theme/keyboard'].includes(route) && !route.startsWith('budget') && !['billImport','billExport','claims','claimSettings'].includes(route)" ref="assetHeader" class="topline" :class="{ 'asset-title-compact': phoneAssetHome && assetTitleCompact }">
+      <header v-if="!phoneAssetDetail && !['theme','theme/keyboard'].includes(route) && !route.startsWith('budget') && !['billImport','billExport','claims','claimSettings'].includes(route)" ref="assetHeader" class="topline" :class="{ 'asset-title-compact': phoneAssetHome && assetTitleCompact, 'report-sticky-header': compactReportHeader, 'report-title-compact': compactReportHeader && reportTitleCompact }">
         <button v-if="!rootTab" class="round" :aria-label="t('返回')" @click="back">
           <Icon :name="route === 'templateList' && phone ? 'close' : 'back'" />
         </button>
@@ -2922,6 +2936,7 @@ window.addEventListener("keydown", (e) => {
           <button v-if="settingsSplit || route==='rules'" class="rule-help" :aria-label="t('周期帮助')" @click="ruleHelp?.showModal()">?</button>
         </div>
         <span v-if="phoneAssetHome" class="assets-compact-title" aria-hidden="true">{{ t('资产') }}</span>
+        <span v-if="compactReportHeader" class="report-compact-title" aria-hidden="true">{{ t('统计') }}</span>
         <button v-if="calendar" class="round" aria-label="记一笔" @click="addTransaction"><Icon name="plus" /></button>
         <div v-if="ledgerPage" v-show="!tablet" id="ledger-header-search"></div>
         <div class="tools">
