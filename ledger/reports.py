@@ -185,7 +185,7 @@ def report(s, p, compare=True, *, owner=None, definitions=None, history=None):
         rootRanks=root_ranks,
         receipts=metric_totals["报销入账"],
         components={key: metric_totals[label] for key, label in (
-            ("refund", "退款"), ("refundIncome", "退款收入"), ("discount", "优惠"), ("fee", "手续费"))},
+            ("refund", "退款冲抵"), ("refundIncome", "退款收入"), ("discount", "优惠"), ("fee", "手续费"))},
         metricTotals={label: None if label in uncertain_metrics else n for label, n in metric_totals.items()},
         flowMissing=sorted(flow_missing),
         metricRows={label: [dict(eventId=ident, amount=amount) for ident, amount in values.items() if amount]

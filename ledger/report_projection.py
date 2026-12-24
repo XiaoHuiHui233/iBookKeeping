@@ -14,13 +14,16 @@ from .valuation import valid_rate
 
 SPENDING = {"expense": "支出", "income": "收入"}
 FLOW = ("还款", "收款", "转账", "充值", "借入", "借出")
-METRICS = (*SPENDING.values(), "退款", "退款入账", "退款收入", "优惠", "手续费", "待报销", "已报销",
+METRICS = (*SPENDING.values(), "退款", "退款入账", "退款冲抵", "退款收入", "优惠", "手续费", "待报销", "已报销",
            "报销入账", "报销收入", "转账优惠", "还款优惠", "转账手续费", *FLOW)
 ARCHIVED_INCOME = {"报销收入", "退款收入"}
 ARCHIVED_COMPONENTS = {"转账优惠": "优惠", "还款优惠": "优惠", "转账手续费": "手续费"}
 RECEIPTS = {"报销入账", "退款入账"}
 ARCHIVED_CLAIMS = {"待报销", "已报销"}
 FLOW_KINDS = {"transfer", "repayment", "principal"}
+# Stored preset types in ui/accountTemplates.ts, never display/account names.
+TOP_UP_TYPES = frozenset(("公交卡", "饭卡", "话费", "会员卡", "加油卡", "押金", "Apple ID", "八达通", "澳门通",
+                          "Suica", "ICOCA", "PASMO", "WOWPASS", "Tmoney", "天猫超市卡", "京东超市卡", "京东E卡", "其他充值卡"))
 
 
 def report_scope(state, query):
@@ -60,6 +63,26 @@ class ArchivedRow:
     amount: int | None
     events: tuple
     data: dict
+    payment: tuple | None = None
+    payment_rejected: bool = False
+
+
+def checked_payment(data, ids, legs, day, amount):
+    principal, interest = data.get("principal_ids"), data.get("interest_id")
+    if (type(principal) is not list or len(principal) != 2 or any(type(i) is not str for i in principal)
+            or interest is not None and type(interest) is not str):
+        return None
+    expected = tuple(principal + ([interest] if interest is not None else []))
+    if expected != ids or source_ids(data) != ids or data.get("date") != day:
+        return None
+    if any(legs[i][1].get("origin") != ("loan_interest_split" if i == interest else "import")
+           or type(legs[i][1].get("part")) is not int or legs[i][1]["part"] != 1 for i in ids):
+        return None
+    paid, charge = data.get("principal_minor"), data.get("interest_minor")
+    if (type(paid) is not int or type(charge) is not int or paid <= 0 or charge < 0 or bool(charge) != bool(interest)
+            or amount is None or paid + charge != abs(amount)):
+        return None
+    return paid, charge, legs[interest][0]["id"] if interest is not None else None
 
 
 def archived_rows(state, owner):
@@ -74,12 +97,16 @@ def archived_rows(state, owner):
     events = {e["id"]: e for e in state["events"]}
     books = {b["id"] for b in state["books"]}
     items = HistoryItem.objects.filter(archive_id=archive["id"])
+    payments = defaultdict(list)
+    for data in items.filter(kind="payment").values_list("data", flat=True).iterator():
+        if type(data) is dict and (ids := source_ids(data)):
+            payments[frozenset(ids)].append(data)
     legs = defaultdict(dict)
     for ref, ident, data in items.filter(kind="leg").values_list("reference", "event", "data").iterator():
         event = events.get(ident)
         if (event and type(data) is dict and data.get("status") == "native" and type(data.get("row")) in (str, int)
                 and ref in (source_ids(event.get("historical", {})) or ())):
-            legs[str(data["row"])][ref] = event
+            legs[str(data["row"])][ref] = event, data
     manifest = archive["manifest"]
     archive_book = manifest.get("book") if type(manifest) is dict else None
     rows = []
@@ -95,24 +122,30 @@ def archived_rows(state, owner):
         except (KeyError, ValueError, TypeError):
             continue
         matches = legs.get(ref, {})
+        payment = None
+        payment_rejected = False
+        amount = decimal_minor(data.get("source_amount"))
         if disposition == "posted":
             if not ids or set(ids) != matches.keys():
                 continue  # stale, deleted, missing or contradictory link
-            linked = {event["id"]: event for event in matches.values()}
+            linked = {event["id"]: event for event, _ in matches.values()}
             linked_books = {event["book"] for event in linked.values()}
             if len(linked_books) != 1 or any(event["date"] != stamp or event.get("revisions") for event in linked.values()):
                 continue
             book, = linked_books
             if "book" in data and data["book"] != book:
                 continue
+            if status.strip() == "还款" and (proofs := payments.get(frozenset(ids))):
+                payment = checked_payment(proofs[0], ids, matches, stamp, amount) if len(proofs) == 1 else None
+                payment_rejected = payment is None
         elif disposition == "history_only" and not ids and not matches:
             linked = {}
             book = data.get("book", archive_book)
         else:
             continue
         if (book is None and disposition == "history_only") or (type(book) is int and book in books):
-            rows.append(ArchivedRow(book, stamp, currency, status.strip(), decimal_minor(data.get("source_amount")),
-                                    tuple(linked), data))
+            rows.append(ArchivedRow(book, stamp, currency, status.strip(), amount, tuple(linked), data,
+                                    payment, payment_rejected))
     # The verified legacy archive format imports exactly one worksheet book.
     # For rows without source IDs, infer that book only from live, fully matched
     # source rows, and refuse a second native/proven book even if filtered out.
@@ -167,7 +200,27 @@ class Contribution:
         return result
 
 
-def native_contribution(state, event, archive_status=None, *, outside_expenses=False):
+def legacy_purchase_amount(event, row):
+    expense = event["expense"]
+    if (row is None or row.status != "支出" or row.currency != event["currency"] or
+            event["kind"] != "expense" or row.data.get("refund") in (None, "", 0, "0")):
+        return expense, 0
+    gross, refunded = row.amount, decimal_minor(row.data["refund"])
+    if len(row.events) != 1 or gross is None or refunded is None or refunded < 0:
+        return expense, None
+    original = abs(gross)
+    reduction = min(original, refunded)
+    if expense in (original, original - reduction):
+        return original - reduction, reduction
+    return expense, None  # Not enough evidence to choose a before/after basis.
+
+
+def record_refund_cash(fact, amount):
+    fact.metric("退款", amount)
+    fact.metric("退款入账", amount)
+
+
+def native_contribution(state, event, archive_row=None, *, archive_status=None, outside_expenses=False):
     fact = Contribution(event["book"], event["date"], event)
     if event.get("excludeStats"):
         return fact
@@ -179,15 +232,17 @@ def native_contribution(state, event, archive_status=None, *, outside_expenses=F
         for label, key in (("手续费", "fee"), ("房贷利息", "interest")):
             fact.category("expense", "", label, event.get(key, 0))
     elif kind != "metadata" and not outside_expenses:
-        fact.category("expense", operation, path, event["expense"])
+        amount, covered = legacy_purchase_amount(event, archive_row)
+        fact.category("expense", operation, path, amount)
+        fact.metric("退款冲抵", covered)
     fact.metric("优惠", event.get("discount", 0))
     fact.metric("手续费", event.get("fee", 0))
     if kind == "transfer" and archive_status not in ARCHIVED_COMPONENTS:
         fact.metric("转账手续费", event.get("fee", 0))
     if kind == "refund" and archive_status != "报销入账":
-        covered = event.get("refunded", max(0, -event["expense"]))
-        fact.metric("退款入账", sum(amount for _, amount in event["postings"]))
-        fact.metric("退款", covered)
+        record_refund_cash(fact, sum(amount for _, amount in event["postings"]))
+        if archive_status != "退款入账":
+            fact.metric("退款冲抵", event.get("refunded", max(0, -event["expense"])))
         fact.metric("退款收入", event["income"])
     if kind == "receipt":
         fact.metric("已报销", event.get("allocated", max(0, -event["expense"])))
@@ -223,8 +278,20 @@ def add_archived_metrics(fact, event, status, row, currency, accounts):
         fact.metric("报销收入", event["income"])
 
 
+def top_up_account(account):
+    kind, subtype = account.get("kind"), account.get("subtype")
+    if account.get("placeholder") or kind in ("借入", "借出", "信贷", "信用账户", "房贷"):
+        return False
+    if kind == "充值账户" or kind in TOP_UP_TYPES:
+        return True
+    if subtype:
+        return kind in ("其他", "日常账户") and subtype in TOP_UP_TYPES
+    badge = account.get("importedBadge") or {}
+    return badge.get("type") == "preset" and badge.get("label") in TOP_UP_TYPES
+
+
 def native_flow(fact, event, currency, account_index, archive_status):
-    if event["kind"] not in FLOW_KINDS or event.get("excludeStats"):
+    if event["currency"] != currency or event["kind"] not in FLOW_KINDS or event.get("excludeStats"):
         return
     # Posting directions, not list order or current FX, establish actual legs.
     debits = [(account_index.get(i, {}), -n) for i, n in event["postings"] if n < 0]
@@ -232,12 +299,12 @@ def native_flow(fact, event, currency, account_index, archive_status):
     if len(debits) > 1 or len(credits) > 1:
         return
     (source, debit), (target, credit) = (debits or [({}, None)])[0], (credits or [({}, None)])[0]
-    if archive_status in FLOW:
+    if event["kind"] == "transfer" and archive_status in (None, "转账") and top_up_account(target):
+        label = "充值"
+    elif archive_status in FLOW:
         label = archive_status
     elif event["kind"] == "repayment":
         label = "还款"
-    elif target.get("kind") in ("充值账户", "话费") or target.get("importedBadge") == {"type": "preset", "label": "话费"}:
-        label = "充值"
     elif source and target:
         label = TRANSFER_TITLES.get(source.get("kind"), {}).get(target.get("kind"), "转账")
         label = {"收回借款": "收款", "放款": "借入"}.get(label, label)
@@ -245,17 +312,12 @@ def native_flow(fact, event, currency, account_index, archive_status):
         label = "转账"
     else:
         return  # Liability / installment-creation headers are not a flow.
-    if event["currency"] == currency:
-        principal = event.get("principal", event.get("gross"))
-        if principal is None:
-            if debit is not None:
-                principal = debit - event.get("interest", 0) - event.get("fee", 0)
-            elif credit is not None and target.get("currency", currency) == currency:
-                principal = credit
-    else:
-        principal = credit if target.get("currency") == currency else None
-        if principal is None:
-            return
+    principal = event.get("principal", event.get("gross"))
+    if principal is None:
+        if debit is not None:
+            principal = debit - event.get("interest", 0) - event.get("fee", 0)
+        elif credit is not None and target.get("currency", currency) == currency:
+            principal = credit
     if principal is None or principal >= 0:
         fact.metric(label, principal)
 
@@ -290,10 +352,10 @@ def cutoff_books(state, books):
 
 def split_flow(row, events, accounts, currency):
     """An approved row identity can cover multiple one-sided native events."""
-    if row.currency != currency and not any(
-        n and accounts.get(i, {}).get("currency") == currency for e in events for i, n in e["postings"]
-    ):
+    if row.currency != currency:
         return 0
+    if row.payment_rejected or row.payment is not None and row.payment[1]:
+        return None  # Explicit payment with a missing/inconsistent interest leg.
     debit = credit = 0
     for e in events:
         if e["kind"] not in FLOW_KINDS:
@@ -310,8 +372,8 @@ def split_flow(row, events, accounts, currency):
         if paid_out and e["currency"] == currency:
             debit -= e.get("fee", 0) + e.get("interest", 0)
     if not (debit or credit):
-        return 0 if currency != row.currency else None
-    if currency == row.currency and row.amount is not None:
+        return None
+    if row.amount is not None:
         return abs(row.amount) if abs(row.amount) in (debit, credit) else None
     return (debit or credit) if debit == credit or not (debit and credit) else None
 
@@ -319,7 +381,7 @@ def split_flow(row, events, accounts, currency):
 def mortgage_parts(row, events, accounts):
     # These exact legs belong to one original repayment. Require the real
     # principal pair and its actual interest leg, not coincident postings.
-    if row.status != "还款" or row.amount is None or len(events) < 2:
+    if row.status != "还款" or row.payment_rejected or row.amount is None or len(events) < 2:
         return None
     interest = [e for e in events if e["kind"] == "expense"]
     if len(interest) != 1:
@@ -341,6 +403,8 @@ def mortgage_parts(row, events, accounts):
             cash[ident] += n
     debit = -cash.pop(payer, 0)
     if debit <= 0 or len(cash) != 1 or debit != sum(cash.values()) or abs(row.amount) != debit + charge["expense"]:
+        return None
+    if row.payment is not None and row.payment != (debit, charge["expense"], charge["id"]):
         return None
     return charge["id"], debit + charge["expense"]
 
@@ -408,9 +472,9 @@ def report_projection(state, query, start, end, currency, history, *, today):
             # on their receipt date, unless their origin is such a legacy row.
             source = receipt_sources.get(ident)
             outside_expenses = (ident in legacy_claims or ident in mortgage_interest or
-                                (status == "报销入账" and event["kind"] == "refund") or
+                                (status in RECEIPTS and event["kind"] == "refund") or
                                 source is not None and source["id"] in legacy_claims)
-            fact = native_contribution(state, event, status, outside_expenses=outside_expenses)
+            fact = native_contribution(state, event, row, archive_status=status, outside_expenses=outside_expenses)
             add_archived_metrics(fact, event, status, row, event["currency"], account_index)
             if (claim := claims.get(ident)) is not None and event["date"] <= as_of:
                 fact.metric("待报销", pending_as_of(claim, settlements[ident], as_of, today))
@@ -446,7 +510,9 @@ def report_projection(state, query, start, end, currency, history, *, today):
                         fact.category("expense", "", "手续费", amount)
                     fact.metric(general, amount)
                     fact.metric(row.status, amount)
-                elif row.status in RECEIPTS:
+                elif row.status == "退款入账":
+                    record_refund_cash(fact, row.amount)
+                elif row.status == "报销入账":
                     fact.metric(row.status, row.amount)
             elif query.get("convert") and row.status in ARCHIVED_INCOME and row.amount != 0:
                 # A subtotal without a posted event has no confirmed FX rate.

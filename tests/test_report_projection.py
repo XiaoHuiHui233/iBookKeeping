@@ -66,11 +66,12 @@ class ReportProjectionTests(unittest.TestCase):
         return json.loads(response.content)
 
     def test_migrated_refund_and_summary_income_use_one_scoped_projection(self):
-        self.event(21, "expense", "2024-01-20", [[11, -1000]], expense=1000)
+        self.event(21, "expense", "2024-01-20", [[11, -1000]], expense=1000, sources=["original-leg"])
         self.event(22, "refund", "2024-02-03", [[11, 300]], expense=-300, sources=["refund-leg"])
         self.save()
         archive = self.archive(version=1, hashes={}, records_sha256="synthetic")
         self.source(archive, "sheet-1", "退款入账", "2024-02-03", "3.00", [("refund-leg", 22)])
+        self.source(archive, "sheet-0", "支出", "2024-01-20", "-10.000", [("original-leg", 21)], refund="3.000")
         self.source(archive, "sheet-2", "退款收入", "2024-02-03", "1.25")
         # The fixture deliberately reuses the same numeric IDs for a different owner.
         other_ledger = Ledger.objects.create(owner=self.other, state=deepcopy(self.state))
@@ -90,7 +91,8 @@ class ReportProjectionTests(unittest.TestCase):
             self.assertEqual(sum(m[k] for m in monthly), body[k])
             self.assertEqual(sum(row[k] for row in body["days"]), body[k])
             self.assertEqual(sum(row["amount"] for row in body["categoryTotals"] if row["metric"] == k), body[k])
-        self.assertEqual(monthly[2]["previousExpense"], -300)
+        self.assertEqual(monthly[1]["previousExpense"], 700)
+        self.assertEqual(monthly[2]["previousExpense"], 0)
         self.assertEqual(self.request(accounts=[11])["income"], 0)
         self.assertEqual(self.request(tags=["synthetic"])["income"], 0)
         self.assertEqual(self.request(books=[2])["income"], 0)
@@ -98,7 +100,7 @@ class ReportProjectionTests(unittest.TestCase):
         detail = self.request("report-category", category=dict(book=1, metric="expense", operation="expense",
                                                               path="合成/甲", descendants=False))
         self.assertEqual(detail["amount"], 700)
-        self.assertEqual([(r["event"]["id"], r["amount"]) for r in detail["rows"]], [(22, -300), (21, 1000)])
+        self.assertEqual([(r["event"]["id"], r["amount"]) for r in detail["rows"]], [(21, 700)])
         self.ledger.refresh_from_db()
         self.assertEqual(self.ledger.state, self.state)
         self.assertEqual(self.ledger.command_set.count(), 0)
@@ -142,7 +144,7 @@ class ReportProjectionTests(unittest.TestCase):
         self.save()
 
         through_today = self.request()
-        self.assertEqual((through_today["today"], through_today["metricTotals"]["充值"]), ("2024-02-19", 7100))
+        self.assertEqual((through_today["today"], through_today["metricTotals"]["充值"]), ("2024-02-19", 0))
         future = next(d for d in through_today["days"] if d["date"] == "2024-02-22")
         self.assertEqual((future["expense"], future["income"], future["activity"]), (0, 0, 0))
         self.state["settings"]["assetBooks"] = {"1": {"throughToday": False}}
@@ -151,8 +153,8 @@ class ReportProjectionTests(unittest.TestCase):
         body = self.request()
         self.assertEqual((body["expense"], body["income"]), (1190, 0))
         self.assertEqual(body["metricTotals"]["还款"], 2000)
-        self.assertEqual(body["metricTotals"]["充值"], 7600)
-        self.assertEqual(body["metricRows"]["充值"], [dict(eventId=31, amount=7100), dict(eventId=35, amount=500)])
+        self.assertEqual(body["metricTotals"]["充值"], 500)
+        self.assertEqual(body["metricRows"]["充值"], [dict(eventId=35, amount=500)])
         self.assertEqual(body["metricTotals"]["转账"], 250)
         self.assertEqual(body["metricTotals"]["转账手续费"], 0)
         self.assertEqual(body["metricTotals"]["手续费"], 50)
@@ -247,11 +249,24 @@ class ReportProjectionTests(unittest.TestCase):
         self.source(archive, "legacy-payment", "还款", "2024-02-07", "-17.75",
                     [("mortgage-out", 51), ("mortgage-in", 52), ("mortgage-interest", 53)])
         self.source(archive, "legacy-early", "还款", "2024-02-08", "-9.00", [("early-principal", 55)])
+        archive.historyitem_set.filter(reference__in=["mortgage-out", "mortgage-in"]).update(
+            data=dict(row="legacy-payment", status="native", origin="import", part=1))
+        archive.historyitem_set.filter(reference="mortgage-interest").update(
+            data=dict(row="legacy-payment", status="native", origin="loan_interest_split", part=1))
+        proof = dict(date="2024-02-07", principal_ids=["mortgage-out", "mortgage-in"], interest_id="mortgage-interest",
+                     principal_minor=1600, interest_minor=175,
+                     source_ids=["mortgage-out", "mortgage-in", "mortgage-interest"])
+        payment = HistoryItem.objects.create(archive=archive, kind="payment", reference="plan-3", data=proof)
         body = self.request()
         self.assertEqual((body["expense"], body["metricTotals"]["还款"]), (175, 2675))
         self.assertEqual(body["metricRows"]["还款"], [dict(eventId=55, amount=900)])
         self.assertEqual(body["metricRows"]["支出"], [dict(eventId=54, amount=175)])
         self.assertEqual(self.request(accounts=[12])["metricTotals"]["还款"], 900)
+        payment.data = {**proof, "interest_minor": 174}
+        payment.save(update_fields=["data"])
+        bad = self.request()
+        self.assertEqual(bad["expense"], 350)
+        self.assertIsNone(bad["metricTotals"]["还款"])
 
     def test_cross_currency_spending_requires_recorded_transaction_rate(self):
         self.state["settings"]["rates"] = {"USD/CNY": {"2024-01-01": "100", "2024-02-18": "200"}}
@@ -271,6 +286,33 @@ class ReportProjectionTests(unittest.TestCase):
                                                                               path="合成/甲", descendants=False))
         self.assertEqual((detail["amount"], detail["rows"], detail["unlinkedDays"]),
                          (798, [], [dict(date="2024-02-05", amount=798, count=1)]))
+
+
+    def test_refund_cash_includes_overage_but_original_month_offset_is_capped_once(self):
+        self.state["accounts"][3].update(kind="钱包", importedBadge={"type": "preset", "label": "公交卡"})
+        self.event(71, "expense", "2024-01-25", [[11, -100]], expense=100, sources=["archived-purchase"])
+        self.event(72, "refund", "2024-02-05", [[11, 150]], expense=-150, sources=["archived-cash"])
+        self.event(73, "transfer", "2024-02-09", [[11, -600], [14, 600]], sources=["recharge"])
+        self.event(74, "repayment", "2024-02-10", [[13, -100], [12, 730]], currency="USD", sources=["foreign-repay"])
+        self.event(75, "expense", "2024-01-26", [[11, -140]], expense=110, sources=["already-net"])
+        self.save()
+        archive = self.archive(book=1)
+        self.source(archive, "purchase", "支出", "2024-01-25", "-1.000", [("archived-purchase", 71)], refund="1.500")
+        self.source(archive, "cash", "退款入账", "2024-02-05", "1.500", [("archived-cash", 72)])
+        self.source(archive, "extra", "退款收入", "2024-02-05", "0.500")
+        self.source(archive, "top-up", "转账", "2024-02-09", "-6.000", [("recharge", 73)])
+        self.source(archive, "converted-payment", "还款", "2024-02-10", "-1.000", [("foreign-repay", 74)], currency="USD")
+        self.source(archive, "net", "支出", "2024-01-26", "-1.400", [("already-net", 75)], refund="0.300")
+        annual = self.request()
+        jan = self.request(period="month", date="2024-01-12")
+        feb = self.request(period="month", date="2024-02-12")
+        self.assertEqual((annual["expense"], jan["expense"], feb["expense"], annual["income"]), (110, 110, 0, 50))
+        self.assertEqual((annual["metricTotals"]["退款"], annual["metricTotals"]["退款入账"],
+                          annual["components"]["refund"], annual["metricTotals"]["退款收入"]), (150, 150, 130, 50))
+        self.assertEqual(annual["metricRows"]["退款"], [dict(eventId=72, amount=150)])
+        self.assertEqual((annual["metricTotals"]["充值"], annual["metricTotals"]["转账"], annual["metricTotals"]["还款"]),
+                         (600, 0, 0))
+        self.assertEqual(self.request(currency="USD")["metricTotals"]["还款"], 100)
 
 
 if __name__ == "__main__":
