@@ -21,7 +21,7 @@ entry = dict(action=ACTION, key=f"{ACTION}:{book}", payload=dict(
 ))
 ```
 
-- `ledger` 是已核实的 `Ledger`；`book` 是其账本 ID，不是数据库主键。`beforeTags`、`beforeSettingsTags` 保留完整原顺序；收藏缺省才传 `None`；流水 `beforeVersion` 取 `event.get("version", 1)`。`sourceIds` 原样取 `historical.source_ids`，与嵌套 `historical.tag_ids` 逐腿对应。按原值类型提交 `tagId`，不要把数字和字符串相互转换。`row` 是该腿 `leg.data.row` 的原字符串。同一标签在同一笔的两条腿都存在时两条必须均列出；同一腿的同一标签不得重复。在确认 `kind=leg` 连入准确 event 且目标腿 ID 包含在原档案 `row.source_ids` 后，`row.source_status` 必须与去掉 `iCost·` 的名称精确匹配。`zero` 腿仅在 `history_only`、原额为零、原账单是没有非零分录和收支的 `metadata` 时可纳入。
+- `ledger` 是已核实的 `Ledger`；`book` 是其账本 ID，不是数据库主键。`beforeTags`、`beforeSettingsTags` 保留完整原顺序；收藏缺省才传 `None`；流水 `beforeVersion` 取 `event.get("version", 1)`。`sourceIds` 原样取 `historical.source_ids`，与嵌套 `historical.tag_ids` 逐腿对应，未标记的腿仍保留在 `sourceIds`。`tagId` 是原始字符串，名称由 `settings.historicalTags` 核对，不得改这份历史字典。`row` 是该腿 `leg.data.row` 的原字符串。同一标签在同一笔的两条腿都存在时两条必须均列出；同一腿的同一标签不得重复。在确认 `kind=leg` 连入准确 event 且目标腿 ID 包含在原档案 `row.source_ids` 后，`row.source_status` 必须与去掉 `iCost·` 的名称精确匹配。`zero` 腿仅在 `history_only`、原额为零、原账单是没有非零分录和收支的 `metadata` 时可纳入。
 - 已改名、同名非导入项、规则／分期／模板的引用、其他书的同名真实引用、来源或现态不符会拒绝整个批次，不部分写。收藏是全所有者旧字段，只移除已证明归属此批的标记，不触及其他书显式目录；仅依赖全局收藏的旧默认目录也不再继承已移除的内部标记。
 - `preview(ledger, entry)` 预期返回 `validated` 与 `events`／`tags`／`links` 的计数（分别是流水、独立标签及源腿连接数）。它不写数据但获取账本行锁；不要放进 SQL `READ ONLY` 事务。先用独立 SQLite 或非生产恢复库及同一账本所有者、同一签名身份还原旧备份，再按批准的映射预演。两边版本锁不一致时先排查原有回放差异，不重写基线或伪造原值。
 
