@@ -8,6 +8,7 @@ from re import fullmatch
 from .asset_preferences import settings_for, visible_events
 from .categories import event_path
 from .currency_catalog import converted_minor
+from .entries import has_accounting_revisions
 from .service import require
 from .transfers import TRANSFER_TITLES
 from .valuation import valid_rate
@@ -130,7 +131,7 @@ def archived_rows(state, owner):
                 continue  # stale, deleted, missing or contradictory link
             linked = {event["id"]: event for event, _ in matches.values()}
             linked_books = {event["book"] for event in linked.values()}
-            if len(linked_books) != 1 or any(event["date"] != stamp or event.get("revisions") for event in linked.values()):
+            if len(linked_books) != 1 or any(event["date"] != stamp or has_accounting_revisions(event) for event in linked.values()):
                 continue
             book, = linked_books
             if "book" in data and data["book"] != book:

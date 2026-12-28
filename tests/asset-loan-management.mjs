@@ -735,8 +735,16 @@ test('verified historical loan receipts and plan share the phone, hidden and wid
     assert.ok(!flatten(detail()).some(el => el.props['data-event-id'] === 212));
     principal.props.onClick({currentTarget:principal});
     await v.settle();
-    const principalDetail = v.all().find(el => el.tag === 'dialog' && el.props['aria-label'] === '流水详情');
-    assert.match(text(principalDetail), /流水详情 #211/);
+    const billDetail = () => v.all().find(el => el.tag === 'dialog' && el.props['aria-label'] === '账单详情');
+    const checkPrincipal = () => {
+      const dialog = billDetail();
+      assert.ok(dialog);
+      assert.ok(v.find('h2','账单详情',flatten(dialog)));
+      assert.deepEqual(tagText(dialog), ['#本金示例','#本息共用']);
+      assert.doesNotMatch(text(dialog), /流水详情|#211/);
+      return dialog;
+    };
+    const principalDetail = checkPrincipal();
     scopedInterest.book = 8;
     await v.settle();
     assert.ok(!v.find('button','利息原流水',flatten(principalDetail)), 'do not link an unviewable original interest posting');
@@ -744,11 +752,12 @@ test('verified historical loan receipts and plan share the phone, hidden and wid
     await v.settle();
     v.find('button','利息原流水',flatten(principalDetail)).props.onClick();
     await v.settle();
-    const interestDetail = v.all().find(el => el.tag==='dialog' && text(el).includes('原利息分录'));
+    const interestDetail = billDetail();
+    assert.match(text(interestDetail), /原利息分录/);
     assert.deepEqual(tagText(interestDetail), ['#利息示例','#本息共用']);
     v.find('button','本金原流水',flatten(interestDetail)).props.onClick();
     await v.settle();
-    assert.match(text(principalDetail), /流水详情 #211/);
+    checkPrincipal();
     history.back();
     await v.settle();
     assert.equal(document.activeElement === principal, true);

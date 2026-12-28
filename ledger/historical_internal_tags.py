@@ -5,6 +5,7 @@ from re import fullmatch
 from django.db import transaction
 from django.utils.crypto import constant_time_compare, salted_hmac
 
+from .categories import event_path, preserve_category_path
 from .extras.models import HistoryItem
 from .models import Ledger
 from .report_projection import decimal_minor
@@ -44,13 +45,14 @@ def unpack(entry):
 
 def validate(key, p):
     exact(p, "version book beforeCatalogVersion beforeSettingsTags events")
-    require(type(p["version"]) is int and p["version"] == 1 and id_(p["book"]) and p["book"] < 2**53
+    require(type(p["version"]) is int and p["version"] in (1, 2) and id_(p["book"]) and p["book"] < 2**53
             and key == f"{KEY_PREFIX}{p['book']}" and is_digest(p["beforeCatalogVersion"])
             and (p["beforeSettingsTags"] is None or tag_list(p["beforeSettingsTags"]))
             and type(p["events"]) is list and bool(p["events"]), "历史标签修正批次无效")
     events, id_to_name, name_to_id, all_sources = {}, {}, {}, set()
     for item in p["events"]:
-        exact(item, "id beforeVersion beforeTags sourceIds links")
+        exact(item, "id beforeVersion beforeTags sourceIds links" + (" beforeCategoryPath" if p["version"] == 2 else ""))
+        require(p["version"] == 1 or type(item["beforeCategoryPath"]) is str, "历史标签流水分类路径无效")
         require(id_(item["id"]) and item["id"] < 2**53 and item["id"] not in events
                 and id_(item["beforeVersion"]) and tag_list(item["beforeTags"])
                 and source_list(item["sourceIds"]) and bool(item["sourceIds"])
@@ -205,8 +207,13 @@ def amend(ledger, p, events, mapping):
         links = item["links"]
         require(present == {edge["name"] for edge in links}
                 and original == {(edge["sourceId"], edge["tagId"]) for edge in links}, "历史标签逐腿来源或名称不符、已重命名")
+        category = {}
+        if p["version"] == 2:
+            path = item["beforeCategoryPath"]
+            require(path == event_path(state, row), "历史标签流水原分类路径已变化")
+            category = preserve_category_path(row, path)
         verified[row["id"]] = row
-        updated.append({**row, "tags": [tag for tag in row["tags"] if tag not in present], "version": version + 1})
+        updated.append({**row, **category, "tags": [tag for tag in row["tags"] if tag not in present], "version": version + 1})
     require(verified.keys() == events.keys() and all(source_counts[src] == 1 for item in events.values() for src in item["sourceIds"]),
             "历史标签原流水或来源缺失、重复")
     check_source_legs(ledger, events, verified)
@@ -232,11 +239,17 @@ def verify(ledger, key, envelope):
     return p
 
 
-def intact(state, book, mapping):
+def intact(state, book, mapping, events):
     try:
         names = set(mapping.values())
         original_markers(state["settings"], mapping)
         reject_foreign_references(state, book, names, cleared=True)
+        for row in state["events"]:
+            item = events.get(row["id"])
+            if item and "beforeCategoryPath" in item and row.get("version", 1) <= item["beforeVersion"] + 1:
+                if (row.get("version", 1) != item["beforeVersion"] + 1
+                        or event_path(state, row) != item["beforeCategoryPath"]):
+                    return False
         return (not names.intersection(state["settings"].get("tags", ()))
                 and not any(names.intersection(row.get("tags", ())) for row in state["events"]))
     except ValueError:
@@ -269,13 +282,14 @@ def operate(ledger, entry, mode):
     authorize(ledger)
     totals = counts(events, mapping)
     if existing(ledger, key, p):
-        valid = intact(ledger.state, p["book"], mapping)
+        valid = intact(ledger.state, p["book"], mapping, events)
         if mode == "read":
             return dict(status="valid" if valid else "stale", **totals)
         require(valid, "历史标签修正读回不符，不允许重复覆盖")
         return dict(status="unchanged", **totals)
     if mode == "read":
         return dict(status="missing")
+    require(p["version"] == 2, "新历史标签修正须提供原分类路径（版本 2）")
     state = amend(ledger, p, events, mapping)
     if mode == "preview":
         return dict(status="validated", **totals)

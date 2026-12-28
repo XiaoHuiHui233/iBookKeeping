@@ -175,7 +175,14 @@ def check_bill_version(s, row, p):
     require(not any(ident in archived for ident, _ in row["postings"]), "账户已归档，流水只读")
 
 
-def set_bill_flag(s, p):
+def has_accounting_revisions(row):
+    """Old/untyped revisions are still treated as edits by source projections."""
+    return any(previous.get("billFlagRevision") is not True for previous in row.get("revisions", ()))
+
+
+def set_bill_flag(s, p, *, category_path=None):
+    from .categories import event_path, preserve_category_path
+
     require(p.keys() == {"book", "id", "owner", "version", "flag", "value"}
             and type(p.get("id")) is int and p.get("flag") in ("excludeStats", "excludeBudget")
             and type(p.get("value")) is bool, "流水标记无效")
@@ -186,6 +193,10 @@ def set_bill_flag(s, p):
     flag, value = p["flag"], p["value"]
     require(row.get(flag, False) is not value, "流水标记未变更")
     previous = {k: v for k, v in row.items() if k != "revisions"}
+    if category_path is not None:
+        require(row.get("historical") and category_path == event_path(s, row), "流水标记原分类路径已变化")
+        previous["billFlagRevision"] = True
+        row.update(preserve_category_path(row, category_path))
     row.update({flag: value, "version": p["version"] + 1, "revisions": row.get("revisions", []) + [previous]})
     return row
 
@@ -217,6 +228,7 @@ def correct(s, p):
         )
     s["events"].pop()
     previous = {k: v for k, v in old.items() if k != "revisions"}
+    old.pop("preservedCategoryPath", None)
     if old["kind"] in ("transfer", "repayment") and not (old.get("missingTransferSide") and old.get("historical")):
         old.pop("category", None)
         old.pop("categoryPath", None)

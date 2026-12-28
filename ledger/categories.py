@@ -65,6 +65,8 @@ def system_path(path):
 
 def event_path(state, event):
     """Resolve the imported source hierarchy even when its display string is flattened."""
+    if "preservedCategoryPath" in event:
+        return event["preservedCategoryPath"]
     path = event.get("category", "")
     if event.get("version", 1) > 1:
         return normalized_path(path)
@@ -86,13 +88,20 @@ def event_path(state, event):
     return normalized_path(path)
 
 
+def preserve_category_path(event, path):
+    """Only store a snapshot if a version bump would change the effective path."""
+    return {"preservedCategoryPath": path} if path != normalized_path(event.get("category", "")) else {}
+
+
 def display_event(state, event):
+    label = operation_label(state, event)
+    path = None if label else event_path(state, event)
+    if "preservedCategoryPath" in event or "billFlagRevision" in event:
+        event = {k: v for k, v in event.items() if k not in ("preservedCategoryPath", "billFlagRevision")}
     if event.get("revisions"):
         event = {**event, "revisions": [display_event(state, r) for r in event["revisions"]]}
-    label = operation_label(state, event)
     if label:
         return {**without_category(event), "operationLabel": label}
-    path = event_path(state, event)
     return (
         {**event, "categoryPath": path} if path != event.get("category", "") else event
     )
@@ -621,6 +630,13 @@ def child_preview(state, data, rows=None):
     return result
 
 
+def migrate_event_category(event, target):
+    previous = {k: v for k, v in event.items() if k != "revisions"}
+    event.setdefault("revisions", []).append(previous)
+    event.pop("preservedCategoryPath", None)
+    event.update(category=target, version=event.get("version", 1) + 1)
+
+
 def child_change(state, data, rows, overrides):
     task, key = data["task"], data["path"]
     require(task != "bills", "查看账单为只读操作")
@@ -637,9 +653,7 @@ def child_change(state, data, rows, overrides):
                     update["deleted"] = True
             overrides[k] = {**rows[k], **update}
         for event in events:
-            previous = {k: v for k, v in event.items() if k != "revisions"}
-            event.setdefault("revisions", []).append(previous)
-            event.update(category=data["target"], version=event.get("version", 1) + 1)
+            migrate_event_category(event, data["target"])
         return {}
     preview = child_preview(state, data, rows)
     require(preview["token"] == data.get("confirmation"), "预览已过期，请重新预览")
@@ -651,9 +665,7 @@ def child_change(state, data, rows, overrides):
             overrides[k] = rows[k]
         for e in state["events"]:
             if matches(state, e, data, family):
-                previous = {k: v for k, v in e.items() if k != "revisions"}
-                e.setdefault("revisions", []).append(previous)
-                e.update(category=data["target"], version=e.get("version", 1) + 1)
+                migrate_event_category(e, data["target"])
     elif task in ("reparent", "promote", "demote"):
         old_parent = rows[key]["parent"]
         if old_parent:

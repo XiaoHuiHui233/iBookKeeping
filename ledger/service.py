@@ -440,7 +440,7 @@ def validate_account_edit(p):
     return native
 
 
-def mutate(s, action, p, *, protected=(), native_opening=None, stamp=None, manual_claim=False, strict_currency=False):
+def mutate(s, action, p, *, protected=(), native_opening=None, stamp=None, manual_claim=False, strict_currency=False, bill_flag_category_path=None):
     if action == "assetPreferences":
         from .asset_preferences import update
         return update(s, p, native_opening=native_opening, protected=protected)
@@ -524,7 +524,7 @@ def mutate(s, action, p, *, protected=(), native_opening=None, stamp=None, manua
         require(lookup(s["events"], ident)["book"] == p["book"], "流水不属于当前账本")
     if action == "setBillFlag":
         from .entries import set_bill_flag
-        return set_bill_flag(s, p)
+        return set_bill_flag(s, p, category_path=bill_flag_category_path)
     if action == "deleteEntry":
         from .entries import delete_entry
         return delete_entry(s, p, protected)
@@ -652,12 +652,14 @@ def amendment_handlers():
 
 
 @transaction.atomic
-def apply(user, action, p, key, *, executed_at=None, replay=False, calendar_version=None, manual_claim=False, history_proof=None, strict_currency=False, internal_archived_savings=False, tag_color_version=None, portable_tags=False):
+def apply(user, action, p, key, *, executed_at=None, replay=False, calendar_version=None, manual_claim=False, history_proof=None, strict_currency=False, internal_archived_savings=False, tag_color_version=None, portable_tags=False, bill_flag_category_path=None):
     from .installments import ACTIONS as installment_actions
     from .historical_installments import RESUME
     from .tags import COLOR_VERSION, color_version, uses_color_version
     require(tag_color_version is None or (replay and type(tag_color_version) is int
             and tag_color_version == COLOR_VERSION and uses_color_version(action, p)), "标签配色日志版本无效")
+    require(bill_flag_category_path is None or (replay and action == "setBillFlag" and type(bill_flag_category_path) is str),
+            "流水标记分类证据无效")
     if portable_tags:
         p = {k: v for k, v in p.items() if k != "tagVersion"}
     require("missingTransferSide" not in p, "缺失转账端点仅限历史修正")
@@ -769,6 +771,9 @@ def apply(user, action, p, key, *, executed_at=None, replay=False, calendar_vers
         require(prior.action == action and digest(prior.payload) == digest(p), "请求编号已用于不同操作")
         return prior.result
     if prior and (prior.action, prior.payload) == (action, p):
+        if action == "setBillFlag":
+            require(not replay or prior.result.get("billFlagCategoryPath") == bill_flag_category_path, "流水标记分类证据冲突")
+            return {"id": prior.result["id"]}
         return prior.result
     # Older edit commands omit the operation.
     transfer = action in ("transfer", "repayment")
@@ -792,6 +797,11 @@ def apply(user, action, p, key, *, executed_at=None, replay=False, calendar_vers
             stored = {k: v for k, v in stored.items() if k != "reimbursable"}
         require((prior.action, stored) == (action, data), "请求编号已用于不同操作")
         return prior.result
+    if action == "setBillFlag" and not replay:
+        from .categories import event_path
+        row = lookup(s["events"], p["id"])
+        if row.get("historical"):
+            bill_flag_category_path = event_path(s, row)
     from .entries import protected_events
     protected = protected_events(user) if action == "deleteEntry" else ()
     native_opening = None
@@ -833,7 +843,7 @@ def apply(user, action, p, key, *, executed_at=None, replay=False, calendar_vers
             proof = authorization(obj, key, data, stamp, replay, history_proof)
         else:
             obj = mutate(s, action, deepcopy(data), protected=protected, native_opening=native_opening, stamp=stamp,
-                         manual_claim=manual_claim, strict_currency=strict_currency)
+                         manual_claim=manual_claim, strict_currency=strict_currency, bill_flag_category_path=bill_flag_category_path)
     finally:
         color_version.reset(tag_token)
         replaying.reset(token)
@@ -876,7 +886,8 @@ def apply(user, action, p, key, *, executed_at=None, replay=False, calendar_vers
             result["eventDigest"] = digest(s["events"][-1])
     ledger.state = s
     ledger.save(update_fields=["state"])
+    journal_result = result if bill_flag_category_path is None else {**result, "billFlagCategoryPath": bill_flag_category_path}
     Command.objects.create(
-        ledger=ledger, key=key, action=action, payload=p if replay else data, result=result
+        ledger=ledger, key=key, action=action, payload=p if replay else data, result=journal_result
     )
     return result
