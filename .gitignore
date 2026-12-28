@@ -7477,6 +7477,9 @@
 !/ledger/historical_loan_plan.py
 !/ledger/historical_opening.py
 !/ledger/historical_recurring_stats.py
+!/ledger/historical_internal_tags.py
+!/docs/historical-internal-tags.md
+!/tests/test_historical_internal_tags.py
 !/docs/historical-recurring-stats.md
 !/ledger/management/commands/historical_loan_plan.py
 !/tests/test_historical_loan_plan.py
