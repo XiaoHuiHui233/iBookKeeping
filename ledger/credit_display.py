@@ -6,6 +6,7 @@ import re
 from django.db import transaction
 
 from .credit_accounts import credit_profile, iso_date
+from .entries import has_accounting_revisions
 from .historical_loan_plan import DIGEST, MAX_AMOUNT, canonical, check, digest, integer
 from .models import Ledger
 
@@ -58,7 +59,7 @@ def _benefit_matches(events, profile, item, members):
 
     def receipt(endpoint, kinds):
         e = events.get(endpoint["event"])
-        if (not e or e["book"] != book or e["kind"] not in kinds or e.get("revisions") or
+        if (not e or e["book"] != book or e["kind"] not in kinds or has_accounting_revisions(e) or
                 e.get("historical", {}).get("source_ids") != endpoint["sourceIds"]):
             return None
         if any(i in members and i != account for i, _ in e["postings"]):

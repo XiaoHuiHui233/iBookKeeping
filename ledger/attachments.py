@@ -164,6 +164,8 @@ def backup(user):
             item["calendarVersion"] = cmd.result["calendarVersion"]
         if "tagColorVersion" in cmd.result:
             item["tagColorVersion"] = cmd.result["tagColorVersion"]
+        if "billFlagCategoryPath" in cmd.result:
+            item["billFlagCategoryPath"] = cmd.result["billFlagCategoryPath"]
         if cmd.action == "rebuildInstallment" and "journalEvidence" in cmd.result:
             item["payload"] = {k: v for k, v in cmd.payload.items() if k != "confirmation"}
             item["payload"]["journalEvidence"] = cmd.result["journalEvidence"]
@@ -227,6 +229,8 @@ def restore(user, payload):
     restored_archive = False
     restored_history = False
     for entry in payload["entries"]:
+        require("billFlagCategoryPath" not in entry or (entry["action"] == "setBillFlag"
+                and type(entry["billFlagCategoryPath"]) is str), "流水标记分类证据无效")
         if entry["action"] == historical_installments.ACTION:
             require(restored_history, "缺少历史分期基线")
             ledger.refresh_from_db()
@@ -253,6 +257,7 @@ def restore(user, payload):
             replay=True,
             calendar_version=entry.get("calendarVersion"),
             tag_color_version=entry.get("tagColorVersion"),
+            bill_flag_category_path=entry.get("billFlagCategoryPath"),
             history_proof=entry.get("historyProof"),
             manual_claim=entry.get("manualClaim") is True,
         )

@@ -66,7 +66,7 @@ class BillDetailFlags(unittest.TestCase):
 
     def test_rejects_protected_or_out_of_scope_writes(self):
         for fields in ({"owner": 999}, {"book": 9}, {"flag": "note"}, {"value": 1}, {"version": True},
-                       {"id": self.auto["id"]}, {"postings": [[13, 100]]}):
+                       {"id": self.auto["id"]}, {"postings": [[13, 100]]}, {"billFlagCategoryPath": "伪造分类"}):
             self.assertEqual(self.request(**fields).status_code, 400, fields)
         self.ledger.state["settings"]["assetBooks"] = {"8": {"archivedAccounts": [13]}}
         self.ledger.save(update_fields=["state"])
