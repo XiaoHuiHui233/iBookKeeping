@@ -456,6 +456,9 @@ def workflow(s, action, p, stamp=None):
         return r
     if action == "claim":
         e = lookup(s["events"], p["event"])
+        if "version" in p:
+            from .entries import check_bill_version
+            check_bill_version(s, e, p)
         if not replaying.get():
             require(p.get("book", e["book"]) == e["book"] and p.get("currency", e["currency"]) == e["currency"], "原支出范围不符")
         return pending_claim(s, e)

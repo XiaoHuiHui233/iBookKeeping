@@ -3,7 +3,8 @@ import { readFileSync } from "node:fs";
 import { compileStyle, parse } from "@vue/compiler-sfc";
 
 export async function assertReportMetricTiles({ application, settle, contents, descendants, writes, source, state, windowEvents, store }) {
-  const { s, book, currency, tablet } = store;
+  const { s, book, currency, tablet, phone } = store;
+  const priorPhone = phone.value;
   const nodes = () => application.all();
   const group = key => nodes().find(n => n.props["data-report-metric-group"] === key);
   const tile = label => nodes().find(n => n.props["data-report-metric"] === label);
@@ -165,6 +166,18 @@ export async function assertReportMetricTiles({ application, settle, contents, d
     assert.deepEqual(drillIds(), [6111], "authorized CNY receiving leg may be on a USD movement without conversion");
     assert.match(contents(drill()), /¥21\.45/);
     assert.doesNotMatch(contents(drill()), /¥3\.00/);
+    phone.value = true;
+    await settle();
+    const metricRow = descendants(drill()).find(n => n.props["data-report-metric-event"] === 6111);
+    await click(metricRow);
+    const original = nodes().find(n => n.open && n.props["aria-label"] === "账单详情");
+    assert.match(contents(original), /金额\$3\.00.*转入金额¥21\.45/);
+    assert.equal(drill().open, true);
+    history.back();
+    await settle();
+    assert.ok(!original.open && drill().open && document.activeElement === metricRow);
+    phone.value = false;
+    await settle();
     await click(descendants(drill()).find(n => n.type === "button" && contents(n) === "返回"));
     await click(tile("支出"));
     assert.deepEqual(drillIds(), [6112], "an authorized original-currency expense can carry a proven report-currency amount");
@@ -267,6 +280,7 @@ export async function assertReportMetricTiles({ application, settle, contents, d
     book.value = oldBook;
     currency.value = oldCurrency;
     tablet.value = oldTablet;
+    phone.value = priorPhone;
     await route("#books");
   }
   console.log("Annual metric tiles: order, independent collapse, compact header, filtered event IDs, unknown vs zero and legacy.");

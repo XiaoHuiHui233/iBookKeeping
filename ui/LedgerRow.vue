@@ -23,16 +23,16 @@ const props = defineProps<{
 }>();
 const emit = defineEmits<{
   reveal: [boolean];
-  details: [];
+  details: [HTMLElement?];
   action: ["refund" | "correct" | "deleteEntry"];
 }>();
 const width = computed(() => props.event.isReimbursementReceipt || props.event.kind === "receipt" ? 60 : tablet.value ? 156 : 180);
 const swipe = useRowSwipe(() => width.value, (_, open) => emit("reveal", open));
 const drag = computed(() => swipe.drag.value?.offset);
 const offset = computed(() => drag.value ?? (props.active ? -width.value : 0));
-function click() {
+function click(event?: MouseEvent) {
   if (props.active) emit("reveal", false);
-  else emit("details");
+  else emit("details", event?.currentTarget as HTMLElement | undefined);
 }
 const amountText = computed(() => {
   const event = props.event;

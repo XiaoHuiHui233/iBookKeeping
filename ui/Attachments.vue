@@ -4,12 +4,14 @@ import { onMounted, ref } from "vue";
 import { api, profileId, reload, s } from "./store";
 
 const props = defineProps<{ event: number; readOnly?: boolean }>();
+const emit = defineEmits<{count: [number | null]}>();
 const path = "receipts/" + props.event;
 const items = ref<{ name: string; sha256: string }[]>([]);
 const busy = ref(true);
 const message = ref("");
 async function refresh() {
   items.value = (await api(path)).items;
+  emit("count", items.value.length);
 }
 async function upload(event: Event) {
   if (props.readOnly) return;
@@ -52,6 +54,7 @@ onMounted(async () => {
   try {
     await refresh();
   } catch (err) {
+    emit("count", null);
     message.value = String(err);
   } finally {
     busy.value = false;

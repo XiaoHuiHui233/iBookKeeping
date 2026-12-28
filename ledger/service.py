@@ -522,6 +522,9 @@ def mutate(s, action, p, *, protected=(), native_opening=None, stamp=None, manua
     if action in ("deleteEntry", "refund") and "book" in p and not replaying.get():
         ident = p["event"] if action == "refund" else p["id"]
         require(lookup(s["events"], ident)["book"] == p["book"], "流水不属于当前账本")
+    if action == "setBillFlag":
+        from .entries import set_bill_flag
+        return set_bill_flag(s, p)
     if action == "deleteEntry":
         from .entries import delete_entry
         return delete_entry(s, p, protected)
@@ -692,6 +695,12 @@ def apply(user, action, p, key, *, executed_at=None, replay=False, calendar_vers
     s = ledger.state or initial()
     if action in ("deleteEntry", "deleteRule") and not replay:
         require(p.get("owner") == user.pk, "登录账户已切换")
+    if not replay and (action == "setBillFlag" or action == "claim" and "version" in p):
+        require(type(p.get("owner")) is int and p["owner"] == user.pk, "登录账户已切换")
+        require(type(p.get("book")) is int and type(p.get("version")) is int, "账本或流水版本无效")
+    if action == "setBillFlag":
+        # Validate boolean and integer types before idempotency comparison.
+        require(type(p.get("id")) is int and type(p.get("value")) is bool, "流水标记无效")
     if action in ("category", "rule", "editRule", "pause", "resume") and "owner" in p and not replay:
         require(p["owner"] == user.pk, "登录账户已切换")
     # Python compares 0/1 equal to False/True during idempotency checks.

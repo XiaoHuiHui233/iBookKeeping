@@ -38,7 +38,7 @@ const emit = defineEmits(["close", "fresh", "templateSaved"]);
 const template = templateAction === "saveTemplate" || templateAction === "postTemplate";
 const savingTemplate = templateAction === "saveTemplate";
 const {prefs}=usePersonalization(()=>owner);
-const prefilled = !!seed.copied || editing || (template && !!seed.id);
+const prefilled = !!seed.copied || editing || (template && (!!seed.id || !!seed.billTemplate));
 const modes: Mode[] = ["expense", "income", "transfer"];
 const defaultMode = templateAction === "entry" && prefs.value.rememberEntryType
   ? lastEntryMode(owner) : "expense";
@@ -284,9 +284,29 @@ watch(locationPreferences, prefs => {
     if (tool.value === "位置") tool.value = "";
   }
 }, {flush: "sync"});
-onMounted(() => {
+const detailAmountField = ref<HTMLInputElement>();
+const detailNoteField = ref<HTMLInputElement>();
+const detailReceivedField = ref<HTMLInputElement>();
+const detailRateField = ref<HTMLInputElement>();
+const detailCurrencyField = ref<InstanceType<typeof CurrencyField>>();
+onMounted(async () => {
   draftOpen = true;
   captureDraftLocation();
+  if (!editing || !seed.billField) return;
+  const field = seed.billField;
+  await nextTick();
+  const inputs: Record<string, HTMLInputElement | undefined> = {
+    金额: detailAmountField.value, 备注: detailNoteField.value, 实收: detailReceivedField.value, 汇率: detailRateField.value,
+  };
+  if (inputs[field]) { inputs[field]?.focus(); return; }
+  if (field === "类型") {
+    sheet.value?.querySelector<HTMLElement>('.category-grid [aria-pressed="true"], .category-grid button')?.focus();
+    return;
+  }
+  if (field === "货币") { detailCurrencyField.value?.show(); return; }
+  openPanel(field === "时间" ? "交易时间" : field);
+  await nextTick();
+  if (panel.value) sheet.value?.querySelector<HTMLElement>(".entry-scroll input")?.focus();
 });
 onBeforeUnmount(() => {
   draftOpen = false;
@@ -528,7 +548,7 @@ async function save(again: boolean) {
             {{ names[editing && m === mode ? seed.operation : m] }}
           </button>
         </div>
-        <button v-if="!template && !billRepayment" class="entry-again" :disabled="busy" @click="save(true)">
+        <button v-if="!template && !billRepayment && !seed.billDetail" class="entry-again" :disabled="busy" @click="save(true)">
           保存再记
         </button>
       </header>
@@ -591,11 +611,11 @@ async function save(again: boolean) {
           <label v-if="cross" class="entry-received"
             >对方实收（{{
               s.accounts.find((a) => a.id === target)?.currency
-            }}）<input v-model="f.received" @input="changeReceived" inputmode="decimal" /><AmountCalculator v-model="f.received" :signed="editing && Number(seed.received)<0" @update:modelValue="changeReceived"/></label
+            }}）<input ref="detailReceivedField" v-model="f.received" @input="changeReceived" inputmode="decimal" /><AmountCalculator v-model="f.received" :signed="editing && Number(seed.received)<0" @update:modelValue="changeReceived"/></label
         ></template>
       </main>
-      <div v-if="mode==='transfer' ? optionalTransfer && source === null && target === null : !f.account" class="entry-fx"><label>记账币种<CurrencyField label="记账币种" v-model="f.currency" :choices="[...new Set([...currencies,...(editing && seed.currency ? [seed.currency] : [])])]" /></label></div>
-      <div v-if="hasPair" class="entry-fx"><label>本笔汇率（{{sourceCode}} → {{targetCode}}）<input v-model="rate" maxlength="23" @input="manual=true" inputmode="decimal" placeholder="未设置"/><AmountCalculator v-model="rate" rate="fx" @update:modelValue="manual=true"/></label><small>{{quoteError || (rate ? '保存即确认本笔汇率' : '未确认汇率')}} {{!manual ? quotes[sourceCode]?.date : ''}}</small></div>
+      <div v-if="mode==='transfer' ? optionalTransfer && source === null && target === null : !f.account" class="entry-fx"><label>记账币种<CurrencyField ref="detailCurrencyField" label="记账币种" v-model="f.currency" :choices="[...new Set([...currencies,...(editing && seed.currency ? [seed.currency] : [])])]" /></label></div>
+      <div v-if="hasPair" class="entry-fx"><label>本笔汇率（{{sourceCode}} → {{targetCode}}）<input ref="detailRateField" v-model="rate" maxlength="23" @input="manual=true" inputmode="decimal" placeholder="未设置"/><AmountCalculator v-model="rate" rate="fx" @update:modelValue="manual=true"/></label><small>{{quoteError || (rate ? '保存即确认本笔汇率' : '未确认汇率')}} {{!manual ? quotes[sourceCode]?.date : ''}}</small></div>
       <p v-if="message" class="entry-error" role="alert">{{ message }}</p>
       <div :class="savingTemplate ? 'entry-toolstrip' : 'entry-toolbar'">
         <nav class="entry-chips" :class="{compact:prefs.entryOptionsStyle==='compact'}" aria-label="交易选项">
@@ -636,7 +656,7 @@ async function save(again: boolean) {
       <div class="entry-card">
         <div class="entry-money" :class="{ condensed: !savingTemplate && appearance.font === 'DIN' }"><span>{{ moneySymbol }}</span>
           <input
-            aria-label="金额"
+            ref="detailAmountField" aria-label="金额"
             v-model="expression"
             inputmode="none"
             maxlength="96"
@@ -659,7 +679,7 @@ async function save(again: boolean) {
             <Icon name="clock" :size="16" />{{ clockLabel }}
           </button>
           <input
-            aria-label="备注" :list="notes.length ? 'entry-local-notes' : undefined"
+            ref="detailNoteField" aria-label="备注" :list="notes.length ? 'entry-local-notes' : undefined"
             v-model="f.note"
             :disabled="locked"
             placeholder="点击填写备注"

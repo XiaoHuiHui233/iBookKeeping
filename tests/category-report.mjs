@@ -9,7 +9,8 @@ const baseDay = "2024-01-08", tuesday = "2024-01-09";
 const root = "演示日常", child = "演示日常/早午餐", otherChild = "异路径/早午餐";
 const solo = "独立分类及很长名称".repeat(6);
 export async function assertCategoryReport({ application, settle, contents, descendants, writes, source, state, windowEvents, store }) {
-  const { s, book, currency, tablet } = store;
+  const { s, book, currency, tablet, phone } = store;
+  const priorPhone = phone.value;
   const all = () => application.all();
   const buttons = () => all().filter(n => n.type === "button");
   const marker = (b, op, path, scope) => buttons().find(n => n.props["data-category-rank"] === rankId(b, op, path) &&
@@ -215,14 +216,19 @@ export async function assertCategoryReport({ application, settle, contents, desc
     await click(pageButton("账单"));
     assert.deepEqual(postedIds(), [123, 124, 125]);
     const receipt = pageNodes().find(n => n.props["data-event-id"] === 123);
-    await click(receipt);
-    const modal = all().find(n => n.type === "dialog" && n.props["aria-label"] === "流水详情");
-    assert.equal(modal?.open, true);
-    assert.match(contents(modal), /账单详情|流水详情 #123/);
-    history.back();
-    await settle();
-    assert.equal(!!modal.open, false);
-    assert.equal(document.activeElement === receipt, true);
+    for (const mobile of [true, false]) {
+      phone.value = mobile;
+      await settle();
+      await click(receipt);
+      const modal = all().find(n => n.type === "dialog" && n.props["aria-label"] === (mobile ? "账单详情" : "流水详情"));
+      assert.equal(modal?.open, true);
+      assert.match(contents(modal), mobile ? /账单详情/ : /流水详情 #123/);
+      if (mobile) assert.equal(descendants(modal).filter(n => n.props["data-bill-action"]).length, 4);
+      history.back();
+      await settle();
+      assert.equal(!!modal.open, false);
+      assert.equal(document.activeElement === receipt, true);
+    }
     assert.ok(page());
     await pageBack();
     await pageBack();
@@ -355,6 +361,7 @@ export async function assertCategoryReport({ application, settle, contents, desc
     currency.value = priorCurrency;
     book.value = priorBook;
     tablet.value = priorTablet;
+    phone.value = priorPhone;
     s.events = originalEvents;
     [globalThis.innerWidth, globalThis.innerHeight] = priorViewport;
     await settle();
