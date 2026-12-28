@@ -1526,7 +1526,9 @@ set("minimumDecimals", 5);
   assert.match(css, /\.bill-actions\s*\{[^}]*repeat\(4, minmax\(0, 1fr\)\)[^}]*gap: 10px/);
   assert.match(css, /\.bill-actions button\s*\{[^}]*min-height: 77px/);
   assert.match(css, /\.bill-row\s*\{[^}]*min-height: 55px/);
-  assert.match(css, /\.bill-switch\s*\{[^}]*width: 63px; height: 29px/);
+  assert.match(css, /\.bill-switch\s*\{[^}]*--bill-switch-width: 63px[^}]*--bill-thumb-width: 37px[^}]*height: 29px[^}]*#59595e/);
+  assert.match(css, /\.bill-switch::before\s*\{[^}]*height: 24px[^}]*border-radius: 99px/);
+  assert.match(css, /translateX\(calc\(var\(--bill-switch-width\) - var\(--bill-thumb-width\) - 4px\)\)/);
   assert.match(css, /prefers-reduced-motion: reduce/);
   await click(el => el.props["aria-label"] === "关闭" && descendants(phoneDetail).includes(el));
   mod.exports.phone.value = false;
@@ -1560,8 +1562,13 @@ set("minimumDecimals", 5);
 // A scheduled receipt opens from search without inventing a tag or a write.
 {
   const id = 9124;
-  const automatic = {...source, id, date: "2026-02-03", time: "08:09", gross: 635, expense: 635,
-    postings: [[3, -635]], discount: 0, note: "合成周期扣费", tags: [], location: null, excludeBudget: false, excludeStats: false,
+  const fixtureDebit = {id:9126, name:"借记卡6789", kind:"银行", currency:"CNY", visible:true,
+    accountDisplay:{bank:"中国银行"}};
+  const baselineAccounts = state.accounts;
+  state.accounts = [...state.accounts, fixtureDebit];
+  mod.exports.s.accounts = state.accounts;
+  const automatic = {...source, id, date: "2026-02-03", time: "00:00", gross: 635, expense: 635,
+    postings: [[fixtureDebit.id, -635]], discount: 0, note: "合成周期扣费", tags: [], location: null, excludeBudget: false, excludeStats: false,
     rule: 8, canEdit: false, canDelete: false, editBlockReason: "流水关联周期规则", deleteBlockReason: "流水关联周期规则", canRefund: true};
   state.events = [...state.events, automatic];
   mod.exports.s.events = state.events;
@@ -1576,9 +1583,10 @@ set("minimumDecimals", 5);
   await settle();
   const receipt = find(isTransaction), scope = fn => find(node => descendants(receipt).includes(node) && fn(node));
   const value = name => scope(el => el.props["data-bill-field"] === name).children.find(el => el.props.class === "bill-value").props.title;
-  assert.equal(value("时间"), "2026年2月3日 08:09");
+  assert.equal(value("时间"), "2026年2月3日 00:00");
   assert.equal(value("金额"), "¥6.35");
-  assert.equal(value("账户"), "测试账户 (工商银行)");
+  assert.equal(value("账户"), "借记卡 6789 (中国银行)");
+  assert.equal(mod.exports.s.accounts.find(a => a.id === fixtureDebit.id).name, "借记卡6789");
   assert.deepEqual(["标签", "图片", "位置", "优惠"].map(value), ["无", "无", "无", "无"]);
   assert.deepEqual(tagChips(descendants(receipt)), []);
   const scroll = scope(el => el.props.class === "bill-scroll");
@@ -1588,6 +1596,17 @@ set("minimumDecimals", 5);
   assert.match(scope(el => el.type === "header" && String(el.props.class).includes("bill-navbar")).props.class, /is-scrolled/);
   const action = name => scope(el => el.props["data-bill-action"] === name);
   const invoke = async el => { await el.props.onClick({currentTarget: el}); await settle(); };
+  for (const name of ["标签", "位置"]) {
+    const row = scope(el => el.props["data-bill-field"] === name);
+    assert.equal(row.type, "button");
+    await invoke(row);
+    const sub = topLayer.at(-1);
+    assert.equal(sub.props["aria-label"], name);
+    assert.match(contents(sub), /这笔账单没有/);
+    history.back();
+    await settle();
+    assert.ok(receipt.open && !sub.open && document.activeElement === row);
+  }
   await invoke(action("correct"));
   assert.match(contents(receipt), /流水关联周期规则/);
   await invoke(action("deleteEntry"));
@@ -1604,7 +1623,7 @@ set("minimumDecimals", 5);
   await click(el => el.props["aria-label"] === "保存模板");
   assert.equal(writes.at(-1).action, "saveTemplate");
   assert.equal(writes.at(-1).data.fields.amount, "6.35");
-  assert.equal(writes.at(-1).data.fields.account, 3);
+  assert.equal(writes.at(-1).data.fields.account, fixtureDebit.id);
   assert.equal(writes.at(-1).data.id, undefined, "a transaction is not an existing template");
   assert.equal(writes.length, start + 1);
   assert.ok(topLayer.at(-1) === receipt && document.activeElement === action("saveTemplate"));
@@ -1616,6 +1635,8 @@ set("minimumDecimals", 5);
   mod.exports.phone.value = false;
   state.events = state.events.filter(e => e.id !== id);
   mod.exports.s.events = mod.exports.s.events.filter(e => e.id !== id);
+  state.accounts = baselineAccounts;
+  mod.exports.s.accounts = baselineAccounts;
   await settle();
 }
 {

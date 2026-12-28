@@ -4,7 +4,7 @@ import { randomUUID } from "./uuid";
 import Icon from "./Icon.vue";
 import Attachments from "./Attachments.vue";
 import TransactionTags from "./TransactionTags.vue";
-import { billClock, fmt, names, s, type Row } from "./store";
+import { fmt, names, s, type Row } from "./store";
 import { describe } from "./currencyCatalog";
 import { categoryOperation, eventCategoryLabel } from "./categoryCatalog";
 import { eventSystemIcon } from "./eventSystemIcon";
@@ -35,7 +35,9 @@ function accountName(id: number | null | undefined) {
   if (!a?.name) return "账户不可用";
   const issuer = a.accountDisplay?.bank || (a.importedBadge?.type === "bank" ? a.importedBadge.label : undefined) ||
     (a.presentationLogo?.startsWith("bank-") ? logos.find(logo => logo.id === a.presentationLogo)?.label : undefined);
-  return issuer && !a.name.includes(issuer) ? `${a.name} (${issuer})` : a.name;
+  // Match the card label without modifying the shared or persisted account name.
+  const displayName = a.name.replace(/借记卡(?=[0-9]{4}(?![0-9]))/g, "借记卡 ");
+  return issuer && !a.name.includes(issuer) ? `${displayName} (${issuer})` : displayName;
 }
 const imageCount = ref<number | null>();
 const imageLabel = computed(() => imageCount.value === undefined ? "…" : imageCount.value === null ? "无法读取" : imageCount.value ? `${imageCount.value} 张` : none);
@@ -45,7 +47,7 @@ const groups = computed(() => {
   const category = categoryOperation(e.kind) && eventCategoryLabel(e);
   const bookName = s.books.find(b => b.id === e.book)?.name || (s.books.length === 1 && s.books[0]?.id === e.book ? "默认账本" : "账本不可用");
   const [year, month, day] = e.date.split("-");
-  const clock = billClock(e.time);
+  const clock = typeof e.time === "string" && /^\d{2}:\d{2}(?:$|:)/.test(e.time) ? e.time.slice(0, 5) : "";
   const time = `${year}年${Number(month)}月${Number(day)}日${clock ? ` ${clock}` : ""}`;
   const location = e.location ? [e.location.label, `${e.location.lat} , ${e.location.lng}`, e.location.system].filter(Boolean).join(" · ") : none;
   const original = e.gross ?? (e.kind === "expense" ? e.expense : e.kind === "income" ? e.income : legs[0]?.[1] ?? 0);
@@ -71,9 +73,9 @@ const groups = computed(() => {
   return [
     [row("类型", category ? `（${kind}）${category}` : kind), row("账本", bookName, "账本", true)],
     amounts,
-    [row("备注", p.note?.trim(), "备注", !!p.note?.trim()), row("标签", e.tags?.join("、"), "标签", !!e.tags?.length),
-      row("图片", imageLabel.value, "图片", true), row("位置", location, "位置", !!e.location)],
-    [row("优惠", e.discount ? money(e.discount, e.currency) : none)],
+    [row("备注", p.note?.trim(), "备注", true), row("标签", e.tags?.join("、"), "标签", true),
+      row("图片", imageLabel.value, "图片", true), row("位置", location, "位置", true)],
+    [row("优惠", e.discount ? money(e.discount, e.currency) : none, "优惠", !p.masked)],
   ];
 });
 const scrolled = ref(false);
@@ -89,7 +91,7 @@ async function openField(field: {label: string; control: string; value: string; 
   const key = randomUUID();
   fieldHistory = {key, hash: location.hash, receipt: history.state ?? {}};
   history.pushState({...history.state, phoneBillField: key}, "");
-  viewing.value = field;
+  viewing.value = {...field, value: field.value === none ? `这笔账单没有${field.label}。` : field.value};
   await nextTick();
   if (!sheet.value?.open) sheet.value?.showModal();
 }
@@ -171,7 +173,7 @@ defineExpose({ scrollBody, syncFieldHistory });
     @cancel.stop.prevent="closeField" @keydown="cycleFocus($event, sheet)">
     <header><h2>{{ viewing?.label }}</h2><button autofocus type="button" @click="closeField">关闭</button></header>
     <Attachments :key="event.id" :event="event.id" :read-only="readOnly" @count="imageCount = $event" v-show="viewing?.label === '图片'" />
-    <TransactionTags v-if="viewing?.label === '标签'" :event="event" />
+    <TransactionTags v-if="viewing?.label === '标签' && event.tags?.length" :event="event" />
     <p v-else-if="viewing && viewing.label !== '图片'" class="bill-full-value">{{ viewing.value }}</p>
   </dialog>
 </template>
@@ -210,12 +212,15 @@ defineExpose({ scrollBody, syncFieldHistory });
 .phone-bill .bill-row > span:first-child { flex: 0 0 auto; max-width: 47%; overflow-wrap: anywhere; }
 .phone-bill .bill-value { margin-inline-start: auto; min-width: 0; overflow-wrap: anywhere; text-align: end; color: var(--bill-value); }
 .phone-bill .bill-value .transaction-tags { margin-top: 0; justify-content: end; }
-.phone-bill .bill-chevron { color: var(--bill-value); flex: none; }
+.phone-bill .bill-chevron { color: light-dark(#75757c, #66666a); flex: none; }
 .phone-bill .bill-switch-row { padding-inline-end: 13px; opacity: 1; }
-.phone-bill .bill-switch { margin-inline-start: auto; flex: none; width: 63px; height: 29px; border-radius: 99px; background: light-dark(#8a8a8d, #39393d); display: grid; align-items: center; padding: 2px; }
-.phone-bill .bill-switch::before { content: ''; width: 25px; height: 25px; border-radius: 50%; background: #fff; box-shadow: 0 1px 4px #0004; transition: transform .16s ease; }
+.phone-bill .bill-switch { --bill-switch-width: 63px; --bill-thumb-width: 37px;
+  margin-inline-start: auto; flex: none; width: var(--bill-switch-width); height: 29px; border-radius: 99px;
+  background: light-dark(#8a8a8d, #59595e); display: grid; align-items: center; padding: 2px; }
+.phone-bill .bill-switch::before { content: ''; width: var(--bill-thumb-width); height: 24px; border-radius: 99px;
+  background: #fff; box-shadow: 0 1px 4px #0004; transition: transform .16s ease; }
 .phone-bill [aria-checked=true] .bill-switch { background: light-dark(#237f42, #34c759); }
-.phone-bill [aria-checked=true] .bill-switch::before { transform: translateX(34px); }
+.phone-bill [aria-checked=true] .bill-switch::before { transform: translateX(calc(var(--bill-switch-width) - var(--bill-thumb-width) - 4px)); }
 .phone-bill .bill-row:focus-visible { outline-offset: -3px; }
 .phone-bill .bill-actions button:active, .phone-bill button.bill-row:active { filter: brightness(.86); }
 .phone-bill .bill-message { pointer-events: none; position: absolute; z-index: 2; bottom: calc(12px + env(safe-area-inset-bottom));
