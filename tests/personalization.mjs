@@ -85,7 +85,7 @@ const writes = [],
   vibrations = [],
   locations = [];
 let archiveRestoreResponse, archiveDeleteResponse, archiveEditResponse, groupProjectionDelay;
-let savedCreditGroup;
+let savedCreditGroup, detailWrite;
 Object.defineProperties(navigator, {
   languages: { value: ["zh-CN"] },
   vibrate: { value: (p) => vibrations.push(p) },
@@ -238,12 +238,16 @@ globalThis.fetch = async (url, opts) => {
       break;
     case "/api/v1/receipts/7018":
     case "/api/v1/receipts/854":
+    case "/api/v1/receipts/9125":
+    case "/api/v1/receipts/9124":
     case "/api/v1/receipts/927":
       assert.equal(opts.method, "GET");
       result = {items: []};
       break;
     case "/api/v1/write":
       writes.push(JSON.parse(opts.body));
+      const detailResult = detailWrite?.(writes.at(-1));
+      if (detailResult) return detailResult;
       if (writes.at(-1).action === 'editCreditGroup') {
         const {revision, schedule, repaymentReminderMode, limitCny} = writes.at(-1).data;
         savedCreditGroup = {revision:revision + 1, schedule, repaymentReminderMode,
@@ -1231,7 +1235,7 @@ function assertCreditDetail(key, name, amount, quota) {
   assert.deepEqual(assetLines(modal, 'asset-row-secondary').map(contents), [`可用额度 ${twoPlaces(hasPending ? quota : quota.replace(/^¥/, ''))}`]);
   return descendants(modal).find(el => el.type === 'button' && el.props['aria-label'] === '返回');
 }
-const isTransaction = el => el.type === "dialog" && el.props["aria-label"] === "流水详情";
+const isTransaction = el => el.type === "dialog" && ["流水详情", "账单详情"].includes(el.props["aria-label"]);
 const isPosting = id => el => el.type === "button" && el.props["aria-haspopup"] === "dialog" && el.props["data-event-id"] === id;
 function assertPostingContext(posting, { route, note, labels = [] }) {
   const nodes = descendants(posting);
@@ -1240,7 +1244,7 @@ function assertPostingContext(posting, { route, note, labels = [] }) {
   }
   assert.deepEqual(postingBadges(nodes), labels);
 }
-const transactionClose = el => contents(el) === "关闭" && isTransaction(el.parent?.parent ?? {});
+const transactionClose = el => el.props.class === "bill-back" || (contents(el) === "关闭" && isTransaction(el.parent?.parent ?? {}));
 const ledgerButton = id => el => el.type === "button" && el.props["aria-keyshortcuts"] && el.parent?.props["data-event-id"] === id;
 async function openPosting(posting, id) {
   posting.props.onClick({currentTarget: posting});
@@ -1249,7 +1253,7 @@ async function openPosting(posting, id) {
   assert.ok(topLayer.at(-1) === transaction, "the transaction dialog is the top modal");
   assert.equal(transaction.open, true);
   assert.ok(document.activeElement === find(transactionClose), "the modal close button receives focus");
-  assert.ok(descendants(transaction).some(el => el.type === "h2" && contents(el) === `流水详情 #${id}`));
+  assert.ok(descendants(transaction).some(el => el.type === "h2" && contents(el) === (mod.exports.phone.value ? "账单详情" : `流水详情 #${id}`)));
   assert.ok(!application.all().some(el => el.props.class === "entry-close"));
   return transaction;
 }
@@ -1335,15 +1339,15 @@ set("minimumDecimals", 5);
     await settle();
     await click(ledgerButton(851));
     const nodes = descendants(find(isTransaction));
-    assert.equal(contents(nodes.find(accountValue("out"))).trim(), "");
+    assert.equal(contents(nodes.find(accountValue("out"))).trim(), phone ? "未指定账户" : "");
     assert.match(contents(nodes.find(accountValue("in"))), /测试账户/);
     if (phone) await click(el => el.props["aria-label"] === "关闭" && nodes.includes(el));
     else await click(transactionClose);
     await click(ledgerButton(854));
     const none = descendants(find(isTransaction));
-    assert.equal(contents(none.find(accountValue("out"))).trim(), "");
-    assert.equal(contents(none.find(accountValue("in"))).trim(), "");
-    assert.match(contents(find(isTransaction)), /87\.65000/);
+    assert.equal(contents(none.find(accountValue("out"))).trim(), phone ? "未指定账户" : "");
+    assert.equal(contents(none.find(accountValue("in"))).trim(), phone ? "未指定账户" : "");
+    assert.match(contents(find(isTransaction)), phone ? /¥87\.65/ : /87\.65000/);
     if (phone) await click(el => el.props["aria-label"] === "关闭" && none.includes(el));
     else await click(transactionClose);
   }
@@ -1508,9 +1512,24 @@ set("minimumDecimals", 5);
   await nextTick();
   await click(ledgerButton(id));
   const phoneDetail = find(isTransaction);
-  assertSubwayCircle(phoneDetail, "phone transaction detail from calendar");
-  assert.deepEqual(tagChips(descendants(phoneDetail)), ["#test"]);
-  assert.match(contents(phoneDetail), /日期|时间/);
+  assert.equal(phoneDetail.props["aria-label"], "账单详情");
+  const billNodes = descendants(phoneDetail);
+  assert.deepEqual(billNodes.filter(el => el.props["data-bill-action"]).map(el => contents(el.children.find(child => child.type === "span"))), ["编辑", "删除", "退款", "存为模板"]);
+  assert.deepEqual(billNodes.filter(el => el.props["data-bill-group"]).map(group =>
+    descendants(group).filter(el => el.props["data-bill-field"]).map(el => el.props["data-bill-field"])), [
+    ["类型", "账本"], ["时间", "金额", "货币", "账户"], ["备注", "标签", "图片", "位置"], ["优惠"], ["是否报销"], ["不计收支", "不计预算"],
+  ]);
+  assert.deepEqual(tagChips(billNodes), ["#test"]);
+  assert.doesNotMatch(contents(phoneDetail), /流水详情|复制账单|服务器实际执行|无法更正/);
+  const css = parse(readFileSync("ui/PhoneBillDetail.vue", "utf8")).descriptor.styles[0].content;
+  assert.match(css, /\.bill-navbar\s*\{[^}]*position: sticky[^}]*min-height: calc\(54px \+ env\(safe-area-inset-top\)\)/);
+  assert.match(css, /\.bill-actions\s*\{[^}]*repeat\(4, minmax\(0, 1fr\)\)[^}]*gap: 10px/);
+  assert.match(css, /\.bill-actions button\s*\{[^}]*min-height: 77px/);
+  assert.match(css, /\.bill-row\s*\{[^}]*min-height: 55px/);
+  assert.match(css, /\.bill-switch\s*\{[^}]*--bill-switch-width: 63px[^}]*--bill-thumb-width: 37px[^}]*height: 29px[^}]*#59595e/);
+  assert.match(css, /\.bill-switch::before\s*\{[^}]*height: 24px[^}]*border-radius: 99px/);
+  assert.match(css, /translateX\(calc\(var\(--bill-switch-width\) - var\(--bill-thumb-width\) - 4px\)\)/);
+  assert.match(css, /prefers-reduced-motion: reduce/);
   await click(el => el.props["aria-label"] === "关闭" && descendants(phoneDetail).includes(el));
   mod.exports.phone.value = false;
   history.back();
@@ -1539,6 +1558,179 @@ set("minimumDecimals", 5);
   await click(transactionClose);
   search.props["onUpdate:modelValue"]("");
   await settle();
+}
+// A scheduled receipt opens from search without inventing a tag or a write.
+{
+  const id = 9124;
+  const fixtureDebit = {id:9126, name:"借记卡6789", kind:"银行", currency:"CNY", visible:true,
+    accountDisplay:{bank:"中国银行"}};
+  const baselineAccounts = state.accounts;
+  state.accounts = [...state.accounts, fixtureDebit];
+  mod.exports.s.accounts = state.accounts;
+  const automatic = {...source, id, date: "2026-02-03", time: "00:00", gross: 635, expense: 635,
+    postings: [[fixtureDebit.id, -635]], discount: 0, note: "合成周期扣费", tags: [], location: null, excludeBudget: false, excludeStats: false,
+    rule: 8, canEdit: false, canDelete: false, editBlockReason: "流水关联周期规则", deleteBlockReason: "流水关联周期规则", canRefund: true};
+  state.events = [...state.events, automatic];
+  mod.exports.s.events = state.events;
+  mod.exports.phone.value = true;
+  const search = find(el => el.props.type === "search");
+  search.props["onUpdate:modelValue"](automatic.note);
+  await settle();
+  const start = writes.length;
+  const target = find(ledgerButton(id));
+  target.focus(); window.scrollY = 64;
+  await target.props.onClick({currentTarget: target});
+  await settle();
+  const receipt = find(isTransaction), scope = fn => find(node => descendants(receipt).includes(node) && fn(node));
+  const value = name => scope(el => el.props["data-bill-field"] === name).children.find(el => el.props.class === "bill-value").props.title;
+  assert.equal(value("时间"), "2026年2月3日 00:00");
+  assert.equal(value("金额"), "¥6.35");
+  assert.equal(value("账户"), "借记卡 6789 (中国银行)");
+  assert.equal(mod.exports.s.accounts.find(a => a.id === fixtureDebit.id).name, "借记卡6789");
+  assert.deepEqual(["标签", "图片", "位置", "优惠"].map(value), ["无", "无", "无", "无"]);
+  assert.deepEqual(tagChips(descendants(receipt)), []);
+  const scroll = scope(el => el.props.class === "bill-scroll");
+  scroll.scrollTop = 190;
+  scroll.props.onScrollPassive({currentTarget: scroll});
+  await nextTick();
+  assert.match(scope(el => el.type === "header" && String(el.props.class).includes("bill-navbar")).props.class, /is-scrolled/);
+  const action = name => scope(el => el.props["data-bill-action"] === name);
+  const invoke = async el => { await el.props.onClick({currentTarget: el}); await settle(); };
+  for (const name of ["标签", "位置"]) {
+    const row = scope(el => el.props["data-bill-field"] === name);
+    assert.equal(row.type, "button");
+    await invoke(row);
+    const sub = topLayer.at(-1);
+    assert.equal(sub.props["aria-label"], name);
+    assert.match(contents(sub), /这笔账单没有/);
+    history.back();
+    await settle();
+    assert.ok(receipt.open && !sub.open && document.activeElement === row);
+  }
+  await invoke(action("correct"));
+  assert.match(contents(receipt), /流水关联周期规则/);
+  await invoke(action("deleteEntry"));
+  assert.ok(!application.all().some(el => el.props["aria-labelledby"] === "delete-title"));
+  assert.equal(writes.length, start);
+  await invoke(action("refund"));
+  assert.match(contents(find(el => el.props.id === "editor-title")), /退款/);
+  assert.match(contents(find(el => el.props.class === "refund-source editor-group")), /合成周期扣费/);
+  await click(el => el.props.class === "circle" && el.props["aria-label"] === "返回" && el.parent?.children.some(child => child.props.id === "editor-title"));
+  assert.ok(topLayer.at(-1) === receipt && document.activeElement === action("refund"));
+  assert.equal(scroll.scrollTop, 190);
+  await invoke(action("saveTemplate"));
+  assert.ok(find(el => el.props["aria-label"] === "保存模板"));
+  await click(el => el.props["aria-label"] === "保存模板");
+  assert.equal(writes.at(-1).action, "saveTemplate");
+  assert.equal(writes.at(-1).data.fields.amount, "6.35");
+  assert.equal(writes.at(-1).data.fields.account, fixtureDebit.id);
+  assert.equal(writes.at(-1).data.id, undefined, "a transaction is not an existing template");
+  assert.equal(writes.length, start + 1);
+  assert.ok(topLayer.at(-1) === receipt && document.activeElement === action("saveTemplate"));
+  history.back();
+  await settle();
+  assert.ok(!application.all().some(isTransaction));
+  assert.ok(document.activeElement === target && window.scrollY === 64);
+  search.props["onUpdate:modelValue"]("");
+  mod.exports.phone.value = false;
+  state.events = state.events.filter(e => e.id !== id);
+  mod.exports.s.events = mod.exports.s.events.filter(e => e.id !== id);
+  state.accounts = baselineAccounts;
+  mod.exports.s.accounts = baselineAccounts;
+  await settle();
+}
+{
+  const id = 9125, initialSettings = state.settings, initialClaims = state.claims;
+  const regular = {...source, id, version: 3, date: "2026-02-03", gross: 920, discount: 120, expense: 800,
+    postings: [[3, -800]], note: "合成普通账单", tags: ["自动", "手工标签"], excludeBudget: false, excludeStats: false,
+    canEdit: true, canDelete: true, canRefund: true};
+  state.settings = {...initialSettings, claims: true};
+  state.claims = [];
+  state.events = [...state.events, regular];
+  await mod.exports.reload();
+  mod.exports.phone.value = true;
+  const search = find(el => el.props.type === "search");
+  search.props["onUpdate:modelValue"](regular.note);
+  await settle();
+  const origin = find(ledgerButton(id));
+  const invoke = async el => { await el.props.onClick({currentTarget: el}); await settle(); };
+  await invoke(origin);
+  let receipt = find(isTransaction);
+  const field = name => find(el => el.props["data-bill-field"] === name && descendants(receipt).includes(el));
+  const action = name => find(el => el.props["data-bill-action"] === name && descendants(receipt).includes(el));
+  const openNative = name => application.all().find(el => el.open && el.type === "dialog" && el.props["aria-label"] === name);
+  const checked = name => field(name).props["aria-checked"];
+  const start = writes.length;
+  assert.deepEqual(tagChips(descendants(receipt)), ["#自动", "#手工标签"], "a genuine saved tag is not filtered by its spelling");
+  assert.match(contents(field("优惠")), /¥1\.20/);
+  await invoke(field("账户"));
+  assert.ok(openNative("账户"));
+  await click(el => el.props["aria-label"] === "取消" && descendants(openNative("账户")).includes(el));
+  await click(el => el.props.class === "entry-close");
+  assert.ok(document.activeElement === field("账户"));
+  await invoke(field("备注"));
+  assert.equal(document.activeElement?.props["aria-label"], "备注");
+  await click(el => el.props.class === "entry-close");
+  await invoke(action("deleteEntry"));
+  const confirm = find(e => e.props["aria-labelledby"] === "delete-title");
+  assert.ok(confirm.open && topLayer.at(-1) === confirm);
+  history.back();
+  await settle();
+  assert.ok(!confirm.open && topLayer.at(-1) === receipt && document.activeElement === action("deleteEntry"));
+  await invoke(action("deleteEntry"));
+  await click(el => topLayer.at(-1)?.props["aria-labelledby"] === "delete-title" && descendants(topLayer.at(-1)).includes(el) && contents(el) === "取消");
+  assert.ok(document.activeElement === action("deleteEntry"));
+  assert.equal(writes.length, start);
+  let failedOnce = false;
+  detailWrite = ({action, data}) => {
+    if ((data.id ?? data.event) !== id) return;
+    const row = state.events.find(e => e.id === id);
+    assert.equal(data.owner, 7);
+    assert.equal(data.book, row.book);
+    assert.equal(data.version, row.version);
+    if (action === "setBillFlag") {
+      if (data.flag === "excludeBudget" && !failedOnce) {
+        failedOnce = true;
+        // A second client changed the lock; the failed switch must not flip.
+        state.events = state.events.map(e => e.id === id ? {...e, version: e.version + 1} : e);
+        return {ok: false, status: 400, json: async () => ({error:"合成版本冲突"})};
+      }
+      state.events = state.events.map(e => e.id === id ? {...e, [data.flag]: data.value, version: e.version + 1} : e);
+    } else {
+      assert.equal(action, "claim");
+      state.claims = [{event:id, id:9, status:"pending", remaining:800}];
+      state.events = state.events.map(e => e.id === id ? {...e, canEdit:false, canDelete:false, canRefund:false} : e);
+    }
+    return {ok: true, json: async () => ({id})};
+  };
+  await invoke(field("不计收支"));
+  assert.equal(checked("不计收支"), true);
+  assert.equal(checked("不计预算"), false);
+  await invoke(field("不计预算"));
+  assert.match(contents(receipt), /合成版本冲突/);
+  assert.equal(checked("不计预算"), false);
+  await invoke(field("不计预算"));
+  assert.equal(checked("不计预算"), true);
+  assert.equal(checked("不计收支"), true);
+  await invoke(field("是否报销"));
+  assert.equal(checked("是否报销"), true);
+  await invoke(field("是否报销"));
+  assert.match(contents(receipt), /已有报销记录/);
+  assert.equal(checked("是否报销"), true);
+  assert.deepEqual(writes.slice(start).map(({action, data}) => [action, data.version]), [
+    ["setBillFlag", 3], ["setBillFlag", 4], ["setBillFlag", 5], ["claim", 6],
+  ]);
+  await click(transactionClose);
+  assert.ok(!receipt.open && document.activeElement === origin);
+  search.props["onUpdate:modelValue"]("");
+  mod.exports.phone.value = false;
+  detailWrite = undefined;
+  state.claims = initialClaims ?? [];
+  state.settings = initialSettings;
+  state.events = state.events.filter(e => e.id !== id);
+  await mod.exports.reload();
+  await settle();
+  console.log("Phone bill: real action/form events, isolated version readback, independent switches, conflict and reimbursement guard passed.");
 }
 const input = find((e) => e.props.type === "search");
 assert.deepEqual(tagChips(descendants(find(ledgerButton(124)))), ["#test"], "timeline consumes the saved tags");
@@ -2279,7 +2471,7 @@ const openArchivePosting = async id => {
   row.props.onClick({currentTarget:row});
   await settle();
 };
-const archiveBill = () => application.all().find(e => e.type === "dialog" && e.props["aria-label"] === "流水详情" && e.open);
+const archiveBill = () => application.all().find(e => isTransaction(e) && e.open);
 await clickAssetTarget(archiveBalance(archiveRow(archivedCard.name)));
 assert.equal(archiveDetailTitle()?.text, "账户详情", "clicking the archived balance opens account detail, not a restore prompt");
 assert.match(contents(archivedDetailSurface()), /••••/);
@@ -2433,7 +2625,7 @@ for (const target of [row => descendants(row).find(e => e.props["data-symbol"] =
   await openArchivePosting(927);
   assert.match(contents(archiveBill()), /保留通讯备注.*对账夹具/);
   assert.doesNotMatch(contents(archiveBill()), /原优惠：|（元数据）/);
-  await click(e => archiveBill() && descendants(archiveBill()).includes(e) && textButton("关闭")(e));
+  await click(e => archiveBill() && descendants(archiveBill()).includes(e) && transactionClose(e));
   assert.ok(document.activeElement === archivePosting(927));
   assert.equal(s.events.find(e => e.id === 927).note, "保留通讯备注\n原优惠：1.25（元数据）");
   assert.equal(writes.length, writeCount);
@@ -2460,11 +2652,26 @@ archivedMonths()[1].props.onToggle({currentTarget:{open:true}});
 window.scrollY = 91;
 await openArchivePosting(7016);
 assert.ok(topLayer.at(-1) === archiveBill());
-assert.match(contents(archiveBill()), /流水详情 #7016.*归档前转出.*合成凭证/);
-assert.equal(descendants(archiveBill()).find(e => e.props["data-transfer-account"] === "in").text, "");
-assert.deepEqual(descendants(archiveBill()).filter(e => e.type === "button").map(contents), ["关闭"]);
-assert.ok(!descendants(archiveBill()).some(e => e.type === "input"));
-await click(e => archiveBill() && descendants(archiveBill()).includes(e) && textButton("关闭")(e));
+assert.match(contents(archiveBill()), /账单详情.*归档前转出.*1 张/);
+assert.equal(contents(descendants(archiveBill()).find(e => e.props["data-transfer-account"] === "in")), "未指定账户");
+const archivedImages = descendants(archiveBill()).find(e => e.props["data-bill-field"] === "图片");
+await archivedImages.props.onClick({currentTarget: archivedImages});
+await settle();
+const imagePanel = topLayer.at(-1);
+assert.equal(imagePanel.props["aria-label"], "图片");
+assert.match(contents(imagePanel), /合成凭证/);
+assert.ok(!descendants(imagePanel).some(e => e.type === "input" || e.props["aria-label"] === "删除 合成凭证"));
+history.back();
+await settle();
+assert.ok(!imagePanel.open && archiveBill()?.open && document.activeElement === archivedImages);
+await archivedImages.props.onClick({currentTarget: archivedImages});
+await settle();
+imagePanel.props.onCancel({ stopPropagation() {}, preventDefault() {} });
+await settle();
+assert.ok(!imagePanel.open && archiveBill()?.open && document.activeElement === archivedImages);
+assert.ok(!descendants(archiveBill()).some(e => e.props["data-bill-action"] || e.type === "input"));
+assert.ok(descendants(archiveBill()).filter(e => e.props.role === "switch").every(e => e.props.disabled));
+await click(e => archiveBill() && descendants(archiveBill()).includes(e) && transactionClose(e));
 assert.ok(!archiveBill() && document.activeElement === archivePosting(7016));
 assert.deepEqual(archivedMonths().map(e => e.props.open), [true,true]);
 assert.equal(window.scrollY, 91);
@@ -3053,12 +3260,17 @@ const hiddenPosting = find(isPosting(126));
 assert.deepEqual(tagChips(descendants(hiddenPosting)), ["#test"], "hidden cross-currency transfer keeps its tag");
 assertPostingContext(hiddenPosting, {route: "测试账户 → 样例隐藏", note: hiddenTransfer.note, labels: ["不计收支"]});
 const hiddenTransaction = await openPosting(hiddenPosting, 126);
-assert.match(contents(hiddenTransaction), /测试账户.*CNY.*样例隐藏.*USD.*合成换汇/);
-await click(textButton("更正流水"));
+assert.match(contents(hiddenTransaction), /人民币 \(CNY\).*测试账户.*样例隐藏.*\$12\.00.*USD.*合成换汇/);
+const hiddenEdit = descendants(hiddenTransaction).find(e => e.props["data-bill-action"] === "correct");
+await hiddenEdit.props.onClick({currentTarget: hiddenEdit});
+await settle();
 assert.equal(hiddenDialog.open, false, "an explicitly chosen editor is not left behind the native modal");
 await click(e => e.props.class === "entry-close");
-assert.ok(topLayer.at(-1) === hiddenDialog, "closing the editor returns to its account");
-assert.ok(document.activeElement === hiddenPosting, "closing the editor restores the transaction row focus");
+assert.ok(topLayer.at(-1) === hiddenTransaction && topLayer.at(-2) === hiddenDialog);
+assert.ok(document.activeElement === hiddenEdit, "closing the editor restores the transaction action focus");
+await click(transactionClose);
+assert.ok(topLayer.at(-1) === hiddenDialog);
+assert.ok(document.activeElement === hiddenPosting, "closing the receipt restores the account row focus");
 assert.equal(hiddenDialog.scrollTop, 173);
 assert.equal(hiddenPeriod.props.open, true);
 assert.equal(writes.length, writesBeforeDetail);
@@ -3330,7 +3542,8 @@ const visiblePosting = find(isPosting(126));
 assert.deepEqual(tagChips(descendants(visiblePosting)), ["#test"], "the other transfer leg uses the same tag");
 assertPostingContext(visiblePosting, {route: "测试账户 → 样例隐藏", note: hiddenTransfer.note, labels: ["不计收支"]});
 const visibleLeg = await openPosting(visiblePosting, 126);
-assert.equal(contents(visibleLeg), contents(hiddenTransaction), "both currencies use the same event, not separate postings");
+assert.deepEqual(tagChips(descendants(visibleLeg)), tagChips(descendants(hiddenTransaction)), "both currencies use the same event, not separate postings");
+assert.match(contents(visibleLeg), /账单详情.*测试账户.*样例隐藏/);
 await click(transactionClose);
 await buttons(detailHeader())[0].props.onClick();
 await settle();
@@ -3343,8 +3556,8 @@ const loanPosting = find(isPosting(127));
 assert.deepEqual(tagChips(descendants(loanPosting)), ["#test"], "loan repayment keeps its tag");
 assertPostingContext(loanPosting, {route: "合成借出 → 样例隐藏", note: repayment.note, labels: ["不计收支"]});
 const loanTransaction = await openPosting(loanPosting, 127);
-assert.match(contents(loanTransaction), /合成借出.*••••.*样例隐藏.*••••.*合成还款/);
-assert.doesNotMatch(contents(loanTransaction), /更正流水/);
+assert.match(contents(loanTransaction), /金额••••.*合成借出.*样例隐藏.*转入金额••••.*合成还款/);
+assert.ok(descendants(loanTransaction).filter(e => e.props["data-bill-field"] === "金额").every(e => e.type !== "button"));
 history.back();
 await settle();
 assert.ok(!application.all().some(isTransaction));
@@ -3364,7 +3577,7 @@ for (const id of [128, 9999]) {
 }
 await click(textButton("原账单"));
 const originalBill = find(isTransaction);
-assert.match(contents(originalBill), /流水详情 #123/);
+assert.match(contents(originalBill), /账单详情.*样例备注/);
 assert.deepEqual(tagChips(descendants(originalBill)), ["#test"]);
 await click(transactionClose);
 assert.equal(writes.length, beforeLoans);

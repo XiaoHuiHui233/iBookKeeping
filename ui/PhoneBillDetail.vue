@@ -1,0 +1,235 @@
+<script setup lang="ts">
+import { computed, nextTick, onBeforeUnmount, ref } from "vue";
+import { randomUUID } from "./uuid";
+import Icon from "./Icon.vue";
+import Attachments from "./Attachments.vue";
+import TransactionTags from "./TransactionTags.vue";
+import { fmt, names, s, type Row } from "./store";
+import { describe } from "./currencyCatalog";
+import { categoryOperation, eventCategoryLabel } from "./categoryCatalog";
+import { eventSystemIcon } from "./eventSystemIcon";
+import { unassignedEndpoints } from "./transferProjection";
+import logos from "./accountLogoSources.json";
+import { cycleFocus } from "./surfaces/dialog";
+
+const p = defineProps<{ event: Row; note?: string; readOnly: boolean; masked: boolean;
+  claimed: boolean; pending: boolean; linked?: string; fieldEdits: string[]; message: string }>();
+const emit = defineEmits<{
+  close: []; action: [string, HTMLElement]; field: [string, HTMLElement];
+  flag: ["claim" | "excludeStats" | "excludeBudget"]; linked: [];
+}>();
+const actions = [
+  ["correct", "编辑", "M13 5H6a3 3 0 0 0-3 3v10a3 3 0 0 0 3 3h10a3 3 0 0 0 3-3v-7M10 14l.5-3L20 2l2 2-9 9.5z"],
+  ["deleteEntry", "删除", "M3 6h18 M9 6V3h6v3 M6 7l1 14h10l1-14 M10 10v7 M14 10v7"],
+  ["refund", "退款", "M2 4h3l3 12h11l2-7h-5M8 11h1m5-9v9m-3-6 3-3 3 3M10 21a1 1 0 1 0-2 0 1 1 0 0 0 2 0Zm9 0a1 1 0 1 0-2 0 1 1 0 0 0 2 0Z"],
+  ["saveTemplate", "存为模板", "M15 2 8 13h6l-2 9 10-13h-7l2-7h-2ZM2 8h5m-6 5h4m-3 5h7"],
+] as const;
+const none = "无";
+const row = (label: string, value?: string, control = label, view = !!value && value !== none && value !== "••••") => ({ label, value: value || none, control, view });
+const money = (amount: number, code: string) => p.masked ? "••••" :
+  (amount < 0 ? "−" : "") + describe(code).symbol + fmt(Math.abs(amount), code);
+const currencyName = (code: string) => { const unit = describe(code); return `${unit.name} (${unit.code})`; };
+function accountName(id: number | null | undefined) {
+  if (id == null) return "未指定账户";
+  const a = s.accounts.find(account => account.id === id && !account.placeholder);
+  if (!a?.name) return "账户不可用";
+  const issuer = a.accountDisplay?.bank || (a.importedBadge?.type === "bank" ? a.importedBadge.label : undefined) ||
+    (a.presentationLogo?.startsWith("bank-") ? logos.find(logo => logo.id === a.presentationLogo)?.label : undefined);
+  // Match the card label without modifying the shared or persisted account name.
+  const displayName = a.name.replace(/借记卡(?=[0-9]{4}(?![0-9]))/g, "借记卡 ");
+  return issuer && !a.name.includes(issuer) ? `${displayName} (${issuer})` : displayName;
+}
+const imageCount = ref<number | null>();
+const imageLabel = computed(() => imageCount.value === undefined ? "…" : imageCount.value === null ? "无法读取" : imageCount.value ? `${imageCount.value} 张` : none);
+const groups = computed(() => {
+  const e = p.event, legs = e.postings ?? [], endpoints = unassignedEndpoints(e);
+  const kind = e.operationLabel || (e.kind === "opening" ? eventSystemIcon(e) : "") || names[e.kind] || e.kind;
+  const category = categoryOperation(e.kind) && eventCategoryLabel(e);
+  const bookName = s.books.find(b => b.id === e.book)?.name || (s.books.length === 1 && s.books[0]?.id === e.book ? "默认账本" : "账本不可用");
+  const [year, month, day] = e.date.split("-");
+  const clock = typeof e.time === "string" && /^\d{2}:\d{2}(?:$|:)/.test(e.time) ? e.time.slice(0, 5) : "";
+  const time = `${year}年${Number(month)}月${Number(day)}日${clock ? ` ${clock}` : ""}`;
+  const location = e.location ? [e.location.label, `${e.location.lat} , ${e.location.lng}`, e.location.system].filter(Boolean).join(" · ") : none;
+  const original = e.gross ?? (e.kind === "expense" ? e.expense : e.kind === "income" ? e.income : legs[0]?.[1] ?? 0);
+  const transfer = !!endpoints || ["transfer", "repayment"].includes(e.kind);
+  const amount = endpoints?.principal ?? (transfer || e.kind === "expense" ? Math.abs(original) : original);
+  const amounts = [row("时间", time), row("金额", money(amount, e.currency)), row("货币", currencyName(e.currency), "货币", true)];
+  if (transfer) {
+    amounts.push(row("转出账户", accountName(endpoints ? endpoints.out?.[0] : legs[0]?.[0])),
+      row("转入账户", accountName(endpoints ? endpoints.in?.[0] : legs[1]?.[0])));
+    const incoming = endpoints ? endpoints.in : legs[1];
+    if (incoming) {
+      const code = s.accounts.find(a => a.id === incoming[0])?.currency || e.rateTarget || e.currency;
+      amounts.push(row("转入金额", money(incoming[1], code), "实收"));
+    }
+    if (e.confirmedRate) amounts.push(row("汇率", p.masked ? "••••" : `1 ${e.currency} = ${e.confirmedRate} ${e.rateTarget}`, "汇率"));
+  } else {
+    amounts.push(row("账户", accountName(legs[0]?.[0])));
+    for (const [id, amount] of legs.slice(1)) {
+      const code = s.accounts.find(a => a.id === id)?.currency || e.currency;
+      amounts.push(row("关联账户", accountName(id), "关联账户", true), row("关联金额", money(amount, code), "关联金额", true));
+    }
+  }
+  return [
+    [row("类型", category ? `（${kind}）${category}` : kind), row("账本", bookName, "账本", true)],
+    amounts,
+    [row("备注", p.note?.trim(), "备注", true), row("标签", e.tags?.join("、"), "标签", true),
+      row("图片", imageLabel.value, "图片", true), row("位置", location, "位置", true)],
+    [row("优惠", e.discount ? money(e.discount, e.currency) : none, "优惠", !p.masked)],
+  ];
+});
+const scrolled = ref(false);
+const sheet = ref<HTMLDialogElement>();
+const viewing = ref<{label: string; value: string}>();
+let returnTo: HTMLElement | undefined;
+type ReceiptHistory = {phoneBillReceipt?: string; accountTransaction?: string; categoryReport?: string; categoryReportReceipt?: boolean};
+let fieldHistory: {key: string; hash: string; receipt: ReceiptHistory; returning?: boolean} | undefined;
+async function openField(field: {label: string; control: string; value: string; view: boolean}, target: HTMLElement) {
+  if (p.fieldEdits.includes(field.control)) { emit("field", field.control, target); return; }
+  if (!field.view || fieldHistory) return;
+  returnTo = target;
+  const key = randomUUID();
+  fieldHistory = {key, hash: location.hash, receipt: history.state ?? {}};
+  history.pushState({...history.state, phoneBillField: key}, "");
+  viewing.value = {...field, value: field.value === none ? `这笔账单没有${field.label}。` : field.value};
+  await nextTick();
+  if (!sheet.value?.open) sheet.value?.showModal();
+}
+function finishField(restore: boolean) {
+  if (fieldHistory && history.state?.phoneBillField === fieldHistory.key) {
+    const {phoneBillField: _field, ...state} = history.state;
+    history.replaceState(state, "");
+  }
+  fieldHistory = undefined;
+  if (sheet.value?.open) sheet.value.close();
+  viewing.value = undefined;
+  if (restore && returnTo?.isConnected) returnTo.focus({preventScroll: true});
+  returnTo = undefined;
+}
+function closeField() {
+  if (!fieldHistory || fieldHistory.returning) return;
+  if (history.state?.phoneBillField !== fieldHistory.key) finishField(true);
+  else { fieldHistory.returning = true; history.back(); }
+}
+function syncFieldHistory(event: PopStateEvent) {
+  if (!fieldHistory || event.state?.phoneBillField === fieldHistory.key) return false;
+  // Back one layer keeps the same receipt marker; multi-entry navigation can leave it.
+  const s = event.state, prev = fieldHistory;
+  const sameReceipt = location.hash === prev.hash && !!s && (
+    !!s.phoneBillReceipt && s.phoneBillReceipt === prev.receipt.phoneBillReceipt ||
+    !!s.accountTransaction && s.accountTransaction === prev.receipt.accountTransaction ||
+    !!s.categoryReportReceipt && s.categoryReport === prev.receipt.categoryReport);
+  finishField(sameReceipt);
+  return sameReceipt;
+}
+onBeforeUnmount(() => finishField(false));
+const scrollBody = ref<HTMLElement>();
+const onScroll = (event: Event) => { scrolled.value = (event.currentTarget as HTMLElement).scrollTop > 0; };
+defineExpose({ scrollBody, syncFieldHistory });
+</script>
+
+<template>
+  <div class="bill-scroll" ref="scrollBody" @scroll.passive="onScroll">
+    <header class="bill-navbar" :class="{'is-scrolled': scrolled}">
+      <button class="bill-back" type="button" aria-label="关闭" autofocus @click="emit('close')"><Icon name="back" :size="21" /></button>
+      <h2>账单详情</h2>
+    </header>
+    <div class="bill-content">
+      <nav v-if="!readOnly" class="bill-actions" aria-label="账单操作">
+        <button v-for="[key, label, path] in actions" :key="key" :data-bill-action="key" type="button"
+          @click="emit('action', key, $event.currentTarget as HTMLElement)">
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path :d="path" /></svg>
+          <span>{{ label }}</span>
+        </button>
+      </nav>
+      <div v-for="(fields, index) in groups" :key="index" class="bill-card" :data-bill-group="index + 1">
+        <component v-for="(field, n) in fields" :key="`${field.label}-${n}`" class="bill-row"
+          :is="field.view || fieldEdits.includes(field.control) ? 'button' : 'div'"
+          :type="field.view || fieldEdits.includes(field.control) ? 'button' : undefined"
+          :data-bill-field="field.label"
+          @click="openField(field, $event.currentTarget as HTMLElement)">
+          <span>{{ field.label }}</span>
+          <span class="bill-value" :title="field.value" :data-transfer-account="field.label === '转出账户' ? 'out' : field.label === '转入账户' ? 'in' : undefined">
+            <TransactionTags v-if="field.label === '标签' && event.tags?.length" :event="event" />
+            <template v-else>{{ field.value }}</template>
+          </span>
+          <Icon v-if="field.view || fieldEdits.includes(field.control)" class="bill-chevron" name="right" :size="11" />
+        </component>
+      </div>
+      <div class="bill-card" data-bill-group="5">
+        <button type="button" class="bill-row bill-switch-row" data-bill-field="是否报销" role="switch" :aria-checked="claimed"
+          :disabled="readOnly || pending" @click="emit('flag', 'claim')"><span>是否报销</span><i class="bill-switch" aria-hidden="true" /></button>
+      </div>
+      <div class="bill-card" data-bill-group="6">
+        <button v-for="[flag, label] in ([['excludeStats', '不计收支'], ['excludeBudget', '不计预算']] as const)" :key="flag"
+          type="button" class="bill-row bill-switch-row" :data-bill-field="label" role="switch" :aria-checked="event[flag] === true"
+          :disabled="readOnly || pending" @click="emit('flag', flag)"><span>{{ label }}</span><i class="bill-switch" aria-hidden="true" /></button>
+      </div>
+      <div v-if="linked" class="bill-card"><button type="button" class="bill-row" @click="emit('linked')">{{ linked }}<Icon class="bill-chevron" name="right" :size="11" /></button></div>
+    </div>
+  </div>
+  <p v-if="message" class="bill-message" role="alert">{{ message }}</p>
+  <dialog ref="sheet" class="bill-field-sheet" :aria-label="viewing?.label"
+    @cancel.stop.prevent="closeField" @keydown="cycleFocus($event, sheet)">
+    <header><h2>{{ viewing?.label }}</h2><button autofocus type="button" @click="closeField">关闭</button></header>
+    <Attachments :key="event.id" :event="event.id" :read-only="readOnly" @count="imageCount = $event" v-show="viewing?.label === '图片'" />
+    <TransactionTags v-if="viewing?.label === '标签' && event.tags?.length" :event="event" />
+    <p v-else-if="viewing && viewing.label !== '图片'" class="bill-full-value">{{ viewing.value }}</p>
+  </dialog>
+</template>
+
+<style>
+.detail-sheet.phone-bill {
+  inset: 0; margin: 0; width: 100%; max-width: none; height: 100%; height: 100dvh; max-height: none;
+  padding: 0; border-radius: 0; overflow: hidden; background: light-dark(var(--bg), #111);
+  --bill-card: light-dark(var(--card), #1c1c1e); --bill-value: light-dark(#616168, #828282);
+  --bill-line: light-dark(#dedee2, #303033); --bill-blue: light-dark(#0066c8, #0091ff);
+}
+.phone-bill .bill-scroll { height: 100%; overflow: auto; overscroll-behavior: contain; }
+.phone-bill .bill-navbar {
+  display: grid; grid-template-columns: 44px minmax(0, 1fr) 44px; align-items: center; gap: 8px;
+  position: sticky; top: 0; z-index: 1; min-height: calc(54px + env(safe-area-inset-top));
+  padding: env(safe-area-inset-top) max(16px, env(safe-area-inset-right)) 0 max(16px, env(safe-area-inset-left));
+  border-bottom: 1px solid transparent; background: var(--bg);
+}
+.phone-bill .bill-navbar.is-scrolled { background: color-mix(in srgb, var(--bg) 82%, transparent); backdrop-filter: blur(20px); border-color: var(--bill-line); }
+.phone-bill .bill-navbar h2 { margin: 0; text-align: center; font-size: 1.133rem; font-weight: 600; }
+.phone-bill .bill-back { width: 44px; height: 44px; padding: 0; display: grid; place-items: center; border-radius: 50%; background: color-mix(in srgb, var(--text) 10%, transparent); }
+.phone-bill .bill-content { display: flex; flex-direction: column; gap: 15px; padding: 16px max(16px, env(safe-area-inset-right)) calc(24px + env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left)); }
+.phone-bill .bill-actions { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; margin-bottom: 3px; }
+.phone-bill .bill-actions button { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px;
+  min-height: 77px; min-width: 0; padding: 8px 2px; border-radius: 18px; background: var(--bill-card); color: var(--bill-blue);
+  text-align: center; font-size: .867rem; line-height: 1.15; overflow-wrap: anywhere; }
+.phone-bill .bill-actions svg { flex: none; }
+.phone-bill .bill-actions [data-bill-action=deleteEntry] { color: light-dark(#b62836, #ff424d); }
+.phone-bill .bill-actions [data-bill-action=saveTemplate] { color: light-dark(#965000, #ff912b); }
+.phone-bill .bill-card { border-radius: 26px; background: var(--bill-card); padding-left: 20px; }
+.phone-bill .bill-row { display: flex; width: 100%; align-items: center; gap: 10px; min-height: 55px; margin: 0;
+  padding: 9px 17px 9px 0; font-size: 1rem; line-height: 1.3; border-radius: 0; background: none; text-align: start; }
+.phone-bill .bill-row:first-child { border-start-end-radius: 26px; }
+.phone-bill .bill-row:last-child { border-end-end-radius: 26px; }
+.phone-bill .bill-row + .bill-row { border-top: 1px solid var(--bill-line); }
+.phone-bill .bill-row > span:first-child { flex: 0 0 auto; max-width: 47%; overflow-wrap: anywhere; }
+.phone-bill .bill-value { margin-inline-start: auto; min-width: 0; overflow-wrap: anywhere; text-align: end; color: var(--bill-value); }
+.phone-bill .bill-value .transaction-tags { margin-top: 0; justify-content: end; }
+.phone-bill .bill-chevron { color: light-dark(#75757c, #66666a); flex: none; }
+.phone-bill .bill-switch-row { padding-inline-end: 13px; opacity: 1; }
+.phone-bill .bill-switch { --bill-switch-width: 63px; --bill-thumb-width: 37px;
+  margin-inline-start: auto; flex: none; width: var(--bill-switch-width); height: 29px; border-radius: 99px;
+  background: light-dark(#8a8a8d, #59595e); display: grid; align-items: center; padding: 2px; }
+.phone-bill .bill-switch::before { content: ''; width: var(--bill-thumb-width); height: 24px; border-radius: 99px;
+  background: #fff; box-shadow: 0 1px 4px #0004; transition: transform .16s ease; }
+.phone-bill [aria-checked=true] .bill-switch { background: light-dark(#237f42, #34c759); }
+.phone-bill [aria-checked=true] .bill-switch::before { transform: translateX(calc(var(--bill-switch-width) - var(--bill-thumb-width) - 4px)); }
+.phone-bill .bill-row:focus-visible { outline-offset: -3px; }
+.phone-bill .bill-actions button:active, .phone-bill button.bill-row:active { filter: brightness(.86); }
+.phone-bill .bill-message { pointer-events: none; position: absolute; z-index: 2; bottom: calc(12px + env(safe-area-inset-bottom));
+  inset-inline: max(16px, env(safe-area-inset-left)) max(16px, env(safe-area-inset-right)); margin: 0;
+  padding: 10px 14px; border-radius: 14px; background: var(--bill-card); color: var(--text); box-shadow: 0 2px 14px #0004; overflow-wrap: anywhere; }
+.bill-field-sheet { color: var(--text); background: var(--card); border: 0; width: min(28rem, calc(100% - 32px)); border-radius: 24px; padding: 16px; overflow-wrap: anywhere; }
+.bill-field-sheet::backdrop { background: #0008; }
+.bill-field-sheet header { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.bill-field-sheet h2 { margin: 0; }
+.bill-full-value { white-space: pre-wrap; }
+@media (prefers-reduced-motion: reduce) { .phone-bill .bill-switch::before { transition: none; } }
+</style>

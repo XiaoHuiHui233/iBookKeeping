@@ -167,6 +167,29 @@ def delete_entry(s, p, protected=()):
     return row
 
 
+def check_bill_version(s, row, p):
+    require(type(p.get("book")) is int and p["book"] == row["book"], "流水不属于当前账本")
+    require(type(p.get("version")) is int and p["version"] == row.get("version", 1), "流水已更改，请重新打开")
+    from .asset_preferences import archived_account_ids
+    archived = archived_account_ids(s, row["book"])
+    require(not any(ident in archived for ident, _ in row["postings"]), "账户已归档，流水只读")
+
+
+def set_bill_flag(s, p):
+    require(p.keys() == {"book", "id", "owner", "version", "flag", "value"}
+            and type(p.get("id")) is int and p.get("flag") in ("excludeStats", "excludeBudget")
+            and type(p.get("value")) is bool, "流水标记无效")
+    row = lookup(s["events"], p["id"])
+    check_bill_version(s, row, p)
+    reason = edit_block_reason(row, linked_events(s))
+    require(not reason, reason)
+    flag, value = p["flag"], p["value"]
+    require(row.get(flag, False) is not value, "流水标记未变更")
+    previous = {k: v for k, v in row.items() if k != "revisions"}
+    row.update({flag: value, "version": p["version"] + 1, "revisions": row.get("revisions", []) + [previous]})
+    return row
+
+
 def correct(s, p):
     from datetime import time
     from .categories import event_path

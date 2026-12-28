@@ -611,32 +611,7 @@ td {
 .detail-sheet::backdrop {
   background: #0009;
 }
-.detail-sheet.phone-bill {
-  inset: 0; width: 100%; max-width: none; height: 100dvh; max-height: none;
-  border-radius: 0; background: var(--bg); padding: 0 16px max(20px, env(safe-area-inset-bottom));
-  overflow-wrap: anywhere; overscroll-behavior: contain;
-}
-.phone-bill header {
-  padding: max(12px, env(safe-area-inset-top)) 0 0;
-  background: var(--bg); top: 0; z-index: 1;
-}
-.phone-bill header h2 { position: absolute; left: 50%; transform: translateX(-50%); margin: 0; font-size: 17px; }
-.phone-bill .round { height: 44px; width: 44px; }
-.phone-bill .bill-actions { display: flex; flex-wrap: wrap; gap: 10px; margin: 26px 2px 0; }
-.phone-bill .bill-actions button {
-  display: grid; place-items: center; gap: 7px; width: 85px; min-height: 78px;
-  padding: 15px 6px 11px; background: var(--card); color: var(--blue); font-size: 12px; border-radius: 20px;
-}
-.phone-bill .bill-actions button[aria-label="删除流水"] { color: light-dark(#b32e2e, #ff4945); }
-.phone-bill dl { margin: 16px 0 0; padding: 0 20px; border-radius: 24px; background: var(--card); font-size: 16px; }
-.phone-bill dl div { display: flex; align-items: center; justify-content: space-between; gap: 16px; min-height: 55px; padding-block: 10px; }
-.phone-bill dl div + div { border-top: 1px solid var(--line); }
-.phone-bill dt { flex: none; }
-.phone-bill dd { margin: 0; text-align: end; color: var(--muted); }
-.phone-bill :is(.bill-reference, .posting-labels) { margin: 16px 0 0; }
-.phone-bill > p { color: var(--muted); font-size: 14px; }
-.phone-bill > button { margin: 0 6px 6px 0; }
-.phone-bill section input { max-width: 100%; }
+
 .mortgages .period {
   border-color: var(--line);
 }

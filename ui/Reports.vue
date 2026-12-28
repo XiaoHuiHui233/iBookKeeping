@@ -34,7 +34,8 @@ import {
 import { charts, statistics, chartOrder, defaultOrder, type Chart } from "./statistics";
 import { tablet } from "./appearance";
 type CategoryMetric = "expense" | "income";
-const props = defineProps<{home?: boolean; openCategory?: OpenCategoryRank}>();
+const props = defineProps<{home?: boolean; openCategory?: OpenCategoryRank;
+  openReceipt?: (row: Row, trigger: HTMLElement, parent: {dialog: HTMLDialogElement; suspend: () => void; resume: (restore: boolean) => void}) => void }>();
 const selectedAnchor = monthAnchor(month.value, timePrefs.value.monthStart);
 const date = ref(month.value === today().slice(0,7) && today() >= selectedAnchor ? today() : selectedAnchor),
   period = ref("month"),
@@ -212,6 +213,20 @@ const drill = ref<HTMLDialogElement>();
 const drillLabel = ref("");
 const currentMetric = computed(() => metricDetails.value.get(drillLabel.value));
 let metricTrigger: HTMLElement | undefined;
+let receiptSuspended = false;
+function openMetricReceipt(row: Row, target: HTMLElement) {
+  const dialog = drill.value;
+  if (!dialog?.open || !currentMetric.value?.rows.some(item => item.event === row)) return;
+  props.openReceipt?.(row, target, {
+    dialog,
+    suspend: () => { receiptSuspended = true; dialog.close(); },
+    resume: restore => {
+      receiptSuspended = false;
+      if (restore && dialog.isConnected && !dialog.open && canDrillMetric(drillLabel.value)) dialog.showModal();
+      else resetMetricDrill();
+    },
+  });
+}
 function showRows(label: string, trigger: HTMLElement) {
   if (!canDrillMetric(label) || !drill.value || drill.value.open) return;
   drillLabel.value = label;
@@ -220,7 +235,7 @@ function showRows(label: string, trigger: HTMLElement) {
   drill.value.scrollTop = 0;
 }
 function resetMetricDrill() {
-  if (drill.value?.open) return;
+  if (drill.value?.open || receiptSuspended) return;
   drillLabel.value = "";
   if (metricTrigger?.isConnected) metricTrigger.focus({ preventScroll: true });
   metricTrigger = undefined;
@@ -903,12 +918,14 @@ const area = computed(() =>
         </template>
         <template v-else>
           <p>明细仅列此范围内可查看、可核实的原流水。</p>
-          <div class="row" v-for="row in currentMetric.rows" :key="row.event.id" :data-report-metric-event="row.event.id">
+          <component :is="openReceipt ? 'button' : 'div'" :type="openReceipt ? 'button' : undefined" class="row"
+            v-for="row in currentMetric.rows" :key="row.event.id" :data-report-metric-event="row.event.id"
+            :aria-haspopup="openReceipt ? 'dialog' : undefined" @click="openMetricReceipt(row.event, $event.currentTarget as HTMLElement)">
             <LedgerCategory :event="row.event">
               <small>{{ row.event.date }} {{ billClock(row.event.time) }}</small>
               <TransactionTags :event="row.event" />
             </LedgerCategory><b>{{ metricMoney(row.amount) }}</b>
-          </div>
+          </component>
         </template>
       </template>
     </dialog>
@@ -1335,6 +1352,8 @@ const area = computed(() =>
   background: var(--card);
 }
 .metric-drill-total b { color: var(--text); }
+.metric-drill button.row { width: 100%; text-align: start; background: transparent; }
+.metric-drill button.row:active { background: var(--cell); }
 .metric-months dd { margin-inline-start: 0; }
 .reports dialog::backdrop {
   background: #000a;
