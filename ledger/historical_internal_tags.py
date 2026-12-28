@@ -66,10 +66,10 @@ def validate(key, p):
             src, row, tag, name = (link[k] for k in ("sourceId", "row", "tagId", "name"))
             require(type(src) is str and src in refs
                     and type(row) is str and source_id(row) and len(row) <= 64
-                    and source_id(tag) and type(name) is str and name in MARKERS
+                    and type(tag) is str and source_id(tag) and type(name) is str and name in MARKERS
                     and item["beforeTags"].count(name) == 1, "历史标签源腿、标签编号或原名无效")
-            pair = src, str(tag)
-            require(pair not in seen and id_to_name.setdefault(str(tag), name) == name
+            pair = src, tag
+            require(pair not in seen and id_to_name.setdefault(tag, name) == name
                     and name_to_id.setdefault(name, tag) == tag, "历史标签连接重复或编号与名称冲突")
             seen.add(pair)
     return events, id_to_name
@@ -152,7 +152,18 @@ def original_edges(history, mapping):
     sources, per_leg = history.get("source_ids"), history["tag_ids"]
     require(source_list(sources) and type(per_leg) is list and len(sources) == len(per_leg)
             and all(source_list(ids) for ids in per_leg), "历史标签导入源腿与标签编号未一一对应")
-    return {(src, ident) for src, ids in zip(sources, per_leg, strict=True) for ident in ids if str(ident) in mapping}
+    return {(src, ident) for src, ids in zip(sources, per_leg, strict=True) for ident in ids if ident in mapping}
+
+
+def original_markers(settings, mapping):
+    original = settings.get("historicalTags")
+    require(type(original) is dict and all(type(ident) is str and source_id(ident) and type(name) is str
+            for ident, name in original.items()), "缺少历史标签原始名称目录")
+    ids = {ident: name for ident, name in original.items() if name in MARKERS}
+    approved = set(mapping.values())
+    require({ident: name for ident, name in ids.items() if name in approved} == mapping,
+            "历史标签编号与原始名称目录不符或存在同名项")
+    return ids
 
 
 def amend(ledger, p, events, mapping):
@@ -164,6 +175,7 @@ def amend(ledger, p, events, mapping):
     require(tag_list(favorites) and settings.get("tags") == p["beforeSettingsTags"]
             and current["version"] == p["beforeCatalogVersion"], "历史标签目录或收藏原值已变化")
     names = set(mapping.values())
+    original_ids = original_markers(settings, mapping)
     counts = Counter(tag["name"] for tag in current["tags"] if tag["name"] in MARKERS)
     require(counts == Counter(names) and set(favorites).intersection(MARKERS) <= names
             and all(favorites.count(name) <= 1 for name in names), "历史标签目录或收藏有未证实或重复同名项")
@@ -179,7 +191,7 @@ def amend(ledger, p, events, mapping):
         source_counts.update(map(str, sources))
         item = events.get(row["id"])
         present = set(row.get("tags", [])).intersection(MARKERS if row["book"] == book else names)
-        original = original_edges(hist, mapping)
+        original = original_edges(hist, original_ids)
         if item is None:
             require(not present and not original, "历史标签存在未证实或未列出的流水引用")
             updated.append(row)
@@ -220,8 +232,10 @@ def verify(ledger, key, envelope):
     return p
 
 
-def intact(state, book, names):
+def intact(state, book, mapping):
     try:
+        names = set(mapping.values())
+        original_markers(state["settings"], mapping)
         reject_foreign_references(state, book, names, cleared=True)
         return (not names.intersection(state["settings"].get("tags", ()))
                 and not any(names.intersection(row.get("tags", ())) for row in state["events"]))
@@ -255,7 +269,7 @@ def operate(ledger, entry, mode):
     authorize(ledger)
     totals = counts(events, mapping)
     if existing(ledger, key, p):
-        valid = intact(ledger.state, p["book"], set(mapping.values()))
+        valid = intact(ledger.state, p["book"], mapping)
         if mode == "read":
             return dict(status="valid" if valid else "stale", **totals)
         require(valid, "历史标签修正读回不符，不允许重复覆盖")

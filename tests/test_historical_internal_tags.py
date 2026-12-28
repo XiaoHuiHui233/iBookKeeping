@@ -45,7 +45,7 @@ def baseline(ledger, _entry):
     state["events"] = [
         imported(21, "repayment", ["left", "right"], [["tag-pay", "tag-user"], ["tag-pay"]], ["常用", PAY, KEEP],
                  [[10, -1000], [11, 1000]], excludeStats=True),
-        imported(22, "income", ["benefit"], [["tag-bonus"]], [BONUS, "常用"], [[11, 200]]),
+        imported(22, "income", ["benefit"], [["tag-bonus", "tag-normal-bonus-row"]], [BONUS, "常用"], [[11, 200]]),
         imported(23, "repayment", ["mortgage"], [["tag-pay"]], [PAY], [[10, -1000], [12, 1000]]),
         imported(24, "metadata", ["cash-zero"], [["tag-zero"]], [ZERO], [[10, 0]]),
         imported(25, "expense", ["interest"], [["interest-tag"]], ["常用"], [[10, -200]]),
@@ -59,6 +59,8 @@ def baseline(ledger, _entry):
                                        tag(BONUS, archived=True), tag(KEEP, "#999999", 74), tag(ZERO)]),
                          "2": dict(enabled=True, revision=1, groups=[], tags=[tag("另一账本", "#777777")])}
     state["settings"]["tags"] = ["常用", PAY, KEEP, BONUS, ZERO]
+    state["settings"]["historicalTags"] = {"tag-pay": PAY, "tag-bonus": BONUS, "tag-zero": ZERO,
+                                           "tag-user": KEEP, "tag-normal-bonus-row": "常用", "interest-tag": "常用"}
     ledger.state = state
     ledger.save(update_fields=["state"])
     ledger.command_set.create(action=BASE, key=BASE, payload={}, result={})
@@ -156,6 +158,7 @@ class HistoricalInternalTags(unittest.TestCase):
             ("wrong source event", lambda p: p["events"][0]["links"][0].update(sourceId="benefit")),
             ("wrong source row", lambda p: p["events"][0]["links"][0].update(row="r2")),
             ("wrong original tag", lambda p: p["events"][0]["links"][0].update(tagId="tag-user")),
+            ("ordinary tag on same valid source leg", lambda p: p["events"][1]["links"][0].update(tagId="tag-normal-bonus-row")),
             ("wrong name", lambda p: p["events"][0]["links"][0].update(name=KEEP)),
             ("same name different IDs", lambda p: p["events"][2]["links"][0].update(tagId=999)),
             ("same ID different names", lambda p: p["events"][1]["links"][0].update(tagId="tag-pay")),
@@ -185,6 +188,7 @@ class HistoricalInternalTags(unittest.TestCase):
             ("template", True, lambda s: s.setdefault("transactionTemplates", []).append(dict(book=1, fields=dict(tags=[PAY])))),
             ("catalog only", True, lambda s: s["tagBooks"]["1"]["tags"].append(tag("iCost·已报销"))),
             ("rename away", True, lambda s: s["events"][2].update(tags=["改名"])),
+            ("historical name evidence changed", True, lambda s: s["settings"]["historicalTags"].update({"tag-pay": "改名"})),
             ("source reuse", True, lambda s: s["events"][4]["historical"].update(source_ids=["left"])),
             ("nonzero metadata", True, lambda s: s["events"][3].update(postings=[[10, 1]])),
             ("non-metadata zero", True, lambda s: s["events"][3].update(kind="expense")),
