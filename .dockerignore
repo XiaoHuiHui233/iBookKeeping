@@ -7340,6 +7340,7 @@
 !ledger/management/commands/historical_credit_display.py
 !ledger/historical_opening.py
 !ledger/historical_recurring_stats.py
+!ledger/historical_internal_tags.py
 !ledger/management/commands/historical_loan_plan.py
 !ui/historicalOpening.ts
 !ui/LoanAccountDetail.vue
