@@ -239,7 +239,15 @@ def native_contribution(state, event, archive_row=None, *, archive_status=None, 
         amount, covered = legacy_purchase_amount(event, archive_row)
         fact.category("expense", operation, path, amount)
         fact.metric("退款冲抵", covered)
-    fact.metric("优惠", event.get("discount", 0))
+    # Cash benefits belong to the income leg (and its currency) only. Instant
+    # savings have no income leg and belong to the net-debited transfer.
+    benefit = event.get("transferBenefit") or {}
+    if "benefitOf" in event or benefit.get("mode") == "instant":
+        amount = event["income"] if "benefitOf" in event else benefit["amount"]
+        fact.metric("优惠", amount)
+        fact.metric("转账优惠", amount)
+    else:
+        fact.metric("优惠", event.get("discount", 0))
     fact.metric("手续费", event.get("fee", 0))
     if kind == "transfer" and archive_status not in ARCHIVED_COMPONENTS:
         fact.metric("转账手续费", event.get("fee", 0))

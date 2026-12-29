@@ -42,8 +42,8 @@ export async function assertOpeningView({all, descendants, contents, settle}) {
   assert.deepEqual(rows.map(e => descendants(e).find(n => n.props.class === "account-posting-amount")?.children
     .filter(n => n.type === "small").map(contents).at(-1)),
   ["余额 ¥119.34","余额 ¥125.34","余额 ¥105.34","余额 ¥104.34","余额 ¥54.34","余额 ¥14.34","余额 ¥12.34"]);
-  assert.match(contents(periods.at(-1)), /1月1日 - 1月31日.*流出 ¥0\.00.*流入 ¥0\.00/);
-  assert.match(contents(periods[1]), /3月1日 - 3月31日.*流入 ¥71\.00/);
+  assert.match(contents(periods.at(-1)), /01月01日 - 01月31日.*流出: ¥0\.00.*流入: ¥0\.00/);
+  assert.match(contents(periods[1]), /03月01日 - 03月31日.*流入: ¥71\.00/);
   const opening = contents(row(961));
   assert.match(opening, /账户创建.*09:10.*初始余额为 ¥12\.34.*¥12\.34余额 ¥12\.34/);
   assert.doesNotMatch(opening, /\+/);

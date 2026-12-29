@@ -102,6 +102,7 @@ import Editor from "./Editor.vue";
 import SettingsIdentity from "./SettingsIdentity.vue";
 import PersonalProfile from "./PersonalProfile.vue";
 import BillDetail from "./BillDetail.vue";
+import TransferBenefitSheet, {type TransferBenefit, type TransferBenefitChoice, type TransferBenefitInput} from "./TransferBenefitSheet.vue";
 import Reports from "./Reports.vue";
 import CategoryReport from "./CategoryReport.vue";
 import type { CategoryReportSelection, OpenCategoryRank } from "./categoryReport";
@@ -110,7 +111,7 @@ import SupplementalHistory from "./SupplementalHistory.vue";
 import PersonalizationPage from "./PersonalizationPage.vue";
 import {usePersonalization} from "./personalization";
 import {amountMatches, copyDraft, displayAmount} from "./personalLedger";
-import {displayPostingAmount, unassignedTransferDraft, unassignedTransferRoute} from "./transferProjection";
+import {displayPostingAmount, unassignedEndpoints, unassignedTransferDraft, unassignedTransferRoute} from "./transferProjection";
 const {prefs:personal}=usePersonalization(()=>profileId.value);
 const tabs = {
     books: "账本",
@@ -524,6 +525,7 @@ document.addEventListener("focusin", closeOutside, true);
 const deleteDialog = ref<HTMLDialogElement>();
 const deletion = ref<{ book:number; id: number; version: number; owner: number; key: string; date: string }>();
 const deletingReceipt = ref(false);
+const deletingTransferBenefit = ref<TransferBenefit["mode"]>();
 const deleting = ref(false), deleteError = ref("");
 async function confirmDeletion() {
   const request = deletion.value;
@@ -553,6 +555,7 @@ function closeDeletion(restore = true) {
   }
   deleteDialog.value?.close();
   deletion.value = undefined;
+  deletingTransferBenefit.value = undefined;
   if (restore && layer?.trigger.isConnected) void nextTick(() => layer.trigger.focus({preventScroll: true}));
 }
 function endBillDeletion(committed = false) {
@@ -568,6 +571,14 @@ function endBillDeletion(committed = false) {
   }
 }
 watch([book,profileId,user],()=>{
+  const benefit = transferBenefitEditor.value;
+  // Retire the old receipt and drawer together when they still own the top
+  // two history entries. Never replay an old-book draft or leave its Back stop.
+  if (benefit && !benefit.returning && benefit.path === location.hash &&
+      history.state?.billTransferBenefit === benefit.key && isSameBillReceipt(history.state)) {
+    benefit.returning = true;
+    dismissUnavailableBill();
+  }
   if (billDeletion.value) closeDeletion(false);
   detail.value=undefined;
   if(seed.value.copied || ["account","editAccount","editCreditGroup"].includes(editor.value)){editor.value="";seed.value={};editorGeneration.value++}
@@ -597,6 +608,7 @@ function refundSeed(row: Row) {
     date: today() < row.date ? row.date : today() };
 }
 function rowAction(action: "refund" | "correct" | "deleteEntry", row: Row) {
+  if (isTransferBenefitIncome(row)) return;
   if ((accountTransaction.value || categoryReceipt.value) && detail.value === row) {
     if (archiveTransactionReadOnly.value) return;
     dismissTransactionDetail(current => rowAction(action, current));
@@ -609,6 +621,7 @@ function rowAction(action: "refund" | "correct" | "deleteEntry", row: Row) {
   if (action === "deleteEntry") {
     if (row.canDelete) {
       deletingReceipt.value = row.kind === "receipt" || row.isReimbursementReceipt === true;
+      deletingTransferBenefit.value = row.kind === "transfer" ? row.transferBenefit?.mode : undefined;
       deletion.value = { book:row.book, id: row.id, version: row.version || 1, owner, key: randomUUID(), date: today() };
       deleteError.value = "";
       detail.value = undefined;
@@ -2519,6 +2532,8 @@ document.addEventListener("click", event => {
 window.addEventListener("resize", () => { if (menu.value) dismissMenu(); });
 const detailDialog = ref<HTMLDialogElement>();
 const billMessage = ref("");
+let benefitMessageTimer: ReturnType<typeof setTimeout> | undefined;
+onBeforeUnmount(() => clearTimeout(benefitMessageTimer));
 const billFlagPending = ref(false);
 let billViewEpoch = 0;
 const billDetail = ref<InstanceType<typeof BillDetail>>();
@@ -2536,7 +2551,7 @@ const billEditor = shallowRef<{key: string; path: string; id: number; book: numb
 const billDeletion = shallowRef<{key: string; hash: string; id: number; trigger: HTMLElement; returning?: boolean; committed?: boolean}>();
 function startBillEditor(action: string, values: Row, target: HTMLElement) {
   const row = detail.value;
-  if (!row || editor.value || billEditor.value || deletion.value || billFlagPending.value) return;
+  if (!row || editor.value || billEditor.value || deletion.value || billFlagPending.value || transferBenefitEditor.value) return;
   const managedParent = billOrigin.value?.parent, view = accountTransaction.value?.view;
   const lower = view === "hidden" || (view === "creditGroup" && activeAssetCreditGroup.value?.surface === "hidden")
     ? hiddenAssetsDialog.value : undefined;
@@ -2586,6 +2601,12 @@ function isSameBillReceipt(state: {billReceipt?: string; categoryReportReceipt?:
     : !!accountTransaction.value && state?.accountTransaction === accountTransaction.value.key);
 }
 function syncBillHistory(event: PopStateEvent) {
+  const benefit = transferBenefitEditor.value;
+  if (benefit && event.state?.billTransferBenefit !== benefit.key) {
+    const sameReceipt = benefit.path === location.hash && benefitScopeCurrent(benefit) && isSameBillReceipt(event.state);
+    finishTransferBenefitEditor(sameReceipt);
+    if (sameReceipt) return true;
+  }
   if (billDetail.value?.syncFieldHistory(event)) return true;
   const removing = billDeletion.value;
   if (removing && event.state?.billDelete !== removing.key) {
@@ -2608,7 +2629,7 @@ function syncBillHistory(event: PopStateEvent) {
   }
   const origin = billOrigin.value;
   if (origin && event.state?.billReceipt !== origin.key) {
-    const samePage = origin.path === location.hash;
+    const samePage = origin.path === location.hash && (!benefit || benefitScopeCurrent(benefit));
     finishTransactionDetail(samePage);
     if (samePage) return true;
   }
@@ -2616,14 +2637,16 @@ function syncBillHistory(event: PopStateEvent) {
 }
 const billReadOnly = computed(() => !!billOrigin.value?.readOnly || archiveTransactionReadOnly.value || !!detail.value?.postings?.some(([id]: [number]) =>
   preferences(detail.value!.book).archivedAccounts?.includes(id)));
-const canEditBill = computed(() => !!detail.value?.canEdit && !billReadOnly.value && !hidden.value);
+const canEditBill = computed(() => !!detail.value?.canEdit && !billReadOnly.value && !hidden.value && !isTransferBenefitIncome(detail.value));
 const billFieldEdits = computed(() => {
   const row = detail.value;
-  if (!row || !canEditBill.value || billFlagPending.value) return [];
+  if (!row || billFlagPending.value) return [];
+  const transferBenefit = transferBenefitBasis.value;
+  if (!canEditBill.value) return transferBenefit ? ["优惠"] : [];
   const move = row.kind === "transfer" || row.kind === "repayment";
   const fields = ["时间", "金额", "备注"];
   if (row.kind === "expense" || row.kind === "income") fields.push("类型", "账户");
-  if (row.kind === "expense") fields.push("优惠");
+  if (row.kind === "expense" || transferBenefit) fields.push("优惠");
   if (tagCatalog(row.book).enabled) fields.push("标签");
   if (locationPreferences.value.enabled) fields.push("位置");
   if (move) {
@@ -2635,11 +2658,20 @@ const billFieldEdits = computed(() => {
   if (!row.postings.length) fields.push("货币");
   return fields;
 });
-const billCopyDraft = computed(() => detail.value && !billReadOnly.value && !hidden.value ? draftFor(detail.value) : undefined);
+const billCopyDraft = computed(() => detail.value && !billReadOnly.value && !hidden.value && !isTransferBenefitIncome(detail.value)
+  ? draftFor(detail.value) : undefined);
 const billClaimed = computed(() => !!detail.value && (s.claims.some(c => c.event === detail.value?.id) || !!detail.value.claim || detail.value.isReimbursementReceipt === true));
 function billAction(action: string, target: HTMLElement) {
   const row = detail.value;
-  if (!row || billReadOnly.value || editor.value || deletion.value || billFlagPending.value) return;
+  if (!row || editor.value || deletion.value || billFlagPending.value || transferBenefitEditor.value || transferBenefitPending.value) return;
+  if (isTransferBenefitIncome(row)) {
+    if (action !== "correct" && action !== "deleteEntry") return;
+    billMessage.value = action === "correct" ? "此账单不支持修改" : "请返回原始账单处理删除";
+    clearTimeout(benefitMessageTimer);
+    benefitMessageTimer = setTimeout(() => { billMessage.value = ""; }, 3000);
+    return;
+  }
+  if (billReadOnly.value) return;
   billMessage.value = "";
   if (hidden.value && action !== "deleteEntry") { billMessage.value = "请先取消金额遮蔽再操作。"; return; }
   if (action === "correct") {
@@ -2651,6 +2683,7 @@ function billAction(action: string, target: HTMLElement) {
     billDeletion.value = {key, hash: location.hash, id:row.id, trigger:target};
     history.pushState({...history.state, billDelete: key}, "");
     deletingReceipt.value = row.kind === "receipt" || row.isReimbursementReceipt === true;
+    deletingTransferBenefit.value = row.kind === "transfer" ? row.transferBenefit?.mode : undefined;
     deletion.value = {book: row.book, id: row.id, version: row.version ?? 1, owner: profileId.value, key: randomUUID(), date: today()};
     deleteError.value = "";
     void nextTick(() => deleteDialog.value?.showModal());
@@ -2667,11 +2700,14 @@ function billAction(action: string, target: HTMLElement) {
 }
 function editBillField(field: string, target: HTMLElement) {
   const row = detail.value;
-  if (row && billFieldEdits.value.includes(field)) startBillEditor("correct", {...correctionSeed(row), billField: field}, target);
+  if (!row || !billFieldEdits.value.includes(field)) return;
+  if (field === "优惠" && row.kind === "transfer") startTransferBenefitEditor(row, target);
+  else startBillEditor("correct", {...correctionSeed(row), billField: field}, target);
 }
 async function setBillFlag(flag: "claim" | "excludeStats" | "excludeBudget") {
   const row = detail.value, owner = profileId.value, activeBook = book.value;
-  if (!row || !owner || billReadOnly.value || billFlagPending.value || billEditor.value || deletion.value) return;
+  if (!row || !owner || isTransferBenefitIncome(row) || billReadOnly.value || billFlagPending.value || billEditor.value || deletion.value ||
+      transferBenefitEditor.value || transferBenefitPending.value) return;
   billMessage.value = "";
   const epoch = billViewEpoch;
   const scope = () => epoch === billViewEpoch && owner === profileId.value && activeBook === book.value &&
@@ -2744,6 +2780,190 @@ function sameAccountTransactionOrigin(origin: AccountTransactionOrigin) {
   return !currentArchiveScope.value && !hiddenAssetsOpen.value && (loanPage.value?.panel === "detail"
     ? loanPage.value.accountId === origin.account : selectedAccount.value?.id === origin.account);
 }
+function isTransferBenefitIncome(row?: Row) {
+  return row?.kind === "income" && Number.isSafeInteger(row.benefitOf) && row.benefitOf > 0;
+}
+function ownsCurrentBenefitReceipt(row: Row) {
+  return !!user.value && !!profileId.value && row.book === book.value && s.books.some(b => b.id === row.book) &&
+    (row.owner == null || row.owner === profileId.value);
+}
+function readableBenefitAccount(row: Row, id: number) {
+  if (!ownsCurrentBenefitReceipt(row)) return;
+  const account = s.accounts.find(a => a.id === id && !a.placeholder && (a.assetBook == null || a.assetBook === row.book) &&
+    (a.owner == null || a.owner === profileId.value));
+  if (!account) return;
+  const prefs = preferences(row.book), origin = accountTransaction.value;
+  const explicit = origin && sameAccountTransactionOrigin(origin) && (origin.view === "creditGroup"
+    ? creditGroupMembers.value?.some(a => a.id === id) : origin.account === id);
+  if (prefs.archivedAccounts?.includes(id) && !(explicit && archiveTransactionReadOnly.value)) return;
+  if (account.visible === false && prefs.enabled && !prefs.hiddenBills && !explicit) return;
+  return account;
+}
+function visibleBenefitReceipt(id: number) {
+  const event = currentBookTransaction(id);
+  if (event && ownsCurrentBenefitReceipt(event) && event.postings?.length &&
+      event.postings.every(([account]: [number]) => readableBenefitAccount(event, account))) return event;
+}
+function linkedTransferBenefitFor(row: Row) {
+  const from = visibleBenefitReceipt(row.id);
+  if (!from || from.kind !== row.kind || !ownsCurrentBenefitReceipt(row)) return;
+  const isIncome = isTransferBenefitIncome(from);
+  const id = isIncome ? from.benefitOf : from.kind === "transfer" && from.transferBenefit?.mode === "credit" ? from.transferBenefit.incomeId : undefined;
+  if (!Number.isSafeInteger(id) || id <= 0) return;
+  const target = visibleBenefitReceipt(id);
+  if (!target) return;
+  const [original, income] = isIncome ? [target, from] : [from, target];
+  if (original.kind === "transfer" && isTransferBenefitIncome(income) && income.benefitOf === original.id &&
+      original.transferBenefit?.mode === "credit" && original.transferBenefit.incomeId === income.id) return target;
+}
+const benefitLink = computed(() => detail.value && linkedTransferBenefitFor(detail.value));
+const benefitDisplayAccount = computed(() => {
+  const row = detail.value;
+  if (row?.kind === "transfer" && row.transferBenefit && row.postings?.some(([id]: [number]) => id === row.transferBenefit.account))
+    return readableBenefitAccount(row, row.transferBenefit.account);
+});
+const transferBenefitBasis = computed(() => {
+  const row = detail.value;
+  if (row?.kind !== "transfer" || row.canSetTransferBenefit !== true || hidden.value || billReadOnly.value || !visibleBenefitReceipt(row.id)) return;
+  const missing = unassignedEndpoints(row);
+  const out = missing ? missing.out : row.postings?.[0], into = missing ? missing.in : row.postings?.[1];
+  const ids = [...new Set([out?.[0], into?.[0]])];
+  const choices: TransferBenefitChoice[] = [];
+  for (const id of ids) {
+    if (typeof id !== "number") continue;
+    const a = readableBenefitAccount(row, id);
+    if (a && canPostToAccount(row.book, a)) choices.push({id: a.id, name: a.name, currency: a.currency});
+  }
+  const principal = missing?.principal ?? row.gross ?? Math.abs(out?.[1] ?? 0);
+  if (!choices.length || !Number.isSafeInteger(principal) || principal <= 0) return;
+  const payer = choices.find(a => a.id === out?.[0] && a.currency === row.currency)?.id;
+  return {choices, payer, principal};
+});
+type TransferBenefitEditor = {
+  key: string; path: string; owner: number; book: number; id: number; version: number;
+  initial?: TransferBenefit; trigger: HTMLElement; returning?: boolean;
+};
+const transferBenefitEditor = shallowRef<TransferBenefitEditor>();
+const transferBenefitPending = ref(false);
+const transferBenefitMessage = ref("");
+function benefitScopeCurrent(session: TransferBenefitEditor) {
+  const row = detail.value;
+  return session.owner === profileId.value && session.book === book.value && !!row && ownsCurrentBenefitReceipt(row) &&
+    row.kind === "transfer" && row.id === session.id && session.path === location.hash;
+}
+function startTransferBenefitEditor(row: Row, trigger: HTMLElement) {
+  if (!transferBenefitBasis.value || transferBenefitEditor.value || transferBenefitPending.value ||
+      editor.value || deletion.value || billDetail.value?.fieldOpen) return;
+  const current = visibleBenefitReceipt(row.id);
+  if (current?.canSetTransferBenefit !== true) return;
+  const key = randomUUID();
+  transferBenefitMessage.value = "";
+  transferBenefitEditor.value = {key, path: location.hash, owner: profileId.value, book: row.book,
+    id: row.id, version: current.version ?? 1, initial: current.transferBenefit, trigger};
+  history.pushState({...history.state, billTransferBenefit: key}, "");
+}
+function finishTransferBenefitEditor(restore: boolean) {
+  const session = transferBenefitEditor.value;
+  if (!session) return;
+  transferBenefitEditor.value = undefined;
+  if (history.state?.billTransferBenefit === session.key) {
+    const {billTransferBenefit: _marker, ...state} = history.state;
+    history.replaceState(state, "");
+  }
+  if (restore) void nextTick(() => {
+    if (benefitScopeCurrent(session) && session.trigger.isConnected) session.trigger.focus({preventScroll: true});
+  });
+}
+function closeTransferBenefitEditor() {
+  const session = transferBenefitEditor.value;
+  if (!session || session.returning) return;
+  if (history.state?.billTransferBenefit === session.key) { session.returning = true; history.back(); }
+  else finishTransferBenefitEditor(benefitScopeCurrent(session));
+}
+watch(transferBenefitBasis, (basis) => { if (!basis && detail.value) closeTransferBenefitEditor(); });
+async function saveTransferBenefit(input: TransferBenefitInput, key: string) {
+  const session = transferBenefitEditor.value, basis = transferBenefitBasis.value;
+  if (!session || session.returning || transferBenefitPending.value || !benefitScopeCurrent(session) || !basis) return;
+  const inSheet = () => transferBenefitEditor.value?.key === session.key && !session.returning && benefitScopeCurrent(session);
+  const allowed = basis.choices.find(a => a.id === input.account);
+  const cents = Number(input.amount.replace(".", ""));
+  if (input.amount !== "0" && (!allowed || (input.mode === "instant" && (basis.payer !== allowed.id || cents > basis.principal)))) {
+    transferBenefitMessage.value = "受益账户或立减金额不再有效，请重新选择。";
+    return;
+  }
+  const current = visibleBenefitReceipt(session.id);
+  if (current?.canSetTransferBenefit !== true) { closeTransferBenefitEditor(); return; }
+  transferBenefitMessage.value = "";
+  transferBenefitPending.value = true;
+  try {
+    let failure = "", writeSucceeded = false;
+    if ((current.version ?? 1) === session.version) {
+      try {
+        await api("write", {action: "setTransferBenefit", data: {owner: session.owner, book: session.book,
+          id: session.id, version: session.version, mode: input.mode, amount: input.amount, account: input.account}, key});
+        writeSucceeded = true;
+      } catch (e) { failure = e instanceof Error ? e.message : "优惠保存失败"; }
+    } else failure = "账单版本已更新";
+    if (session.owner !== profileId.value || session.book !== book.value || !user.value) return;
+    try { await reload(false, session.owner); }
+    catch {
+      if (inSheet()) transferBenefitMessage.value = writeSucceeded ? "已发送保存请求，暂未读回，请重试确认。" : failure;
+      return;
+    }
+    if (!inSheet()) return;
+    const fresh = visibleBenefitReceipt(session.id);
+    if (fresh?.kind !== "transfer" || fresh.canSetTransferBenefit !== true) {
+      closeTransferBenefitEditor();
+      if (benefitScopeCurrent(session)) billMessage.value = "原始账单当前不可修改优惠。";
+      return;
+    }
+    const observed: TransferBenefit | undefined = fresh.transferBenefit;
+    if (writeSucceeded && (input.amount === "0" ? !observed : observed?.mode === input.mode &&
+        observed.amount === cents && observed.account === input.account && observed.currency === allowed?.currency &&
+        (input.mode === "instant" ? observed.incomeId === null : Number.isSafeInteger(observed.incomeId) && observed.incomeId! > 0))) {
+      closeTransferBenefitEditor();
+      return;
+    }
+    const version = fresh.version ?? 1;
+    if (version !== session.version) {
+      transferBenefitEditor.value = {...session, version, initial: observed};
+      transferBenefitMessage.value = `${failure ? `${failure}。` : "账单已更新。"}已读取当前优惠，请确认后再保存。`;
+    } else transferBenefitMessage.value = failure || "暂未读到更新后的优惠，请重试确认。";
+  } finally { transferBenefitPending.value = false; }
+}
+// A reciprocal link changes the receipt in place, not the history entry,
+// account scope, or return target of the surface that opened it.
+const benefitAnchor = shallowRef<{id: number; target: number}>();
+function showBenefitReceipt(row: Row) {
+  detail.value = row;
+  void nextTick(() => {
+    if (detail.value?.id === row.id && detail.value?.book === row.book && detailDialog.value?.open && !editor.value)
+      billDetail.value?.focusBack();
+  });
+}
+function switchTransferBenefitReceipt() {
+  const row = detail.value, link = benefitLink.value;
+  if (!row || !link || editor.value || deletion.value || billFlagPending.value || billDetail.value?.fieldOpen || transferBenefitEditor.value) return;
+  benefitAnchor.value = benefitAnchor.value?.id === link.id ? undefined : {id: row.id, target: link.id};
+  showBenefitReceipt(link);
+}
+watch(() => {
+  const origin = benefitAnchor.value;
+  if (!origin) return;
+  const account = accountTransaction.value;
+  const anchor = account ? (sameAccountTransactionOrigin(account) && accountTransactionEvent(account.id, account.account, account.view))
+    : visibleBenefitReceipt(origin.id);
+  const target = anchor ? linkedTransferBenefitFor(anchor) : undefined;
+  return {origin, anchor, target: target?.id === origin.target ? target : undefined};
+}, (fresh) => {
+  if (!fresh || !detail.value || fresh.origin !== benefitAnchor.value || (deleting.value && !fresh.target)) return;
+  if (!fresh.anchor || (!fresh.target && (billEditor.value || billDeletion.value || transferBenefitEditor.value || billDetail.value?.fieldOpen))) {
+    dismissUnavailableBill();
+    return;
+  }
+  if (fresh.target) detail.value = fresh.target;
+  else { benefitAnchor.value = undefined; showBenefitReceipt(fresh.anchor); }
+});
 function accountTransactionEvent(id: number, accountId: number, view: AccountTransactionOrigin["view"] = "asset") {
   if (view === "creditGroup") return creditGroupPostings.value.find(row => row.event.id === id && row.legs.some(leg => leg.account.id === accountId))?.event;
   const event = currentBookTransaction(id);
@@ -2798,7 +3018,7 @@ watch(() => {
   const origin = accountTransaction.value;
   return origin && sameAccountTransactionOrigin(origin) && accountTransactionEvent(origin.id, origin.account, origin.view);
 }, event => {
-  if (!accountTransaction.value) return;
+  if (!accountTransaction.value || benefitAnchor.value) return;
   // A refresh may remove the posting or update its permitted actions.
   if (event) detail.value = event;
   else {
@@ -2813,6 +3033,8 @@ watch(() => {
 });
 function finishTransactionDetail(restore = true) {
   billViewEpoch++;
+  benefitAnchor.value = undefined;
+  finishTransferBenefitEditor(false);
   const row = detail.value, originAtOpen = billOrigin.value;
   if (originAtOpen) {
     billOrigin.value = undefined;
@@ -2900,24 +3122,25 @@ function dismissUnavailableBill() {
   // Close stale content immediately. Child history entries must not restore it.
   detailDialog.value?.close();
   if ((billEditor.value && history.state?.billEditor === billEditor.value.key) ||
-      billDetail.value?.fieldOpen || (billDeletion.value && history.state?.billDelete === billDeletion.value.key)) history.go(-2);
+      billDetail.value?.fieldOpen || (billDeletion.value && history.state?.billDelete === billDeletion.value.key) ||
+      (transferBenefitEditor.value && history.state?.billTransferBenefit === transferBenefitEditor.value.key)) history.go(-2);
   else dismissTransactionDetail();
 }
 // Re-read the exact receipt from the fresh state after field editing/refund.
 watch(() => {
   const row = detail.value;
-  return row && !accountTransaction.value
+  return row && !accountTransaction.value && !benefitAnchor.value
     ? s.events.find(event => event.id === row.id && event.book === row.book &&
       (event.owner == null || event.owner === profileId.value)) : undefined;
 }, (fresh, previous) => {
   const row = detail.value;
-  if (!row || accountTransaction.value) return;
+  if (!row || accountTransaction.value || benefitAnchor.value) return;
   if (fresh && fresh.id === row.id && fresh.book === row.book) detail.value = fresh;
   else if (previous && row.id === previous.id && row.book === previous.book && !deleting.value) dismissUnavailableBill();
 });
 watch(detail, async (value, old) => {
   if (!value) { billMessage.value = ""; finishTransactionDetail(false); return; }
-  if (value.id !== old?.id) billMessage.value = "";
+  if (value.id !== old?.id) { clearTimeout(benefitMessageTimer); billMessage.value = ""; }
   if (billEditor.value) return;
   await nextTick();
   // showModal places this later dialog above any existing native account dialog.
@@ -3835,9 +4058,15 @@ window.addEventListener("keydown", (e) => {
       <BillDetail ref="billDetail" :key="detail.id" :event="detail" :note="accountTransactionNote"
         :read-only="billReadOnly" :masked="hidden" :claimed="billClaimed" :pending="billFlagPending"
         :field-edits="billFieldEdits" :message="billMessage" :linked="linkedLoanReceipt?.label"
+        :benefit-parent="benefitLink?.kind === 'transfer' ? benefitLink : undefined"
+        :benefit-income="benefitLink?.kind === 'income'" :benefit-account="benefitDisplayAccount"
         :can-copy="!!billCopyDraft" :can-view-claim="!billReadOnly && (detail.claim || s.claims.some(c => c.event === detail?.id))"
         @view-claim="dismissTransactionDetail(() => nav('claims'))"
-        @close="dismissTransactionDetail()" @action="billAction" @field="editBillField" @flag="setBillFlag" @linked="switchLoanReceipt" />
+        @close="dismissTransactionDetail()" @action="billAction" @field="editBillField" @flag="setBillFlag" @linked="switchLoanReceipt"
+        @benefit-link="switchTransferBenefitReceipt" />
+      <TransferBenefitSheet v-if="transferBenefitEditor && transferBenefitBasis" v-bind="transferBenefitBasis"
+        :initial="transferBenefitEditor.initial" :revision="transferBenefitEditor.version"
+        :pending="transferBenefitPending" :message="transferBenefitMessage" :save="saveTransferBenefit" @close="closeTransferBenefitEditor" />
     </dialog>
   </div>
   <dialog v-if="creditGroupMembers && creditGroup" ref="creditGroupDialog" class="credit-group-dialog"
@@ -3855,6 +4084,7 @@ window.addEventListener("keydown", (e) => {
     aria-labelledby="delete-title" @cancel.prevent="!deleting && endBillDeletion()" @close="deletion && endBillDeletion()">
     <h2 id="delete-title">确定删除这条数据？</h2>
     <p v-if="deletingReceipt">删除这条记录，该批次账单的报销状态会恢复为待报销。</p>
+    <p v-if="deletingTransferBenefit">{{ deletingTransferBenefit === 'credit' ? '删除原始账单会同时撤销转账优惠和关联收入。' : '删除原始账单会同时撤销立减优惠。' }}</p>
     <p v-if="deleteError" role="alert">{{ deleteError }}</p>
     <div><button autofocus :disabled="deleting" @click="endBillDeletion()">取消</button>
       <button :disabled="deleting" @click="confirmDeletion">确定删除</button></div>

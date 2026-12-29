@@ -9,6 +9,9 @@ import { assertOpeningView, openingFixture } from "./historical-opening.mjs";
 import { assertCategoryReport } from "./category-report.mjs";
 import { assertAnnualCategoryRanking } from "./category-report-ranking.mjs";
 import { assertReportMetricTiles } from "./report-metric-tiles.mjs";
+import { assertTransferBenefitDetail, assertTransferBenefitSheet, assertTransferBenefitAccount, assertTransferBenefitBoundaries,
+  assertTransferBenefitMask, income as benefitIncome, payable as benefitPayable,
+  prepaid as benefitPrepaid, principal as benefitPrincipal } from "./transfer-benefit-detail.mjs";
 const storage = new Map();
 globalThis.localStorage = {
   getItem: (k) => storage.get(k) ?? null,
@@ -1253,7 +1256,8 @@ async function clickBillControl(predicate) {
   await settle();
 }
 const copyBill = () => clickBillControl(el => el.type === "button" && el.parent?.props.class === "bill-more" && contents(el) === "复制账单");
-const ledgerButton = id => el => el.type === "button" && el.props["aria-keyshortcuts"] && el.parent?.props["data-event-id"] === id;
+// The generated income is still a real row but deliberately has no swipe shortcuts.
+const ledgerButton = id => el => el.type === "button" && String(el.props.class).split(" ").includes("row") && el.parent?.props["data-event-id"] === id;
 async function openPosting(posting, id) {
   posting.props.onClick({currentTarget: posting});
   await settle();
@@ -1754,6 +1758,97 @@ set("minimumDecimals", 5);
   await mod.exports.reload();
   await settle();
   console.log("Wide bill: real action/form events, isolated version readback, independent switches, conflict and reimbursement guard passed.");
+}
+{
+  const originalAccounts = state.accounts, originalEvents = state.events;
+  state.accounts = [...originalAccounts, benefitPayable, benefitPrepaid];
+  state.events = [...originalEvents, benefitPrincipal, benefitIncome];
+  await mod.exports.reload();
+  const search = find(el => el.props.type === "search");
+  search.props["onUpdate:modelValue"](benefitPayable.name);
+  await settle();
+  const invoke = async el => { await el.props.onClick({currentTarget: el}); await settle(); };
+  const benefitHarness = {
+    open: async id => { const trigger = find(ledgerButton(id)); await invoke(trigger); return trigger; },
+    bill: () => find(isTransaction), nodes: descendants, text: contents, invoke, writes,
+    close: () => click(transactionClose), top: () => topLayer.at(-1), settle,
+  };
+  await assertTransferBenefitDetail(benefitHarness);
+  await assertTransferBenefitSheet({...benefitHarness, replaceBenefit(fields) {
+    state.events = state.events.map(e => e.id === benefitPrincipal.id ? {...e, ...fields} : e);
+    state.events.push({...benefitIncome, income: fields.transferBenefit.amount,
+      postings: [[fields.transferBenefit.account, fields.transferBenefit.amount]]});
+  }, installWrite(confirm) {
+    detailWrite = async request => {
+      const data = await confirm(request);
+      if (typeof data.ok === "boolean") return data;
+      const prior = state.events.find(e => e.id === benefitPrincipal.id);
+      const cents = Math.round(Number(data.amount) * 100);
+      const {transferBenefit: _old, ...base} = prior;
+      const linked = cents > 0 && data.mode === "credit";
+      const next = {
+        ...base, version: data.version + 1,
+        postings: [[benefitPayable.id, -(prior.gross + prior.fee - (data.mode === "instant" ? cents : 0))], [benefitPrepaid.id, 900]],
+        ...(cents > 0 ? {transferBenefit: {mode: data.mode, amount: cents, account: data.account, currency: "CNY", incomeId: linked ? benefitIncome.id : null}} : {}),
+      };
+      state.events = state.events.filter(e => e.id !== benefitIncome.id).map(e => e.id === next.id ? next : e);
+      if (linked) state.events.push({...benefitIncome, income: cents, postings: [[data.account, cents]]});
+      return {ok: true, json: async () => ({id: next.id})};
+    };
+  }});
+  detailWrite = undefined;
+  const {books: originalBooks, settings: originalSettings} = state;
+  search.props["onUpdate:modelValue"](benefitPrepaid.name);
+  state.books = [...originalBooks, {id: 9, name: "另一本合成账本"}];
+  await assertTransferBenefitBoundaries({...benefitHarness, all: application.all, historyDepth: () => historyStack.length,
+    project: async (events, accounts = [benefitPayable, benefitPrepaid], prefs = {}) => {
+      state.events = [...originalEvents, ...events];
+      state.accounts = [...originalAccounts, ...accounts];
+      state.settings = {...originalSettings, multiBookEnabled: true, assetBooks: {8: prefs}};
+      await mod.exports.reload();
+      await settle();
+    },
+    switchBook: async id => { mod.exports.book.value = id; await settle(); assert.equal(mod.exports.book.value, id); },
+    useWrite: write => { detailWrite = write; },
+  });
+  detailWrite = undefined;
+  state.books = originalBooks;
+  state.settings = originalSettings;
+  search.props["onUpdate:modelValue"]("");
+  state.events = [...originalEvents, benefitPrincipal, benefitIncome];
+  state.accounts = [...originalAccounts, benefitPayable, benefitPrepaid];
+  await mod.exports.reload();
+  await settle();
+  const layout = [mod.exports.phone.value, mod.exports.tablet.value];
+  mod.exports.phone.value = true;
+  mod.exports.tablet.value = false;
+  await settle();
+  await click(el => el.type === "button" && el.parent?.props["aria-label"] === "主导航" && contents(el).endsWith("资产"));
+  await clickAssetTarget(find(el => el.props["aria-label"] === `${benefitPayable.name}详情`));
+  const accountBenefitHarness = {...benefitHarness,
+    open: async id => { const trigger = find(isPosting(id)); await openPosting(trigger, id); return trigger; },
+    reload: async income => {
+      state.events = [...originalEvents, {...benefitPrincipal, transferBenefit: {...benefitPrincipal.transferBenefit, amount: income.income}}, income];
+      await mod.exports.reload();
+      await settle();
+    },
+  };
+  await assertTransferBenefitAccount(accountBenefitHarness);
+  mod.exports.phone.value = false;
+  mod.exports.tablet.value = true;
+  await settle();
+  await click(el => el.props.class === "asset-eye" && el.props["aria-label"] === "遮蔽金额");
+  await assertTransferBenefitMask(accountBenefitHarness);
+  await click(el => el.props.class === "asset-eye" && el.props["aria-label"] === "显示金额");
+  history.back();
+  await settle();
+  [mod.exports.phone.value, mod.exports.tablet.value] = layout;
+  state.accounts = originalAccounts;
+  state.events = originalEvents;
+  await mod.exports.reload();
+  await settle();
+  console.log("Transfer benefit: real ledger and paying-account entry points, reciprocal receipts, calculator, duplicate guard, clearing and conflict readback passed.");
+  console.log("Transfer benefit scope: exact reciprocal IDs, legacy income, hidden/archived, amount mask, cross-currency, deletion warning and late book-switch response passed.");
 }
 const input = find((e) => e.props.type === "search");
 assert.deepEqual(tagChips(descendants(find(ledgerButton(124)))), ["#test"], "timeline consumes the saved tags");
@@ -2670,7 +2765,7 @@ await clickAssetTarget(archiveRow(archivedCard.name));
 assert.match(contents(archivedDetailSurface()), /样例归档饭卡.*账户余额 \(USD\).*-\$42\.80000/);
 const archivedMonths = () => archiveDetailNodes().filter(e => e.type === "details" && e.props.class === "account-period");
 assert.deepEqual(archivedMonths().map(e => e.props.open), [true,false]);
-assert.match(contents(archivedMonths()[0]), /2020年 02月.*2月1日 - 2月29日.*2 笔.*流出.*7\.00000.*流入.*7\.00000/);
+assert.match(contents(archivedMonths()[0]), /2020年 02月.*02月01日 - 02月29日.*2 笔.*流出:.*7\.00000.*流入.*7\.00000/);
 assert.match(contents(archivePosting(7016)), /02-04.*样例归档饭卡 → \[外部账户\].*归档前转出.*test.*余额 -\$42\.80000/);
 assert.match(contents(archivePosting(7018)), /\[外部账户\] → 样例归档饭卡.*归档前入账.*余额 -\$35\.80000/);
 archivedMonths()[1].props.onToggle({currentTarget:{open:true}});

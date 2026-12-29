@@ -166,7 +166,7 @@ export function preferences(book: number): Row {
   };
 }
 
-function accountInBook(book: number, account: Row) {
+export function accountInBook(book: number, account: Row) {
   return !account.placeholder && (account.assetBook == null || account.assetBook === book);
 }
 

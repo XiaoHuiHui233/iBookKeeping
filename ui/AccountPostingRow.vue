@@ -4,6 +4,8 @@ import type { CreditPostingTone } from "./creditGroupDetail";
 import PostingBadges from "./PostingBadges.vue";
 import TransactionTags from "./TransactionTags.vue";
 import type { Row } from "./store";
+import { benefitParentId, transferBenefit } from "./transferBenefitPosting";
+import { computed } from "vue";
 
 const props = defineProps<{
   event: Row;
@@ -24,6 +26,8 @@ const props = defineProps<{
   unverified?: boolean;
 }>();
 const emit = defineEmits<{ transaction: [id: number, trigger: HTMLButtonElement] }>();
+const transferIncome = computed(() => benefitParentId(props.event) !== undefined);
+const transferPrincipal = computed(() => transferBenefit(props.event) !== undefined);
 function open(event: MouseEvent) {
   if (!props.disabled) emit("transaction", props.event.id, event.currentTarget as HTMLButtonElement);
 }
@@ -37,10 +41,10 @@ function open(event: MouseEvent) {
         <span class="credit-posting-heading"><strong>{{ title }}</strong><small v-if="progress">{{ progress }}</small></span>
       </template>
       <template #default="{title}">
-        <small v-if="creditTone === 'benefit'" class="credit-posting-time">{{ [time, '还款'].filter(Boolean).join(' · ') }}</small>
+        <small v-if="transferIncome || creditTone === 'benefit'" class="credit-posting-time">{{ [time, transferIncome ? '转账' : '还款'].filter(Boolean).join(' · ') }}</small>
         <small v-else-if="time || event.note" class="credit-posting-time">{{ [time, event.note !== title && event.note].filter(Boolean).join(' · ') }}</small>
         <small v-if="route" class="credit-posting-route">{{ route }}</small>
-        <small v-if="discount" class="credit-posting-discount">优惠 {{ discount }}</small>
+        <small v-if="discount" :class="transferPrincipal ? 'account-posting-discount' : 'credit-posting-discount'">优惠 {{ discount }}</small>
         <small v-if="initialBalance">初始余额为 {{ initialBalance }}</small>
         <TransactionTags :event="event" :related-event="relatedEvent" />
       </template>
@@ -55,7 +59,11 @@ function open(event: MouseEvent) {
   <button v-else type="button" class="account-transaction" :class="mobile ? 'account-posting' : 'row'"
     :data-event-id="event.id" aria-haspopup="dialog" :disabled="disabled" @click="open">
     <LedgerCategory :event="event" :system-icon="systemIcon" v-slot="{ title }">
-      <template v-if="route">
+      <template v-if="transferIncome">
+        <small class="transfer-posting-context">{{ [time, '转账'].filter(Boolean).join(' · ') }}</small>
+        <small v-if="event.note && event.note !== title">{{ event.note }}</small>
+      </template>
+      <template v-else-if="route">
         <small v-if="time">{{ time }}</small>
         <small>{{ route }}</small>
         <small v-if="event.note && event.note !== title">{{ event.note }}</small>
@@ -96,8 +104,8 @@ function open(event: MouseEvent) {
 .account-posting-discount {
   display: inline-block;
   padding: 2px 6px;
-  border-radius: 99px;
-  background: var(--detail-control, var(--line));
+  border-radius: 4px;
+  background: light-dark(var(--detail-control, var(--line)), #2c2c2c);
   color: var(--detail-quiet, var(--muted));
 }
 .credit-posting {
