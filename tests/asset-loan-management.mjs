@@ -73,6 +73,7 @@ const { outputFiles } = await build({
     export {default as LoanManagement} from './ui/LoanManagement.vue';
     export {default as LedgerRow} from './ui/LedgerRow.vue';
     export {default as AssetSettings} from './ui/AssetSettings.vue';
+    export {default as AssetCreditGroupDetail} from './ui/AssetCreditGroupDetail.vue';
     export {default as AccountBadge} from './ui/AccountBadge.vue';
     export {default as App} from './ui/App.vue';
     export {phone, tablet} from './ui/appearance';
@@ -1463,9 +1464,9 @@ test('top-up history displays booked counterpart amounts without changing native
       assert.match(text(row(43)),/转账.*普通转出-HK\$10\.23余额 HK\$59\.04/);
       const periods = area.filter(e => e.tag === 'details');
       assert.deepEqual(periods.map(e => e.props.open),[true,false]);
-      assert.match(text(periods[0].children.find(e => e.tag === 'summary')), /流出 HK\$42\.30流入 HK\$91\.34/);
+      assert.match(text(periods[0].children.find(e => e.tag === 'summary')), /流出: HK\$42\.30流入: HK\$91\.34/);
       const days = flatten(periods[0]).filter(e => e.props.class === 'account-day-heading');
-      assert.match(text(days[1]), /06-02 星期一流出 HK\$32\.07$/);
+      assert.match(text(days[1]), /06-02 星期一流出: HK\$32\.07$/);
       assert.doesNotMatch(text(days[1]), /流入|¥/);
       if (view === 'wide') {
         const card = area.find(e => e.props.class === 'account-balance-card');
@@ -1666,4 +1667,197 @@ test('shared swipe keeps existing ledger row details, cancellation and edit disp
     flatten(row).find(n=>n.tag==='button' && text(n)==='编辑').props.onClick();
     assert.deepEqual(commands,['details','correct']);
   } finally { app.unmount(); }
+});
+
+test('native top-up credit is its own account posting, in ID-linked order with actual balances and totals', async () => {
+  const source = a(107,'银行','合成付款端');
+  const target = a(108,'钱包','合成充值端',{importedBadge:badge('公交卡')});
+  const sameMinute = {book:7,date:'2025-08-05',time:'08:12:10',currency:'CNY',tags:[],income:0,expense:0};
+  const principal = {...sameMinute,id:420,kind:'transfer',type:'transfer',operationLabel:'转账',
+    postings:[[108,49500],[107,-49500]],transferBenefit:{mode:'credit',amount:500,account:108,currency:'CNY',incomeId:410}};
+  const income = {...sameMinute,id:410,kind:'income',income:500,category:'转账优惠',benefitOf:420,
+    postings:[[108,500]],canEdit:false,canDelete:false,canRefund:false};
+  const independent = {...sameMinute,id:430,kind:'expense',expense:500,category:'其他',note:'同分钟独立支出',postings:[[108,-500]]};
+  const v = await mountHiddenAssets([source,target],{events:[income,independent,principal],assetSummary:{balances:{107:-49500,108:49500}}});
+  try {
+    v.click('合成充值端详情');
+    await v.settle();
+    assert.ok(v.find('h1','账户详情'));
+    const postings = v.all().filter(e => e.tag === 'button' && String(e.props.class).includes('account-transaction'));
+    assert.deepEqual(postings.map(e => e.props['data-event-id']),[430,410,420]);
+    assert.match(text(postings[1]),/^充值优惠.*08:12.* · 转账\+¥5\.00余额 ¥500\.00$/);
+    assert.match(text(postings[2]),/^充值.*08:12.*合成付款端 ➜ 合成充值端.*优惠 ¥5\.00\+¥495\.00余额 ¥495\.00$/);
+    assert.ok(flatten(postings[2]).some(el => el.tag === 'small' && text(el) === '合成付款端 ➜ 合成充值端'));
+    for (const [posting,tone] of [[postings[1],'income'],[postings[2],'principal']]) {
+      const symbol = flatten(posting).find(el => el.props['data-transfer-tone'] === tone);
+      assert.equal(flatten(symbol).find(el => el.tag === 'path').props.d, 'M3 14v-2a6 6 0 0 1 6-6h11l-3-3m3 3-3 3M21 10v2a6 6 0 0 1-6 6H4l3 3m-3-3 3-3');
+    }
+    const summary = v.all().find(e => e.props.class === 'account-period-heading');
+    assert.match(text(summary),/08月01日 - 08月31日流出: ¥5\.00流入: ¥500\.00/);
+    assert.match(text(v.all().find(e => e.props.class === 'account-day-heading')), /流出: ¥5\.00流入: ¥500\.00$/);
+    assert.match(text(postings[0]),/同分钟独立支出-¥5\.00余额 ¥495\.00$/);
+    assert.doesNotMatch(text(postings[0]),/优惠/);
+    assert.deepEqual(v.writes,[]);
+  } finally { v.app.unmount(); }
+});
+
+test('shared ledger row keeps the transfer principal separate from net debit and a genuine child has no swipe actions', async () => {
+  const root = node('root'), commands = [], state = reactive({active:false});
+  const source = a(107,'银行','合成付款端');
+  const target = a(108,'钱包','合成充值端',{importedBadge:badge('公交卡')});
+  const fields = {book:7,date:'2025-08-05',time:'08:12:10',currency:'CNY',tags:[],income:0,expense:0,note:'',canEdit:true,canDelete:true,canRefund:true};
+  const principal = {...fields,id:421,kind:'transfer',gross:50000,postings:[[108,50000],[107,-49500]],
+    transferBenefit:{mode:'instant',amount:500,account:107,currency:'CNY',incomeId:null}};
+  const credit = {...fields,id:423,kind:'transfer',postings:[[107,-49000],[108,49000]],
+    transferBenefit:{mode:'credit',amount:500,account:108,currency:'CNY',incomeId:422}};
+  const child = {...fields,id:422,kind:'income',category:'转账优惠',income:500,benefitOf:423,
+    postings:[[108,500]],canEdit:false,canDelete:false,canRefund:false};
+  const independent = {...fields,id:424,kind:'income',category:'转账优惠',income:500,postings:[[108,500]]};
+  const previous = [s.accounts,s.events,book.value];
+  const app = renderer.createApp({render:()=>h('main',[principal,child,independent].map(event=>h(LedgerRow,{event,key:event.id,
+    active:state.active, currencyMark:true,onReveal:open=>{state.active=open;},
+    onDetails:()=>commands.push(['details',event.id]),onAction:op=>commands.push([op,event.id])})))});
+  try {
+    [s.accounts,s.events,book.value] = [[source,target],[principal,child,credit,independent],7];
+    app.mount(root);
+    const row = id => flatten(root).find(n=>n.props['data-event-id']===id);
+    const front = id => flatten(row(id)).find(n=>n.tag==='button');
+    assert.match(text(front(421)),/^充值.*合成付款端 ➜ 合成充值端.*优惠 ¥5\.00.*-¥500\.00/);
+    assert.match(text(front(422)),/^充值优惠.*08:12 · 转账.*\+¥5\.00/);
+    assert.equal(flatten(row(422)).filter(n=>n.tag==='button').length,1);
+    assert.equal(front(422).props['aria-keyshortcuts'],undefined);
+    assert.equal(flatten(row(424)).some(n=>n.props['data-transfer-tone']),false);
+    front(422).props.onClick({currentTarget:front(422)});
+    assert.deepEqual(commands,[['details',422]]);
+    assert.equal(front(421).props['aria-keyshortcuts'],'ArrowLeft ArrowRight');
+    const parentRow = row(421);
+    const pointer = (type,x) => ({type,clientX:x,clientY:20,isPrimary:true,button:0,pointerId:4,currentTarget:parentRow});
+    parentRow.props.onPointerdown(pointer('pointerdown',150));
+    parentRow.props.onPointermove(pointer('pointermove',45));
+    parentRow.props.onPointerup(pointer('pointerup',45));
+    await nextTick();
+    assert.equal(front(421).props['aria-expanded'],true);
+    flatten(parentRow).find(n=>n.tag==='button' && text(n)==='编辑').props.onClick();
+    assert.deepEqual(commands,[['details',422],['correct',421]]);
+  } finally { app.unmount(); [s.accounts,s.events,book.value] = previous; }
+});
+
+test('payer-side credit stays in its native account across hidden, archive and ledger changes', async () => {
+  const source = a(107,'钱包','合成美元转出',{currency:'USD',visible:false});
+  const target = a(108,'钱包','合成人民币转入');
+  const other = a(109,'钱包','合成其他账本对端',{assetBook:8,importedBadge:badge('公交卡')});
+  const fields = {book:7,date:'2025-08-05',time:'08:12',currency:'USD',tags:[],income:0,expense:0};
+  const parent = {...fields,id:425,kind:'transfer',postings:[[107,-49500],[108,390000]],
+    transferBenefit:{mode:'credit',amount:500,account:107,currency:'USD',incomeId:426}};
+  const income = {...fields,id:426,kind:'income',category:'转账优惠',income:500,benefitOf:425,
+    postings:[[107,500]],note:'合成付款端入账',canEdit:false,canDelete:false,canRefund:false};
+  const sibling = {...parent,book:8,id:427,postings:[[107,-49500],[109,390000]],note:'跨账本合成转账'};
+  const v = await mountHiddenAssets([source,target,other],{events:[parent,income,sibling],assetSummary:{balances:{107:-49000,108:390000}}});
+  const row = id => v.all().find(e=>e.tag==='button' && e.props['data-event-id']===id);
+  const detail = () => v.all().find(e=>e.tag==='dialog' && e.props['aria-label']==='账单详情');
+  const click = async (label,area) => { v.click(label,area); await v.settle(); };
+  const back = async () => { history.back(); await v.settle(); };
+  try {
+    await v.open();
+    await click('合成美元转出详情',v.inside());
+    assert.match(text(row(426)),/^转账优惠.* · 转账.*\+\$5\.00余额 -\$490\.00$/);
+    assert.match(text(row(425)),/^转账.*合成美元转出 ➜ 合成人民币转入.*优惠 \$5\.00-\$495\.00余额 -\$495\.00$/);
+    assert.equal(row(427),undefined);
+    v.dialog().scrollTop = 73;
+    const trigger = row(426);
+    trigger.props.onClick({currentTarget:trigger});
+    await v.settle();
+    assert.match(text(detail()), /类型转账优惠.*金额\$5\.00.*账户合成美元转出.*原始账单.*金额\$495\.00/);
+    assert.doesNotMatch(text(detail()), /存为模板|是否报销|合成付款端入账/);
+    await back();
+    assert.equal(detail(),undefined);
+    assert.equal(v.dialog().scrollTop,73);
+    assert.ok(document.activeElement === trigger);
+    await back();
+    await back();
+    v.saved.hiddenBills = true;
+    await reload();
+    await v.settle();
+    await click('合成人民币转入详情');
+    assert.equal(row(426),undefined,'benefit is not posted to the other endpoint');
+    assert.match(text(row(425)),/优惠 \$5\.00\+¥3,?900\.00余额 ¥3,?900\.00$/);
+    await click('返回');
+    v.saved.archivedAccounts = [107];
+    await reload();
+    await v.settle();
+    v.eye().props.onClick({detail:0});
+    await v.settle();
+    await click('更多');
+    await click('已归档账户');
+    const archive = v.all().find(e=>e.props.class==='archived-accounts-page');
+    assert.ok(archive);
+    const archivedRow = flatten(archive).find(e=>e.tag==='button' && String(e.props.class).includes('asset-row-archive') && text(e).includes(source.name));
+    archivedRow.props.onClick({currentTarget:archivedRow});
+    await v.settle();
+    assert.match(text(row(426)),/^转账优惠.*••••余额 ••••$/);
+    assert.match(text(row(425)),/优惠 ••••••••余额 ••••$/);
+    assert.doesNotMatch(text(row(425))+text(row(426)),/\$|¥|495\.00|490\.00|其他账本/);
+    assert.equal(v.find('button','记一笔',flatten(archive)).props.disabled,true);
+    book.value = 8;
+    await v.settle();
+    assert.equal(row(426),undefined);
+    assert.equal(row(425),undefined);
+    assert.deepEqual(v.writes,[]);
+  } finally { v.app.unmount(); }
+});
+
+test('merged credit account retains native benefit amounts while its subtotals stay in the group currency', async () => {
+  const {AssetCreditGroupDetail} = bundle.exports;
+  const usd = a(107,'信贷','合成整卡',{currency:'USD'}), cny = a(108,'信贷','合成整卡');
+  const payer = a(109,'钱包','合成整卡付款端');
+  const base = {book:7,date:'2025-08-05',time:'08:12',currency:'USD',tags:[]};
+  const principal = {...base,id:429,kind:'transfer',postings:[[109,-350000],[107,49500]],
+    transferBenefit:{mode:'credit',account:107,currency:'USD',amount:500,incomeId:430}};
+  const benefit = {...base,id:430,kind:'income',benefitOf:429,category:'转账优惠',income:500,postings:[[107,500]]};
+  const historical = {...base,id:428,kind:'repayment',operationLabel:'还款',postings:[[109,-14000],[107,2000]]};
+  const postings = [benefit,principal,historical].map((event,i)=>({event,legs:[{account:usd,amount:event.postings.at(-1)[1],balance:[52000,51500,2000][i]}]}));
+  const state = reactive({masked:false}), root = node('root'), opened = [];
+  const previous = [s.accounts,book.value];
+  const fmt = (n,code) => (code === 'USD' ? '$' : '¥') + (Number(n)/100).toFixed(2);
+  const app=renderer.createApp({render:()=>h(AssetCreditGroupDetail,{members:[usd,cny],asOf:'2025-08-06',debt:'¥0.00',rows:postings,
+    projection:{flowsCny:{430:'3500',429:'350000',428:'14000'}},masked:state.masked,archived:false,loadFailed:false,
+    choices:{entry:[],repayment:[],archive:[],adjust:[]},accountName:id=>[usd,cny,payer].find(account=>account.id===id)?.name,
+    nativeMoney:fmt,cnyMoney:n=>fmt(n,'CNY'),onTransaction:id=>opened.push(id)})});
+  try {
+    [s.accounts,book.value] = [[usd,cny,payer],7];
+    app.mount(root);
+    const row = id=>flatten(root).find(el=>el.tag==='button' && el.props['data-event-id']===id);
+    assert.match(text(row(430)),/^转账优惠.*08:12 · 转账.*\+\$5\.00余额：\$520\.00/);
+    assert.match(text(row(429)),/^转账.*合成整卡付款端 ➜ 合成整卡.*优惠 \$5\.00\+\$495\.00余额：\$515\.00/);
+    assert.match(text(row(428)),/^还款.*\+¥140\.00/);
+    assert.match(text(root),/流入: ¥3675\.00/);
+    row(430).props.onClick({currentTarget:row(430)});
+    assert.deepEqual(opened,[430]);
+    state.masked=true;
+    await nextTick();
+    assert.match(text(row(429)),/优惠 ••••••••余额：••••/);
+    assert.doesNotMatch(text(row(430))+text(row(429)),/\$|¥/);
+  } finally { app.unmount(); [s.accounts,book.value] = previous; }
+});
+
+test('full instant discount keeps the zero payer leg, route and balance without inventing income', async () => {
+  const source = a(107,'银行','合成立减付款端');
+  const target = a(108,'钱包','合成立减充值端',{importedBadge:badge('公交卡')});
+  const transfer = {id:431,book:7,date:'2025-08-05',time:'08:12',currency:'CNY',kind:'transfer',gross:5000,tags:[],
+    postings:[[107,0],[108,5000]],transferBenefit:{mode:'instant',amount:5000,account:107,currency:'CNY',incomeId:null}};
+  const v = await mountHiddenAssets([source,target],{events:[transfer],assetSummary:{balances:{107:0,108:5000}}});
+  const rows = () => v.all().filter(e=>e.tag==='button' && String(e.props.class).includes('account-transaction'));
+  const click = async label => { v.click(label); await v.settle(); };
+  try {
+    await click('合成立减付款端详情');
+    assert.deepEqual(rows().map(e=>e.props['data-event-id']),[431]);
+    assert.match(text(rows()[0]),/^充值.*合成立减付款端 ➜ 合成立减充值端.*优惠 ¥50\.00¥0\.00余额 ¥0\.00$/);
+    const totals = v.all().find(e=>e.props.class==='account-period-totals');
+    assert.equal(text(totals),'流出 ¥0.00流入 ¥0.00');
+    await click('返回');
+    await click('合成立减充值端详情');
+    assert.deepEqual(rows().map(e=>e.props['data-event-id']),[431]);
+    assert.match(text(rows()[0]),/优惠 ¥50\.00\+¥50\.00余额 ¥50\.00$/);
+    assert.deepEqual(v.writes,[]);
+  } finally { v.app.unmount(); }
 });

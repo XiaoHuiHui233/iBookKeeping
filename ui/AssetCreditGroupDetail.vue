@@ -4,11 +4,13 @@ import CreditDetailNav from "./CreditDetailNav.vue";
 import { detailMoney } from "./creditDetailSummary";
 import RevolvingCreditCards from "./RevolvingCreditCards.vue";
 import RevolvingCreditActivity from "./RevolvingCreditActivity.vue";
-import { assetGroupQuotaAmounts } from "./assetPreferences";
+import { accountInBook, assetGroupQuotaAmounts } from "./assetPreferences";
 import { creditBalance, creditRoute, creditTime, creditTone, type CreditActivityRow, type CreditGroupPosting, type CreditGroupProjection } from "./creditGroupDetail";
 import { creditPostingBadge, creditRowDecorations, positive, type CreditMinor } from "./revolvingCredit";
 import { unassignedTransferRoute } from "./transferProjection";
-import { timePrefs, type Row } from "./store";
+import { transferBenefitTitle, transferLegs } from "./topUpAccount";
+import { benefitParentId, transferBenefit } from "./transferBenefitPosting";
+import { book, s, timePrefs, type Row } from "./store";
 
 type Action = "entry" | "repayment" | "archive" | "adjust";
 const props = defineProps<{
@@ -78,6 +80,8 @@ const summaryDebt = computed(() => {
   return detailMoney(props.projection.debt, 'CNY', true, '缺少汇率');
 });
 const decorations = computed(() => creditRowDecorations(props.projection, new Set(props.rows.map(row => row.event.id))));
+const shownEvents = computed(() => new Map(props.rows.filter(row => row.event.book === book.value).map(({event}) => [event.id, event])));
+const scopedAccounts = computed(() => new Map(s.accounts.filter(account => accountInBook(book.value, account)).map(account => [account.id, account])));
 function cny(cents: CreditMinor | bigint | undefined) {
   if (props.masked) return "••••";
   if (cents === undefined) return "—";
@@ -85,8 +89,12 @@ function cny(cents: CreditMinor | bigint | undefined) {
 }
 
 const activity = computed<CreditActivityRow[]>(() => props.rows.map(({event, legs}) => {
-  const name = props.accountName;
-  const debit = event.postings.find(([, n]: number[]) => n < 0);
+  const nativeBenefit = transferBenefit(event);
+  const parentId = benefitParentId(event);
+  const account = (id: number) => event.book === book.value ? scopedAccounts.value.get(id) : undefined;
+  const title = transferBenefitTitle(event, account, parentId === undefined ? undefined : shownEvents.value.get(parentId));
+  const name = nativeBenefit ? (id: number) => account(id)?.name : props.accountName;
+  const debit = (nativeBenefit && transferLegs(event)?.source) ?? event.postings.find(([, n]: number[]) => n < 0);
   const credit = event.postings.find(([, n]: number[]) => n > 0);
   const pair = ["transfer", "repayment"].includes(event.kind) && event.postings.length === 2 && debit && credit;
   const context = unassignedTransferRoute(event, name, props.archived ? "[外部账户]" : "") ??
@@ -101,15 +109,16 @@ const activity = computed<CreditActivityRow[]>(() => props.rows.map(({event, leg
     ? String(legs.reduce((sum, leg) => sum + BigInt(leg.amount), 0n)) : null;
   const flow = props.projection?.flowsCny?.[event.id] ?? exactNativeFlow;
   const balance = props.projection?.balancesCny?.[event.id];
-  const extra = creditPostingBadge(event, inbound, decorations.value, native);
+  const extra = creditPostingBadge(title ? {...event, operationLabel:title} : event, inbound && !title, decorations.value, native);
   const bonus = decorations.value.benefits.get(event.id)?.bonus;
   const bonusCny = bonus === undefined ? undefined : props.projection?.flowsCny?.[bonus];
-  // An internal exchange's net flow is zero (or a fee): show its original legs, not a fictional settlement.
+  // Native benefit rows and internal exchanges show the booked legs; only the
+  // group flow totals use the CNY projection.
   const legText = (leg: CreditGroupPosting["legs"][number]) =>
     `${legs.length > 1 ? leg.account.currency + " " : ""}${native(leg.amount, leg.account.currency, sign)}`;
-  const amount = props.masked ? "••••" : internal || flow === null || (flow === "0" && legs.some(leg => leg.account.currency !== "CNY"))
+  const amount = props.masked ? "••••" : title || internal || flow === null || (flow === "0" && legs.some(leg => leg.account.currency !== "CNY"))
     ? legs.map(legText).join(" / ") : (sign && BigInt(flow) > 0n ? "+" : "") + cny(flow);
-  const figures = balance != null ? creditBalance(BigInt(balance), cny) : legs.length === 1
+  const figures = balance != null && !title ? creditBalance(BigInt(balance), cny) : legs.length === 1
     ? creditBalance(legs[0].balance, n => native(n, legs[0].account.currency))
     : {balanceTitle:"", balance:props.masked ? "••••" : legs.map(leg => {
       const line = creditBalance(leg.balance, n => native(n, leg.account.currency));
@@ -118,7 +127,7 @@ const activity = computed<CreditActivityRow[]>(() => props.rows.map(({event, leg
   return {event, incoming, outgoing, flow, bonus,
     posting:{...extra, ...figures, amount, creditTone:creditTone(extra.event, outgoing), route:creditRoute(context),
       time:creditTime(event, timePrefs.value.billTime !== false),
-      discount:bonusCny == null ? extra.discount : cny(bonusCny),
+      discount:nativeBenefit ? native(nativeBenefit.amount, nativeBenefit.currency) : bonusCny == null ? extra.discount : cny(bonusCny),
       unverified:!props.masked && (balance == null || flow === null || (bonus !== undefined && bonusCny == null)),
     }};
 }));

@@ -6,11 +6,15 @@ import { tablet } from "./appearance";
 import LedgerCategory from "./LedgerCategory.vue";
 import PostingBadges from "./PostingBadges.vue";
 import TransactionTags from "./TransactionTags.vue";
-import { acct, billClock, ledgerFmt as fmt, locationPreferences, profileId, s, type Row } from "./store";
+import { acct, billClock, book, ledgerFmt as fmt, locationPreferences, profileId, s, type Row } from "./store";
 import { appBase } from "./appBase";
 import { computed } from "vue";
 import { displayAmount } from "./personalLedger";
+import { describe } from "./currencyCatalog";
 import { displayPostingAmount, unassignedTransferRoute } from "./transferProjection";
+import { accountInBook, billVisible } from "./assetPreferences";
+import { transferBenefitTitle, transferLegs } from "./topUpAccount";
+import { benefitParentId, transferBenefit } from "./transferBenefitPosting";
 import {usePersonalization} from "./personalization";
 import {useRowSwipe} from "./useRowSwipe";
 const {prefs}=usePersonalization(()=>profileId.value);
@@ -26,17 +30,50 @@ const emit = defineEmits<{
   details: [HTMLElement?];
   action: ["refund" | "correct" | "deleteEntry"];
 }>();
+const benefit = computed(() => transferBenefit(props.event));
+const parentId = computed(() => benefitParentId(props.event));
+const readOnlyBenefit = computed(() => parentId.value !== undefined);
+const mayResolveNames = computed(() => props.event.book === book.value && billVisible(props.event));
+const scopedAccount = (id: number) => mayResolveNames.value
+  ? s.accounts.find(account => account.id === id && accountInBook(book.value, account)) : undefined;
+const shownEvent = computed(() => {
+  const event = props.event;
+  const parent = !readOnlyBenefit.value || !mayResolveNames.value ? undefined
+    : s.events.find(candidate => candidate.id === parentId.value && candidate.book === event.book && billVisible(candidate));
+  const title = transferBenefitTitle(event, scopedAccount, parent);
+  return title ? {...event, operationLabel: title} : event;
+});
+const nativeContext = computed(() => {
+  if (!benefit.value || !mayResolveNames.value) return;
+  const legs = transferLegs(props.event);
+  if (!legs) return;
+  const source = scopedAccount(legs.source[0])?.name, target = scopedAccount(legs.target[0])?.name;
+  return source && target ? `${source} ➜ ${target}` : undefined;
+});
+const accountLabel = computed(() => benefit.value || readOnlyBenefit.value
+  ? (nativeContext.value ? undefined : scopedAccount(props.event.postings[0]?.[0])?.name)
+  : unassignedTransferRoute(props.event, acct) ?? (props.event.postings.length ? acct(props.event.postings[0][0]) : "无账户"));
+const benefitText = computed(() => {
+  const value = benefit.value;
+  return value && describe(value.currency).symbol + fmt(value.amount, value.currency);
+});
 const width = computed(() => props.event.isReimbursementReceipt || props.event.kind === "receipt" ? 60 : tablet.value ? 156 : 180);
 const swipe = useRowSwipe(() => width.value, (_, open) => emit("reveal", open));
 const drag = computed(() => swipe.drag.value?.offset);
-const offset = computed(() => drag.value ?? (props.active ? -width.value : 0));
+const offset = computed(() => readOnlyBenefit.value ? 0 : drag.value ?? (props.active ? -width.value : 0));
 function click(event?: MouseEvent) {
-  if (props.active) emit("reveal", false);
+  if (props.active && !readOnlyBenefit.value) emit("reveal", false);
   else emit("details", event?.currentTarget as HTMLElement | undefined);
+}
+function swipeKey(event: KeyboardEvent) {
+  if (readOnlyBenefit.value || (event.key !== "ArrowLeft" && event.key !== "ArrowRight")) return;
+  event.preventDefault();
+  emit("reveal", event.key === "ArrowLeft");
 }
 const amountText = computed(() => {
   const event = props.event;
-  const amount = displayPostingAmount(event);
+  const legs = benefit.value && transferLegs(event);
+  const amount = legs ? (event.gross == null ? legs.source[1] : -event.gross) : displayPostingAmount(event);
   const unsignedExpense = !prefs.value.showSigns && event.kind === "expense";
   const value = unsignedExpense ? Math.abs(amount) : amount;
   const sign = prefs.value.showSigns && amount > 0 && event.missingTransferSide !== "both" ? "+" : "";
@@ -67,8 +104,8 @@ const actions = [
   <div
     class="swipe-row"
     :data-event-id="event.id"
-    @pointerdown="swipe.down($event, event.id, active)"
-    @pointermove="swipe.move($event, event.id)"
+    @pointerdown="!readOnlyBenefit && swipe.down($event, event.id, active)"
+    @pointermove="!readOnlyBenefit && swipe.move($event, event.id)"
     @pointerup="swipe.end($event, event.id)"
     @pointercancel="swipe.end($event, event.id)"
     @lostpointercapture.self="swipe.end($event, event.id)"
@@ -78,24 +115,25 @@ const actions = [
     <button
       type="button"
       class="row"
-      :aria-expanded="active"
-      aria-keyshortcuts="ArrowLeft ArrowRight"
-      title="向左滑动或按左方向键显示操作"
+      :aria-expanded="readOnlyBenefit ? undefined : active"
+      :aria-keyshortcuts="readOnlyBenefit ? undefined : 'ArrowLeft ArrowRight'"
+      :title="readOnlyBenefit ? undefined : '向左滑动或按左方向键显示操作'"
       :class="{ dragging: drag !== undefined, revealed: offset < 0 }"
       :style="{ transform: 'translateX(' + offset + 'px)' }"
-      @keydown.left.prevent="emit('reveal', true)"
-      @keydown.right.prevent="emit('reveal', false)"
+      @keydown="swipeKey"
       @click="click"
     >
-      <LedgerCategory :event="event" :note-first="prefs.notesFirst && !!event.note?.trim()" v-slot="{title}">
+      <LedgerCategory :event="shownEvent" :note-first="shownEvent === event && prefs.notesFirst && !!event.note?.trim()" v-slot="{title}">
         <small>{{
-          [showDateAndCurrency && event.date, billClock(event.time), event.isReimbursementReceipt && eventCategoryLabel(event), prefs.notesFirst && event.note?.trim() ? title : event.note]
+          [showDateAndCurrency && event.date, billClock(event.time), readOnlyBenefit ? '转账' : nativeContext,
+            event.isReimbursementReceipt && eventCategoryLabel(event), shownEvent === event && prefs.notesFirst && event.note?.trim() ? title : event.note]
             .filter(Boolean)
             .join(" · ")
         }}</small>
         <small v-if="locationPreferences.enabled && locationPreferences.display && event.location">{{ event.location.label || "坐标位置" }}</small>
         <TransactionTags :event="event" />
         <PostingBadges :event="event" />
+        <small v-if="benefitText" class="ledger-transfer-discount">优惠 {{ benefitText }}</small>
       </LedgerCategory>
       <img v-if="s.settings.showBillImages === true && event.imageReceipt" class="bill-thumbnail"
         :src="`${appBase}api/v1/receipts/${event.id}/${event.imageReceipt}?owner=${profileId}&thumbnail=1`"
@@ -103,10 +141,10 @@ const actions = [
         @error="(e) => (e.target as HTMLImageElement).hidden = true" />
       <span class="amount">
         <span :data-flow="billFlow(event, devicePrefs.bills)">{{ amountText }}<template v-if="showDateAndCurrency || showCurrency"> {{ event.currency }}</template></span>
-        <small>{{ unassignedTransferRoute(event, acct) ?? (event.postings.length ? acct(event.postings[0][0]) : "无账户") }}</small>
+        <small v-if="accountLabel">{{ accountLabel }}</small>
       </span>
     </button>
-    <div class="swipe-actions" :class="{'receipt-actions':event.isReimbursementReceipt || event.kind==='receipt'}" :style="{width:width+'px'}" :inert="!active || drag !== undefined">
+    <div v-if="!readOnlyBenefit" class="swipe-actions" :class="{'receipt-actions':event.isReimbursementReceipt || event.kind==='receipt'}" :style="{width:width+'px'}" :inert="!active || drag !== undefined">
       <button
         v-for="a in (event.isReimbursementReceipt || event.kind === 'receipt' ? [actions[2]] : actions)"
         :key="a.key"
@@ -158,6 +196,7 @@ const actions = [
 .amount {
   flex-shrink: 0;
 }
+.ledger-transfer-discount { display: inline-block; padding: 2px 6px; border-radius: 99px; background: var(--cell); color: var(--muted); }
 .swipe-actions {
   position: absolute;
   inset: 0 0 0 auto;

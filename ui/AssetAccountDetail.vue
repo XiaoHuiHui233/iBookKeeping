@@ -11,13 +11,14 @@ import RevolvingCreditActivity from "./RevolvingCreditActivity.vue";
 import LoanAccountDetail from "./LoanAccountDetail.vue";
 import LoanPlanView from "./LoanPlanView.vue";
 import Icon from "./Icon.vue";
-import { accountCreditProfile, assetLoanView } from "./assetPreferences";
+import { accountCreditProfile, accountInBook, assetLoanView } from "./assetPreferences";
 import { creditPostingBadge, creditRowDecorations, type CreditMinor, type RevolvingCredit } from "./revolvingCredit";
 import { creditBalance, creditRoute, creditTime, creditTone, type CreditActivityRow } from "./creditGroupDetail";
 import { describe } from "./currencyCatalog";
 import { bounds } from "./ledgerRange";
 import { billClock, book, month, profileId, s, timePrefs, today, type Row } from "./store";
-import { isTopUpAccount, topUpPosting, transferLegs } from "./topUpAccount";
+import { isTopUpAccount, topUpPosting, transferBenefitTitle, transferLegs } from "./topUpAccount";
+import { benefitParentId, transferBenefit } from "./transferBenefitPosting";
 import { unassignedEndpoints, unassignedTransferRoute } from "./transferProjection";
 import { accountOpening } from "./historicalOpening";
 import type { LoanValuation } from "./loanPlan";
@@ -123,8 +124,8 @@ const nativeLayout = computed(() => props.archived || props.mobile || topUp.valu
 const writeDisabled = computed(() => props.archived || props.blocked);
 const entryDisabled = computed(() => writeDisabled.value || !props.canEnter);
 function money(amount: number, positiveSign = false, withSymbol = true, currency = props.account.currency) {
+  if (props.masked) return "••••";
   const text = props.display(amount, currency);
-  if (props.masked) return text;
   const sign = positiveSign && amount > 0 ? "+" : "";
   if (!withSymbol) return sign + text;
   const symbol = describe(currency).symbol;
@@ -147,18 +148,22 @@ const outgoing = (rows: Posting[]) => rows.reduce((sum, row) => sum - (row.event
 const flowIn = (rows: Posting[]) => props.display(incoming(rows), props.account.currency);
 const flowOut = (rows: Posting[]) => props.display(outgoing(rows), props.account.currency);
 const monthRange = (date: string) => bounds(date, "按月查看", timePrefs.value)
-  .map(d => `${Number(d.slice(5, 7))}月${Number(d.slice(8, 10))}日`).join(" - ");
+  .map(d => topUp.value ? `${d.slice(5, 7)}月${d.slice(8, 10)}日` : `${Number(d.slice(5, 7))}月${Number(d.slice(8, 10))}日`).join(" - ");
 function dayHeading(date: string) {
   const day = new Date(`${date}T00:00:00Z`).getUTCDay();
   return `${date.slice(5)} 星期${"日一二三四五六"[day]}`;
 }
 const monthExpanded = ref(new Map<string, boolean>());
+watch(planKey, () => monthExpanded.value.clear());
 const isOpen = (period: string, index: number) => monthExpanded.value.get(period) ?? index === 0;
 function saveToggle(period: string, index: number, event: Event) {
   const {open} = event.currentTarget as HTMLDetailsElement;
   if (open !== isOpen(period, index)) monthExpanded.value.set(period, open);
 }
-const currentAccounts = computed(() => new Map(s.accounts.filter(a => !a.placeholder).map(a => [a.id, a])));
+const currentAccounts = computed(() => new Map(s.accounts.filter(a => accountInBook(book.value, a)).map(a => [a.id, a])));
+// Account flows have already passed the ordinary/hidden/archive read policy.
+const shownEvents = computed(() => new Map(Object.values(props.flows).flat()
+  .filter(row => row.event.book === book.value).map(({event}) => [event.id, event])));
 const opening = computed(() => accountOpening(s.historicalAccountOpenings, book.value, props.account.id));
 const discounts = computed(() => new Map(opening.value?.discounts.map(row => [row.event, row.discount] as const)));
 const bonuses = computed(() => new Set(opening.value?.discounts.map(row => row.bonusEvent)));
@@ -175,20 +180,26 @@ function postingView({event, delta, balance}: Posting) {
   const create = event.id === opening.value?.event;
   const bonus = bonuses.value.has(event.id);
   const discount = discounts.value.get(event.id);
+  const nativeBenefit = transferBenefit(event);
+  const parentId = benefitParentId(event);
+  const nativeTitle = transferBenefitTitle(event, id => currentAccounts.value.get(id),
+    parentId === undefined ? undefined : shownEvents.value.get(parentId));
+  const withSymbol = mobile || !!nativeTitle;
   const label = create ? "账户创建" : bonus ? "充值优惠" :
     topUp.value && event.kind === "transfer" && (discount || (opening.value && partial?.in?.[0] === account.id))
-      ? "充值" : projection?.label;
+      ? "充值" : nativeTitle ?? projection?.label ?? (event.kind === "transfer" && isTopUpAccount(to) ? "充值" : undefined);
   const note = opening.value?.notes[event.id];
   return {
     event: label || note !== undefined ? {...event, operationLabel: label ?? event.operationLabel, note: note ?? event.note} : event,
     mobile, disabled: props.blocked,
     time: mobile ? [event.date.slice(5), clock].filter(Boolean).join(" ") : clock || (timePrefs.value.billTime ? "—" : ""),
     route: unassignedTransferRoute(event, accountName, props.archived || opening.value ? "[外部账户]" : "") ??
-      (from?.name && to?.name ? `${from.name} → ${to.name}` : undefined),
-    amount: money(projection?.delta ?? delta, showSigns && !create, mobile, projection?.currency),
-    balance: money(balance, false, mobile) + (mobile ? "" : ` ${account.currency}`),
-    systemIcon: create ? "账户创建" : bonus ? "优惠" : label === "充值" ? "转账" : undefined,
-    discount: discount === undefined ? undefined : money(discount),
+      (from?.name && to?.name ? `${from.name} ${nativeBenefit ? "➜" : "→"} ${to.name}` : undefined),
+    amount: money(nativeTitle ? delta : projection?.delta ?? delta, showSigns && !create, withSymbol,
+      nativeTitle ? undefined : projection?.currency),
+    balance: money(balance, false, withSymbol) + (withSymbol ? "" : ` ${account.currency}`),
+    systemIcon: create ? "账户创建" : bonus ? "优惠" : label === "充值" && !nativeBenefit ? "转账" : undefined,
+    discount: discount !== undefined ? money(discount) : nativeBenefit && money(nativeBenefit.amount, false, true, nativeBenefit.currency),
     originalAmount: discount !== undefined && event.kind === "expense" ? money(-delta + discount) : undefined,
     initialBalance: create ? money(delta) : undefined,
   };
@@ -215,7 +226,7 @@ const creditRows = computed<CreditActivityRow[]>(() => {
   const decorations = creditRowDecorations(creditView.value, new Set(rows.map(row => row.event.id)));
   return rows.map(row => {
     const view = postingView(row);
-    const extra = creditPostingBadge(view.event, row.delta > 0, decorations, (amount, code) => money(amount, false, true, code));
+    const extra = creditPostingBadge(view.event, row.delta > 0 && !transferBenefit(row.event), decorations, (amount, code) => money(amount, false, true, code));
     return {
       event:row.event, flow:row.delta, incoming:row.delta > 0, outgoing:row.delta < 0,
       bonus:decorations.benefits.get(row.event.id)?.bonus,
@@ -292,8 +303,8 @@ const creditRows = computed<CreditActivityRow[]>(() => {
           <small>{{ monthRange(rows[0].event.date) }}{{ archived ? ` · ${rows.length} 笔` : "" }}</small>
         </span>
         <span class="account-period-totals">
-          <span class="account-flow-out">流出 {{ money(outgoing(rows)) }}</span>
-          <span class="account-flow-in">流入 {{ money(incoming(rows)) }}</span>
+          <span class="account-flow-out">流出{{ topUp ? ":" : "" }} {{ money(outgoing(rows)) }}</span>
+          <span class="account-flow-in">流入{{ topUp ? ":" : "" }} {{ money(incoming(rows)) }}</span>
         </span>
         <Icon name="down" :size="15" />
       </summary>
@@ -301,8 +312,14 @@ const creditRows = computed<CreditActivityRow[]>(() => {
         <div class="account-day-heading">
           <h3>{{ dayHeading(date) }}</h3>
           <div class="account-day-totals">
-            <span v-if="!topUp || incoming(postings) || postings.some(row => row.event.id === opening?.event)">流入 {{ money(incoming(postings)) }}</span>
-            <span v-if="!topUp || outgoing(postings) || postings.some(row => row.event.id === opening?.event)">流出 {{ money(outgoing(postings)) }}</span>
+            <template v-if="topUp">
+              <span v-if="outgoing(postings) || postings.some(row => row.event.id === opening?.event)">流出: {{ money(outgoing(postings)) }}</span>
+              <span v-if="incoming(postings) || postings.some(row => row.event.id === opening?.event)">流入: {{ money(incoming(postings)) }}</span>
+            </template>
+            <template v-else>
+              <span>流入 {{ money(incoming(postings)) }}</span>
+              <span>流出 {{ money(outgoing(postings)) }}</span>
+            </template>
           </div>
         </div>
         <AccountPostingRow v-for="row in postings" :key="row.event.id" v-bind="postingView(row)" @transaction="viewTransaction" />

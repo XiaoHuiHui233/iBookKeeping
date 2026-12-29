@@ -5,7 +5,9 @@ import { eventCategoryLabel, categoryOperation } from "./categoryCatalog";
 import LedgerEventSymbol from "./LedgerEventSymbol.vue";
 import Icon from "./Icon.vue";
 import type { CreditPostingTone } from "./creditGroupDetail";
+import { benefitParentId, transferBenefit } from "./transferBenefitPosting";
 const props = defineProps<{ event: Row; noteFirst?:boolean; systemIcon?:string; creditTone?:CreditPostingTone }>();
+const nativeTransfer = computed(() => !!transferBenefit(props.event) || benefitParentId(props.event) !== undefined);
 const operation = computed(() => categoryOperation(props.event.kind));
 const path = computed(
   () => props.event.categoryPath ?? props.event.category ?? "",
@@ -23,7 +25,7 @@ const title = computed(() => {
 });
 </script>
 <template>
-  <span v-if="creditTone && creditTone !== 'expense'" class="credit-posting-symbol" :data-tone="creditTone" aria-hidden="true">
+  <span v-if="creditTone && creditTone !== 'expense' && !nativeTransfer" class="credit-posting-symbol" :data-tone="creditTone" aria-hidden="true">
     <Icon :name="creditTone === 'benefit' ? 'gift' : creditTone === 'income' ? 'income' : event.kind === 'adjust' ? 'coins' : 'transfer'" :size="21" />
   </span>
   <LedgerEventSymbol v-else :event="event" :system-icon="systemIcon" :credit-expense="creditTone === 'expense'" fallback />
