@@ -1,3 +1,29 @@
+export type BillModalParent = {
+  dialog: HTMLDialogElement;
+  suspend: () => void;
+  resume: (restore: boolean) => void;
+  focusFallback?: () => void;
+};
+
+const suspendedBillParents = new WeakSet<HTMLDialogElement>();
+export function billParentOpenOrSuspended(dialog?: HTMLDialogElement) {
+  return !!dialog && (dialog.open || suspendedBillParents.has(dialog));
+}
+// Native lists stay under the bill; only suspend them for a non-native editor.
+export function billModalParent(dialog: HTMLDialogElement, onAbandon?: () => void, focusFallback?: () => void): BillModalParent {
+  return {
+    dialog,
+    suspend() { suspendedBillParents.add(dialog); dialog.close(); },
+    resume(restore) {
+      suspendedBillParents.delete(dialog);
+      if (restore && dialog.isConnected) {
+        if (!dialog.open) dialog.showModal();
+      } else onAbandon?.();
+    },
+    focusFallback,
+  };
+}
+
 const pickerModals = new WeakSet<HTMLDialogElement>();
 let modalSelectorSupported = true;
 

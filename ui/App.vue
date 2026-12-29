@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { cycleFocus, isCurrencyReturn } from "./surfaces/dialog";
+import { billModalParent, cycleFocus, isCurrencyReturn } from "./surfaces/dialog";
 import CurrencyField from "./CurrencyField.vue";
 import SavingForm from "./SavingForm.vue";
 import { fmt as currencyAmount } from "./store";
@@ -11,7 +11,7 @@ import {
   bookAccounts, canPostToAccount, preferences, groups as assetGroups, billVisible, isPersonalLoan,
 } from "./assetPreferences";
 import { defineAsyncComponent } from "vue";
-const BillMap = defineAsyncComponent(() => import("./BillMap.vue"));
+const BillMap = defineAsyncComponent(() => import("./BillMap.vue").then(module => module.default));
 import LocationSettings from "./LocationSettings.vue";
 import AssetSettings from "./AssetSettings.vue";
 import AnchoredActionMenu from "./surfaces/AnchoredActionMenu.vue";
@@ -23,7 +23,7 @@ import "./template-settings.css";
 import TransactionTemplates from "./TransactionTemplates.vue";
 import ClaimSettings from "./ClaimSettings.vue";
 import RefundSettings from './RefundSettings.vue';
-import type { ChoiceDialogHandle } from "./surfaces/dialog";
+import type { BillModalParent, ChoiceDialogHandle } from "./surfaces/dialog";
 import ChoiceDialog from "./surfaces/ChoiceDialog.vue";
 import { language, languageNames, selectLanguage, settingsGroups, translate as t } from './settingsMenu';
 import Reimbursements from "./Reimbursements.vue";
@@ -71,14 +71,13 @@ import { prefs as devicePrefs } from "./deviceAppearance";
 import { billFlow, heatLevel } from "./appearanceOptions";
 import TimeSettings from "./TimeSettings.vue";
 import LedgerRow from "./LedgerRow.vue";
-import PostingBadges from "./PostingBadges.vue";
 import TransactionTags from "./TransactionTags.vue";
 import { catalog as tagCatalog } from "./tagCatalog";
 import { computed, provide, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vue";
 import {
   s,
   profileId,
-  timePrefs, billClock, locationPreferences,
+  timePrefs, locationPreferences,
   usesBookState, hasActiveBookState, multiBookEnabled, savingsEnabled,
   book,
   day,
@@ -102,8 +101,7 @@ import "./management-phone.css";
 import Editor from "./Editor.vue";
 import SettingsIdentity from "./SettingsIdentity.vue";
 import PersonalProfile from "./PersonalProfile.vue";
-import Attachments from "./Attachments.vue";
-import PhoneBillDetail from "./PhoneBillDetail.vue";
+import BillDetail from "./BillDetail.vue";
 import Reports from "./Reports.vue";
 import CategoryReport from "./CategoryReport.vue";
 import type { CategoryReportSelection, OpenCategoryRank } from "./categoryReport";
@@ -112,7 +110,7 @@ import SupplementalHistory from "./SupplementalHistory.vue";
 import PersonalizationPage from "./PersonalizationPage.vue";
 import {usePersonalization} from "./personalization";
 import {amountMatches, copyDraft, displayAmount} from "./personalLedger";
-import {displayPostingAmount, unassignedEndpoints, unassignedTransferDraft, unassignedTransferRoute} from "./transferProjection";
+import {displayPostingAmount, unassignedTransferDraft, unassignedTransferRoute} from "./transferProjection";
 const {prefs:personal}=usePersonalization(()=>profileId.value);
 const tabs = {
     books: "账本",
@@ -298,14 +296,6 @@ function syncCategoryReportHistory(event: PopStateEvent) {
   return sameRoute;
 }
 watch([route, book, profileId, user], () => finishCategoryReport(false), { flush: "sync" });
-const phoneBill = computed(() => phone.value);
-const unassignedDetail = computed(() => detail.value && unassignedEndpoints(detail.value));
-const detailSides = computed(() => {
-  const legs = unassignedDetail.value;
-  return legs ? (["out", "in"] as const).map(side => ({side, id: legs[side]?.[0],
-    label: side === "out" ? "转出账户" : "转入账户"})) : [];
-});
-
 const loanKind = ref<LoanKind>();
 const loanPage = computed(() => readLoanRoute(route.value));
 // Keep the asset home (including expanded groups) mounted under management.
@@ -478,7 +468,7 @@ function syncLocation(event?: Event) {
   // A same-route Back from a nested rule picker belongs to the picker, not its draft.
   if (event instanceof PopStateEvent && ["rule", "editRule"].includes(editor.value)
       && route.value === routeFromHash() && document.querySelector(".rule-editor dialog[open]")) return;
-  if (event instanceof PopStateEvent && syncPhoneBillHistory(event)) return;
+  if (event instanceof PopStateEvent && syncBillHistory(event)) return;
   if (event instanceof PopStateEvent && syncCategoryReportHistory(event)) return;
   if (event instanceof PopStateEvent && syncAccountTransactionHistory(event)) return;
   if (event instanceof PopStateEvent && syncCreditGroupHistory(event)) return;
@@ -536,16 +526,20 @@ const deletion = ref<{ book:number; id: number; version: number; owner: number; 
 const deletingReceipt = ref(false);
 const deleting = ref(false), deleteError = ref("");
 async function confirmDeletion() {
-  if (!deletion.value || deleting.value) return;
-  const { key, ...data } = deletion.value;
+  const request = deletion.value;
+  if (!request || deleting.value) return;
+  const { key, ...data } = request;
   deleting.value = true;
   deleteError.value = "";
   try {
     await write("deleteEntry", data, key);
-    if (billDeletion.value) endBillDeletion(true);
-    else closeDeletion(false);
+    if (deletion.value === request) {
+      if (billDeletion.value) endBillDeletion(true);
+      else closeDeletion(false);
+    } else if (profileId.value === data.owner && detail.value?.book === data.book && detail.value?.id === data.id &&
+        !s.events.some(e => e.book === data.book && e.id === data.id)) dismissUnavailableBill();
   } catch (e) {
-    deleteError.value = String(e);
+    if (deletion.value === request) deleteError.value = String(e);
   } finally {
     deleting.value = false;
   }
@@ -553,8 +547,8 @@ async function confirmDeletion() {
 function closeDeletion(restore = true) {
   const layer = billDeletion.value;
   billDeletion.value = undefined;
-  if (layer && history.state?.phoneBillDelete === layer.key) {
-    const {phoneBillDelete: _delete, ...state} = history.state;
+  if (layer && history.state?.billDelete === layer.key) {
+    const {billDelete: _delete, ...state} = history.state;
     history.replaceState(state, "");
   }
   deleteDialog.value?.close();
@@ -564,7 +558,7 @@ function closeDeletion(restore = true) {
 function endBillDeletion(committed = false) {
   const layer = billDeletion.value;
   if (layer?.returning) return;
-  if (layer && history.state?.phoneBillDelete === layer.key) {
+  if (layer && history.state?.billDelete === layer.key) {
     layer.returning = true;
     layer.committed = committed;
     history.back();
@@ -581,13 +575,6 @@ watch([book,profileId,user],()=>{
 function draftFor(row:Row){
   if (!user.value || !profileId.value || !visibleReceipt(row) || (row.owner != null && row.owner !== profileId.value)) return;
   return copyDraft(row,book.value,bookAccounts(book.value,true),personal.value);
-}
-function copyDetail(){
-  if (archiveTransactionReadOnly.value) return;
-  dismissTransactionDetail(row => {
-    const draft = draftFor(row);
-    if (draft) open("entry", draft);
-  });
 }
 function correctionSeed(row: Row) {
   const amount = row.gross ?? (row.kind === "income" ? row.income : -(row.postings[0]?.[1] ?? row.income - row.expense));
@@ -1225,7 +1212,7 @@ function closeEditor() {
   if (billEditor.value) {
     const session = billEditor.value;
     if (session.returning) return;
-    if (history.state?.phoneBillEditor === session.key) { session.returning = true; history.back(); }
+    if (history.state?.billEditor === session.key) { session.returning = true; history.back(); }
     else finishBillEditor(true);
     return;
   }
@@ -1263,7 +1250,7 @@ watch(hiddenAssetsDialog, (dialog, _, cleanup) => {
 });
 function syncHiddenAssetsHistory(event: PopStateEvent) {
   const sameAssetPage = route.value === "assets" && routeFromHash() === "assets";
-  if (sameAssetPage && phoneAssetHome.value && !phoneAssetDetail.value && hiddenScope.value &&
+  if (sameAssetPage && (phoneAssetHome.value || hiddenAssetsOpen.value) && !phoneAssetDetail.value && hiddenScope.value &&
       event.state?.assetHiddenList === hiddenScope.value) {
     showHiddenAssets();
     hiddenAssetsReturning = false;
@@ -1317,8 +1304,8 @@ function activateAssetEye(event: MouseEvent) {
   if (event.detail === 0) hidden.value = !hidden.value;
 }
 watch(assetEye, cancelAssetEyePress, { flush: "sync" });
-watch([route, phoneAssetHome, phoneAssetDetail, hiddenScope], () => {
-  if (hiddenAssetsOpen.value && (route.value !== "assets" || !phoneAssetHome.value || phoneAssetDetail.value || hiddenAssetsOwner !== hiddenScope.value)) {
+watch([route, phoneAssetDetail, hiddenScope], () => {
+  if (hiddenAssetsOpen.value && (route.value !== "assets" || phoneAssetDetail.value || hiddenAssetsOwner !== hiddenScope.value)) {
     if (history.state?.assetHiddenList === hiddenAssetsOwner && route.value === "assets") {
       const {assetHiddenList, hiddenAssetId: previousId, hiddenAssetEditor, ...state} = history.state;
       history.replaceState(state, "");
@@ -1745,7 +1732,7 @@ const creditGroupMembers = computed(() => {
   if (!group || route.value !== "assets" || group.scope !== hiddenScope.value) return;
   const surface = group.surface;
   if (surface === "archive" ? !currentArchiveScope.value || (archiveDetailId.value !== undefined && archiveDetailId.value !== archiveGroupMember.value)
-      : (surface !== "wide") !== phoneAssetHome.value || (surface === "hidden"
+      : (surface === "hidden"
         ? !hiddenAssetsOpen.value || hiddenAssetsOwner !== group.scope || hiddenAssetId.value !== undefined
         : hiddenAssetsOpen.value || !!assetPanel.value)) return;
   const rows = surface === "archive" ? archiveRows.value : surface === "hidden" ? hiddenCreditRows.value
@@ -2533,74 +2520,76 @@ window.addEventListener("resize", () => { if (menu.value) dismissMenu(); });
 const detailDialog = ref<HTMLDialogElement>();
 const billMessage = ref("");
 const billFlagPending = ref(false);
-const phoneDetail = ref<InstanceType<typeof PhoneBillDetail>>();
-type BillModalParent = {dialog: HTMLDialogElement; suspend: () => void; resume: (restore: boolean) => void};
-const billOrigin = shallowRef<{key: string; path: string; trigger?: HTMLElement; scroll: number; parent?: BillModalParent; returning?: boolean}>();
-function openBillDetail(row: Row, trigger?: HTMLElement, parent?: BillModalParent) {
-  if (detail.value || editor.value || deletion.value) return;
-  if (phone.value) {
-    const key = randomUUID();
-    billOrigin.value = {key, path: location.hash, trigger: trigger ?? (document.activeElement as HTMLElement | undefined), scroll: window.scrollY, parent};
-    history.pushState({...history.state, phoneBillReceipt: key}, "");
-  }
+let billViewEpoch = 0;
+const billDetail = ref<InstanceType<typeof BillDetail>>();
+const billOrigin = shallowRef<{key: string; path: string; trigger?: HTMLElement; scroll: number; parent?: BillModalParent; readOnly: boolean; after?: (row: Row) => void; returning?: boolean}>();
+function openBillDetail(row: Row, trigger?: HTMLElement, parent?: BillModalParent, readOnly = false) {
+  if (!user.value || !profileId.value || !s.books.some(b => b.id === row.book) ||
+      (row.owner != null && row.owner !== profileId.value) || detail.value || editor.value || deletion.value) return;
+  const key = randomUUID();
+  billOrigin.value = {key, path: location.hash, trigger: trigger ?? (document.activeElement as HTMLElement | undefined), scroll: window.scrollY, parent, readOnly};
+  history.pushState({...history.state, billReceipt: key}, "");
   detail.value = row;
 }
 const billEditor = shallowRef<{key: string; path: string; id: number; book: number; owner: number;
-  trigger: HTMLElement; scroll: number; parent?: HTMLDialogElement; parentScroll?: number; managedParent?: BillModalParent; returning?: boolean}>();
+  trigger: HTMLElement; scroll: number; parents: {dialog: HTMLDialogElement; scroll: number; scope?: BillModalParent}[]; returning?: boolean}>();
 const billDeletion = shallowRef<{key: string; hash: string; id: number; trigger: HTMLElement; returning?: boolean; committed?: boolean}>();
 function startBillEditor(action: string, values: Row, target: HTMLElement) {
   const row = detail.value;
   if (!row || editor.value || billEditor.value || deletion.value || billFlagPending.value) return;
-  const managedParent = billOrigin.value?.parent;
-  const parent = accountTransaction.value?.view === "hidden" ? hiddenAssetsDialog.value
-    : accountTransaction.value?.view === "creditGroup" ? creditGroupDialog.value : managedParent?.dialog;
+  const managedParent = billOrigin.value?.parent, view = accountTransaction.value?.view;
+  const lower = view === "hidden" || (view === "creditGroup" && activeAssetCreditGroup.value?.surface === "hidden")
+    ? hiddenAssetsDialog.value : undefined;
+  const upper = view === "creditGroup" ? creditGroupDialog.value : managedParent?.dialog;
+  // Open native parents make the editor (a Teleport outside them) inert.
+  const parents = [lower, upper].flatMap(dialog => dialog?.open
+    ? [{dialog, scroll: dialog.scrollTop, scope: managedParent?.dialog === dialog ? managedParent : undefined}] : []);
   const key = randomUUID();
   billEditor.value = {key, path: location.hash, id: row.id, book: row.book, owner: profileId.value, trigger: target,
-    scroll: phoneDetail.value?.scrollBody?.scrollTop ?? 0,
-    ...(parent?.open ? {parent, parentScroll: parent.scrollTop, managedParent} : {})};
-  history.pushState({...history.state, phoneBillEditor: key}, "");
+    scroll: billDetail.value?.scrollBody?.scrollTop ?? 0, parents};
+  history.pushState({...history.state, billEditor: key}, "");
   detailDialog.value?.close();
-  if (parent?.open) {
-    if (managedParent) managedParent.suspend();
-    else parent.close();
+  for (const {dialog, scope} of [...parents].reverse()) {
+    if (scope) scope.suspend();
+    else dialog.close();
   }
-  open(action, {...values, billDetail: true});
+  open(action, {...values, billDetail: action !== "entry"});
 }
-function finishBillEditor(restore: boolean) {
+function finishBillEditor(resumeParents: boolean, reopenReceipt = resumeParents) {
   const session = billEditor.value;
   if (!session) return;
   billEditor.value = undefined;
   editor.value = "";
   seed.value = {};
-  if (history.state?.phoneBillEditor === session.key) {
-    const {phoneBillEditor: _edit, ...state} = history.state;
+  if (history.state?.billEditor === session.key) {
+    const {billEditor: _edit, ...state} = history.state;
     history.replaceState(state, "");
   }
-  session.managedParent?.resume(restore);
-  if (!restore) return;
-  // Resume the native parent first; the receipt must be the top layer again.
-  if (session.parent?.isConnected) {
-    if (!session.parent.open && !session.managedParent) session.parent.showModal();
-    if (session.parent.open) session.parent.scrollTop = session.parentScroll ?? 0;
+  // Resume bottom-to-top before restoring the bill and focus.
+  for (const {dialog, scope, scroll} of session.parents) {
+    if (scope) scope.resume(resumeParents);
+    else if (resumeParents && dialog.isConnected && !dialog.open) dialog.showModal();
+    if (resumeParents && dialog.open) dialog.scrollTop = scroll;
   }
+  if (!reopenReceipt) return;
   void nextTick(() => {
     if (billEditor.value || session.owner !== profileId.value || detail.value?.id !== session.id || detail.value?.book !== session.book) return;
     if (detailDialog.value && !detailDialog.value.open) detailDialog.value.showModal();
-    if (phoneDetail.value?.scrollBody) phoneDetail.value.scrollBody.scrollTop = session.scroll;
+    if (billDetail.value?.scrollBody) billDetail.value.scrollBody.scrollTop = session.scroll;
     if (session.trigger.isConnected) session.trigger.focus({preventScroll: true});
   });
 }
-function isSamePhoneReceipt(state: {phoneBillReceipt?: string; categoryReportReceipt?: boolean; categoryReport?: string; accountTransaction?: string} | null) {
+function isSameBillReceipt(state: {billReceipt?: string; categoryReportReceipt?: boolean; categoryReport?: string; accountTransaction?: string} | null) {
   return !!detail.value && (billOrigin.value
-    ? state?.phoneBillReceipt === billOrigin.value.key : categoryReceipt.value
+    ? state?.billReceipt === billOrigin.value.key : categoryReceipt.value
     ? state?.categoryReportReceipt === true && state.categoryReport === categoryReceipt.value.token
     : !!accountTransaction.value && state?.accountTransaction === accountTransaction.value.key);
 }
-function syncPhoneBillHistory(event: PopStateEvent) {
-  if (phoneDetail.value?.syncFieldHistory(event)) return true;
+function syncBillHistory(event: PopStateEvent) {
+  if (billDetail.value?.syncFieldHistory(event)) return true;
   const removing = billDeletion.value;
-  if (removing && event.state?.phoneBillDelete !== removing.key) {
-    const sameReceipt = removing.hash === location.hash && isSamePhoneReceipt(event.state);
+  if (removing && event.state?.billDelete !== removing.key) {
+    const sameReceipt = removing.hash === location.hash && isSameBillReceipt(event.state);
     closeDeletion(sameReceipt && !removing.committed);
     if (sameReceipt) {
       if (removing.committed && detail.value?.id === removing.id) dismissTransactionDetail();
@@ -2608,25 +2597,29 @@ function syncPhoneBillHistory(event: PopStateEvent) {
     }
   }
   const session = billEditor.value;
-  if (session && event.state?.phoneBillEditor !== session.key) {
-    const sameReceipt = session.path === location.hash && isSamePhoneReceipt(event.state);
-    finishBillEditor(sameReceipt);
+  if (session && event.state?.billEditor !== session.key) {
+    const sameRoute = session.path === location.hash && session.owner === profileId.value;
+    const sameReceipt = sameRoute && isSameBillReceipt(event.state);
+    const accountOrigin = accountTransaction.value;
+    const sameParent = sameRoute && (accountOrigin ? isAccountTransactionParent(event, accountOrigin) :
+      !!billOrigin.value?.parent?.dialog.isConnected);
+    finishBillEditor(sameReceipt || sameParent, sameReceipt);
     if (sameReceipt) return true;
   }
   const origin = billOrigin.value;
-  if (origin && event.state?.phoneBillReceipt !== origin.key) {
+  if (origin && event.state?.billReceipt !== origin.key) {
     const samePage = origin.path === location.hash;
     finishTransactionDetail(samePage);
     if (samePage) return true;
   }
   return false;
 }
-const billReadOnly = computed(() => archiveTransactionReadOnly.value || !!detail.value?.postings?.some(([id]: [number]) =>
+const billReadOnly = computed(() => !!billOrigin.value?.readOnly || archiveTransactionReadOnly.value || !!detail.value?.postings?.some(([id]: [number]) =>
   preferences(detail.value!.book).archivedAccounts?.includes(id)));
-const canEditPhoneBill = computed(() => !!detail.value?.canEdit && !billReadOnly.value && !hidden.value);
+const canEditBill = computed(() => !!detail.value?.canEdit && !billReadOnly.value && !hidden.value);
 const billFieldEdits = computed(() => {
   const row = detail.value;
-  if (!row || !canEditPhoneBill.value || billFlagPending.value) return [];
+  if (!row || !canEditBill.value || billFlagPending.value) return [];
   const move = row.kind === "transfer" || row.kind === "repayment";
   const fields = ["时间", "金额", "备注"];
   if (row.kind === "expense" || row.kind === "income") fields.push("类型", "账户");
@@ -2642,20 +2635,21 @@ const billFieldEdits = computed(() => {
   if (!row.postings.length) fields.push("货币");
   return fields;
 });
+const billCopyDraft = computed(() => detail.value && !billReadOnly.value && !hidden.value ? draftFor(detail.value) : undefined);
 const billClaimed = computed(() => !!detail.value && (s.claims.some(c => c.event === detail.value?.id) || !!detail.value.claim || detail.value.isReimbursementReceipt === true));
-function phoneBillAction(action: string, target: HTMLElement) {
+function billAction(action: string, target: HTMLElement) {
   const row = detail.value;
   if (!row || billReadOnly.value || editor.value || deletion.value || billFlagPending.value) return;
   billMessage.value = "";
   if (hidden.value && action !== "deleteEntry") { billMessage.value = "请先取消金额遮蔽再操作。"; return; }
   if (action === "correct") {
-    if (canEditPhoneBill.value) startBillEditor(action, correctionSeed(row), target);
+    if (canEditBill.value) startBillEditor(action, correctionSeed(row), target);
     else billMessage.value = row.editBlockReason || "这笔账单不支持编辑。";
   } else if (action === "deleteEntry") {
     if (!row.canDelete) { billMessage.value = row.deleteBlockReason || "这笔账单不支持删除。"; return; }
     const key = randomUUID();
     billDeletion.value = {key, hash: location.hash, id:row.id, trigger:target};
-    history.pushState({...history.state, phoneBillDelete: key}, "");
+    history.pushState({...history.state, billDelete: key}, "");
     deletingReceipt.value = row.kind === "receipt" || row.isReimbursementReceipt === true;
     deletion.value = {book: row.book, id: row.id, version: row.version ?? 1, owner: profileId.value, key: randomUUID(), date: today()};
     deleteError.value = "";
@@ -2663,6 +2657,8 @@ function phoneBillAction(action: string, target: HTMLElement) {
   } else if (action === "refund") {
     if (row.canRefund) startBillEditor(action, refundSeed(row), target);
     else billMessage.value = "这笔账单没有可登记的退款，或退款功能已关闭。";
+  } else if (action === "copy") {
+    if (billCopyDraft.value) startBillEditor("entry", billCopyDraft.value, target);
   } else if (action === "saveTemplate") {
     if (!["expense", "income", "transfer"].includes(row.kind)) { billMessage.value = "此账单类型不能存为模板。"; return; }
     const {original: _row, id: _id, version: _version, ...values} = correctionSeed(row);
@@ -2677,7 +2673,8 @@ async function setBillFlag(flag: "claim" | "excludeStats" | "excludeBudget") {
   const row = detail.value, owner = profileId.value, activeBook = book.value;
   if (!row || !owner || billReadOnly.value || billFlagPending.value || billEditor.value || deletion.value) return;
   billMessage.value = "";
-  const scope = () => owner === profileId.value && activeBook === book.value &&
+  const epoch = billViewEpoch;
+  const scope = () => epoch === billViewEpoch && owner === profileId.value && activeBook === book.value &&
     detail.value?.id === row.id && detail.value?.book === row.book;
   if (flag === "claim") {
     if (billClaimed.value) { billMessage.value = "这笔账单已有报销记录，不能在此取消。"; return; }
@@ -2731,18 +2728,11 @@ const transactionUnavailable = "流水不存在或当前不可查看";
 function currentBookTransaction(id: number) {
   return user.value && book.value ? s.events.find(e => e.id === id && e.book === book.value) : undefined;
 }
-function openReimbursementTransaction(id: number) {
+function openReimbursementTransaction(id: number, trigger: HTMLElement) {
   const event = currentBookTransaction(id);
   if (!event) { error.value = transactionUnavailable; return; }
   if (error.value === transactionUnavailable) error.value = "";
-  openBillDetail(event);
-}
-function markDetailClaim() {
-  if (archiveTransactionReadOnly.value) return;
-  dismissTransactionDetail(row => {
-    if (row.kind === "expense" && s.settings.claims && !s.claims.some(c => c.event === row.id))
-      void act("claim", {event:row.id, owner:profileId.value});
-  });
+  openBillDetail(event, trigger);
 }
 function sameAccountTransactionOrigin(origin: AccountTransactionOrigin) {
   if (origin.scope !== hiddenScope.value || origin.path !== route.value) return false;
@@ -2750,7 +2740,7 @@ function sameAccountTransactionOrigin(origin: AccountTransactionOrigin) {
     !!creditGroupMembers.value?.some(a => a.id === origin.account);
   if (origin.view === "archive") return archiveAccount.value?.id === origin.account;
   if (origin.view === "hidden") return hiddenAccount.value?.id === origin.account &&
-    (!!hiddenAssetsDialog.value?.open || (!!billEditor.value?.parent && billEditor.value.parent === hiddenAssetsDialog.value));
+    (!!hiddenAssetsDialog.value?.open || !!billEditor.value?.parents.some(parent => parent.dialog === hiddenAssetsDialog.value));
   return !currentArchiveScope.value && !hiddenAssetsOpen.value && (loanPage.value?.panel === "detail"
     ? loanPage.value.accountId === origin.account : selectedAccount.value?.id === origin.account);
 }
@@ -2817,24 +2807,25 @@ watch(() => {
     origin.after = undefined;
     if (sameAccountTransactionOrigin(origin)) {
       accountTransactionError.value = transactionUnavailable;
-      // Hide stale content now; Back consumes only this detail's history entry.
-      detailDialog.value?.close();
-      dismissTransactionDetail();
+      dismissUnavailableBill();
     } else finishTransactionDetail(false);
   }
 });
 function finishTransactionDetail(restore = true) {
-  const phoneOrigin = billOrigin.value;
-  if (phoneOrigin) {
+  billViewEpoch++;
+  const row = detail.value, originAtOpen = billOrigin.value;
+  if (originAtOpen) {
     billOrigin.value = undefined;
-    if (history.state?.phoneBillReceipt === phoneOrigin.key) {
-      const {phoneBillReceipt: _receipt, ...state} = history.state;
+    if (history.state?.billReceipt === originAtOpen.key) {
+      const {billReceipt: _receipt, ...state} = history.state;
       history.replaceState(state, "");
     }
     if (restore) void nextTick(() => {
-      if (detail.value || editor.value || phoneOrigin.path !== location.hash) return;
-      window.scrollTo(0, phoneOrigin.scroll);
-      if (phoneOrigin.trigger?.isConnected) phoneOrigin.trigger.focus({preventScroll: true});
+      if (detail.value || editor.value || originAtOpen.path !== location.hash) return;
+      window.scrollTo(0, originAtOpen.scroll);
+      if (originAtOpen.trigger?.isConnected) originAtOpen.trigger.focus({preventScroll: true});
+      else if (originAtOpen.parent?.dialog.open) originAtOpen.parent.focusFallback?.();
+      if (row) originAtOpen.after?.(row);
     });
   }
   if (billEditor.value) finishBillEditor(restore);
@@ -2874,9 +2865,9 @@ function dismissTransactionDetail(after?: (row: Row) => void) {
   }
   const origin = accountTransaction.value;
   if (!origin) {
-    const phoneOrigin = billOrigin.value;
-    if (!after && phoneOrigin && history.state?.phoneBillReceipt === phoneOrigin.key) {
-      if (!phoneOrigin.returning) { phoneOrigin.returning = true; history.back(); }
+    const originAtOpen = billOrigin.value;
+    if (originAtOpen && history.state?.billReceipt === originAtOpen.key) {
+      if (!originAtOpen.returning) { originAtOpen.after = after; originAtOpen.returning = true; history.back(); }
       return;
     }
     const row = detail.value;
@@ -2891,30 +2882,38 @@ function dismissTransactionDetail(after?: (row: Row) => void) {
     history.back();
   } else finishTransactionDetail();
 }
-function syncAccountTransactionHistory(event: PopStateEvent) {
-  const origin = accountTransaction.value;
-  if (!origin || event.state?.accountTransaction === origin.key) return false;
-  const sameLayer = origin.path === routeFromHash() && sameAccountTransactionOrigin(origin) && (origin.view === "creditGroup"
+function isAccountTransactionParent(event: PopStateEvent, origin: AccountTransactionOrigin) {
+  return origin.path === routeFromHash() && sameAccountTransactionOrigin(origin) && (origin.view === "creditGroup"
     ? event.state?.assetCreditGroup === origin.groupToken : origin.view === "hidden"
     ? event.state?.assetHiddenList === origin.scope && event.state?.hiddenAssetId === origin.account
     : origin.view === "archive" ? event.state?.assetHomeOverlay?.account === origin.account
     : !event.state?.assetHiddenList && !event.state?.assetHomeOverlay);
+}
+function syncAccountTransactionHistory(event: PopStateEvent) {
+  const origin = accountTransaction.value;
+  if (!origin || event.state?.accountTransaction === origin.key) return false;
+  const sameLayer = isAccountTransactionParent(event, origin);
   finishTransactionDetail(sameLayer);
   return sameLayer;
 }
-function detailAmount(n: number, code?: string) {
-  return accountTransaction.value ? display(n, code) : fmt(n, code);
+function dismissUnavailableBill() {
+  // Close stale content immediately. Child history entries must not restore it.
+  detailDialog.value?.close();
+  if ((billEditor.value && history.state?.billEditor === billEditor.value.key) ||
+      billDetail.value?.fieldOpen || (billDeletion.value && history.state?.billDelete === billDeletion.value.key)) history.go(-2);
+  else dismissTransactionDetail();
 }
 // Re-read the exact receipt from the fresh state after field editing/refund.
 watch(() => {
   const row = detail.value;
-  return phoneBill.value && row && !accountTransaction.value
-    ? s.events.find(event => event.id === row.id && event.book === row.book) : undefined;
+  return row && !accountTransaction.value
+    ? s.events.find(event => event.id === row.id && event.book === row.book &&
+      (event.owner == null || event.owner === profileId.value)) : undefined;
 }, (fresh, previous) => {
   const row = detail.value;
-  if (!row || !phoneBill.value || accountTransaction.value) return;
+  if (!row || accountTransaction.value) return;
   if (fresh && fresh.id === row.id && fresh.book === row.book) detail.value = fresh;
-  else if (previous && row.id === previous.id && row.book === previous.book && !deleting.value) dismissTransactionDetail();
+  else if (previous && row.id === previous.id && row.book === previous.book && !deleting.value) dismissUnavailableBill();
 });
 watch(detail, async (value, old) => {
   if (!value) { billMessage.value = ""; finishTransactionDetail(false); return; }
@@ -3057,22 +3056,15 @@ window.addEventListener("keydown", (e) => {
     <dialog ref="archiveModal" class="archive-dialog" v-if="archivePlan">
       <button v-if="archiveAction==='more'" @click="archiveModal?.close(); nav(route+'/edit')">编辑</button>
       <p v-else-if="archiveAction==='guidance'">此计划已归档，无法补记存钱。</p>
-      <template v-else-if="archiveAction==='transaction' && archiveEvent">
-        <h2>关联流水 #{{ archiveEvent.id }}</h2><p>{{ chineseDate(archiveEvent.date) }} {{ archiveEvent.time }}</p>
-        <p>{{ archiveEvent.operationLabel || names[archiveEvent.kind] }}</p>
-        <p v-for="[accountId,delta] in archiveEvent.postings" :key="accountId">{{ acct(accountId) }}　{{ currencyAmount(delta,archiveEvent.currency) }} {{ archiveEvent.currency }}</p>
-        <p v-if="archiveEvent.note">{{ archiveEvent.note }}</p>
-        <TransactionTags :event="archiveEvent" />
-      </template>
       <template v-else-if="archiveSelected"><h2>{{ archiveSelected.check?'已打卡':'未打卡' }}</h2>
         <p>{{ chineseDate(archiveSelected.date) }}</p>
         <p>{{ archiveSelected.check ? archiveMoney(archivePlan,archiveSelected.check.amount) : '尚未存入金额' }}</p>
-        <button v-if="archiveEvent" @click="archiveAction='transaction'">查看关联流水</button>
+        <button v-if="archiveEvent" aria-haspopup="dialog" @click="openBillDetail(archiveEvent, $event.currentTarget as HTMLElement, undefined, true)">查看账单</button>
       </template>
       <button @click="archiveModal?.close()">取消</button>
     </dialog>
   </div>
-  <BillMap v-else-if="route === 'billMap'" :key="profileId+'/'+book" :rows="mapEvents" @back="back" />
+  <BillMap v-else-if="route === 'billMap'" :key="profileId+'/'+book" :rows="mapEvents" :masked="hidden" @back="back" @transaction="openBillDetail" />
   <PersonalizationPage v-else-if="route === 'personalization' || route === 'personalization/tab-order'" :key="profileId"
     :owner="profileId" :sorting="route === 'personalization/tab-order'" @sort="nav('personalization/tab-order')" @back="back" />
   <TimeSettings v-else-if="route === 'timeSettings'" :key="profileId" :owner="profileId" @back="back" />
@@ -3213,12 +3205,13 @@ window.addEventListener("keydown", (e) => {
       <dialog v-if="home" ref="receiptDialog" class="day-receipt" aria-label="记账小票">
         <header><h2>记账小票</h2><button @click="receiptDialog?.close()">关闭</button></header>
         <p>{{ s.books.find(b=>b.id===book)?.name }} · {{ day }} · {{ currency }}</p>
-        <div v-for="event in list" :key="event.id" class="row">
+        <button v-for="event in list" :key="event.id" type="button" class="row day-receipt-row" aria-haspopup="dialog"
+          @click="openBillDetail(event, $event.currentTarget as HTMLElement, receiptDialog && billModalParent(receiptDialog))">
           <LedgerEventSymbol v-if="categoryOperation(event.kind)" :event="event" category-only />
           <span class="grow">{{ event.operationLabel || names[event.kind] }}<small>{{ eventCategoryLabel(event) }}</small><TransactionTags :event="event" /></span>
           <span v-for="[id,delta] in event.postings" :key="id">{{ unassignedTransferRoute(event, acct) ?? acct(id) }}<small class="bookkeeping-number" :data-flow="billFlow(event,devicePrefs.bills)">{{ fmt(delta,s.accounts.find(a=>a.id===id)?.currency) }} {{ s.accounts.find(a=>a.id===id)?.currency }}</small></span>
           <span v-if="event.missingTransferSide === 'both'">{{ unassignedTransferRoute(event, acct) }}<small class="bookkeeping-number">{{ fmt(displayPostingAmount(event), event.currency) }} {{ event.currency }}</small></span>
-        </div>
+        </button>
         <button v-if="after" @click="fetchMonth(true)">加载更多流水</button>
         <p v-if="!list.length">暂无数据</p>
         <p>支出 {{ fmt(summaryData.days?.[day]?.expense) }} · 收入 {{ fmt(summaryData.days?.[day]?.income) }}</p>
@@ -3647,7 +3640,7 @@ window.addEventListener("keydown", (e) => {
             </div>
           </template>
         </dialog>
-        <dialog v-if="phoneAssetHome" ref="hiddenAssetsDialog" class="hidden-assets-dialog"
+        <dialog v-if="phoneAssetHome || hiddenAssetsOpen" ref="hiddenAssetsDialog" class="hidden-assets-dialog"
           :class="{'hidden-assets-scrolled':hiddenAssetsScrolled, 'hidden-detail-open':hiddenAssetId !== undefined}" aria-labelledby="hidden-assets-title"
           @scroll.passive="hiddenAssetsScrolled = ($event.currentTarget as HTMLElement).scrollTop > 0"
           @pointerdown.capture="beginHiddenAssetsPointer" @pointercancel.capture="cancelHiddenAssetsPointer"
@@ -3770,7 +3763,7 @@ window.addEventListener("keydown", (e) => {
       />
       <RuleBills v-else-if="ruleBillsPage" :key="route" :rule="billsRule" @details="openBillDetail" @action="rowAction" />
       <Mortgages v-else-if="route === 'mortgages'" />
-      <Reports v-else-if="route === 'reports'" :open-category="beginCategoryReport" :open-receipt="phoneBill ? openBillDetail : undefined" />
+      <Reports v-else-if="route === 'reports'" :open-category="beginCategoryReport" :open-receipt="openBillDetail" />
       <template v-else-if="route === 'rules' || route === 'settings'"
         >
         <div class="ipad-split">
@@ -3836,73 +3829,15 @@ window.addEventListener("keydown", (e) => {
   <div v-if="detail">
     <dialog
       ref="detailDialog"
-      class="sheet detail-sheet" :class="{ 'phone-bill': phoneBill }"
-      :aria-label="phoneBill ? '账单详情' : '流水详情'"
+      class="bill-detail-dialog" aria-label="账单详情"
       @keydown="$event.key === 'Escape' ? $event.stopPropagation() : cycleFocus($event, detailDialog)" @cancel.prevent="dismissTransactionDetail()"
     >
-      <PhoneBillDetail v-if="phoneBill" ref="phoneDetail" :key="detail.id" :event="detail" :note="accountTransactionNote"
+      <BillDetail ref="billDetail" :key="detail.id" :event="detail" :note="accountTransactionNote"
         :read-only="billReadOnly" :masked="hidden" :claimed="billClaimed" :pending="billFlagPending"
         :field-edits="billFieldEdits" :message="billMessage" :linked="linkedLoanReceipt?.label"
-        @close="dismissTransactionDetail()" @action="phoneBillAction" @field="editBillField" @flag="setBillFlag" @linked="switchLoanReceipt" />
-      <template v-else>
-      <header>
-        <h2>流水详情 #{{ detail.id }}</h2>
-        <button type="button" autofocus @click="dismissTransactionDetail()">关闭</button>
-      </header>
-      <p>
-        <LedgerEventSymbol :event="detail" />
-        {{ detail.date }} {{ billClock(detail.time) }} {{ billClock(detail.time) ? detail.timezone : "" }} ·
-        {{ detail.operationLabel ? detail.operationLabel : [names[detail.kind], eventCategoryLabel(detail)].filter(Boolean).join(" · ") }}
-      </p>
-      <dl v-if="unassignedDetail" class="legacy-transfer-accounts">
-        <div v-for="leg in detailSides" :key="leg.side"><dt>{{ leg.label }}</dt><dd :data-transfer-account="leg.side">{{ leg.id == null ? '' : acct(leg.id) }}</dd></div>
-      </dl>
-      <PostingBadges :event="detail" />
-      <p v-if="detail.executedAt">
-        服务器实际执行 {{ new Date(detail.executedAt).toLocaleString() }}
-      </p>
-      <p v-if="detail.confirmedRate && !(accountTransaction && hidden)">本笔确认汇率 · 1 {{detail.currency}} = {{detail.confirmedRate}} {{detail.rateTarget}}</p>
-      <p v-if="unassignedDetail?.missing === 'both'">转账金额 <span class="bookkeeping-number">{{ fmt(unassignedDetail.principal, detail.currency) }}</span> {{ detail.currency }}</p>
-      <p v-for="[id, n] in detail.postings">
-        <template v-if="!unassignedDetail">{{ acct(id) }}　</template><span class="bookkeeping-number" :data-flow="billFlow(detail,devicePrefs.bills)">{{ detailAmount(n,s.accounts.find(a=>a.id===id)?.currency) }}</span>
-        {{ s.accounts.find((a) => a.id === id)?.currency }}
-      </p>
-      <p v-if="accountTransactionNote">{{ accountTransactionNote }}</p>
-      <TransactionTags :event="detail" />
-      <button v-if="linkedLoanReceipt" type="button" @click="switchLoanReceipt">{{ linkedLoanReceipt.label }}</button>
-      <p>
-        {{
-          detail.location
-            ? [detail.location.label, detail.location.lat + " , " + detail.location.lng, detail.location.system].filter(Boolean).join(" · ")
-            : "未记录位置"
-        }}
-      </p>
-      <button v-if="!archiveTransactionReadOnly && draftFor(detail)" @click="copyDetail">复制账单</button>
-      <button v-if="!archiveTransactionReadOnly && !phoneBill && detail.canEdit" @click="rowAction('correct', detail)">更正流水</button>
-      <button v-if="!archiveTransactionReadOnly && !phoneBill && detail.canDelete" @click="rowAction('deleteEntry', detail)">删除流水</button>
-      <p v-if="detail.editBlockReason">无法更正：{{ detail.editBlockReason }}</p>
-      <p v-if="detail.deleteBlockReason">无法删除：{{ detail.deleteBlockReason }}</p>
-      <button v-if="!archiveTransactionReadOnly && detail.canRefund" @click="rowAction('refund', detail)">登记退款</button>
-      <p>
-        计入支出 {{ detailAmount(detail.excludeStats ? 0 : detail.expense,detail.currency) }}　计入收入 {{ detailAmount(detail.excludeStats ? 0 : detail.income,detail.currency) }}
-        <small v-if="detail.excludeBudget">不计入预算</small>
-      </p>
-      <Attachments :key="detail.id" :event="detail.id" :read-only="archiveTransactionReadOnly" /><button
-        v-if="
-          !archiveTransactionReadOnly && detail.kind === 'expense' &&
-          s.settings.claims &&
-          !s.claims.some((c) => c.event === detail?.id)
-        "
-        @click="markDetailClaim"
-      >
-        标为待报销</button
-      ><button
-        v-if="!archiveTransactionReadOnly && (detail.claim || s.claims.some((c) => c.event === detail?.id))"
-        @click="dismissTransactionDetail(() => nav('claims'))"
-      >
-        查看报销事项
-      </button>
-      </template>
+        :can-copy="!!billCopyDraft" :can-view-claim="!billReadOnly && (detail.claim || s.claims.some(c => c.event === detail?.id))"
+        @view-claim="dismissTransactionDetail(() => nav('claims'))"
+        @close="dismissTransactionDetail()" @action="billAction" @field="editBillField" @flag="setBillFlag" @linked="switchLoanReceipt" />
     </dialog>
   </div>
   <dialog v-if="creditGroupMembers && creditGroup" ref="creditGroupDialog" class="credit-group-dialog"
@@ -3934,9 +3869,7 @@ window.addEventListener("keydown", (e) => {
 </template>
 
 <style scoped>
-.bill-detail-category:has(> .category-symbol) { display: flex; align-items: center; gap: 8px; overflow-wrap: anywhere; }
-.bill-detail-tags { min-width: 0; }
-.bill-detail-tags :deep(.transaction-tags) { justify-content: end; margin-top: 0; text-align: start; }
+.day-receipt-row { width: 100%; text-align: start; }
 .asset-account-group .asset-row-balance { min-width: 0; overflow-wrap: anywhere; text-align: end; font-variant-numeric: tabular-nums; }
 .delete-dialog { inset:0; margin:auto; width:min(80vw,310px); padding:22px 18px 16px; color:white; background:#292929; border:0; border-radius:20px; text-align:center }
 .credit-group-dialog { width:min(100%, 44rem); max-height: min(90dvh, 52rem); padding: 0 max(18px, env(safe-area-inset-right)) max(24px, env(safe-area-inset-bottom)) max(18px, env(safe-area-inset-left));

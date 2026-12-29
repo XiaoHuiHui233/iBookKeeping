@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { billModalParent, billParentOpenOrSuspended, type BillModalParent } from "./surfaces/dialog";
 import { monthAnchor } from "./ledgerRange";
 import { billClock, timePrefs } from "./store";
 import { billVisible } from "./assetPreferences";
@@ -35,7 +36,7 @@ import { charts, statistics, chartOrder, defaultOrder, type Chart } from "./stat
 import { tablet } from "./appearance";
 type CategoryMetric = "expense" | "income";
 const props = defineProps<{home?: boolean; openCategory?: OpenCategoryRank;
-  openReceipt?: (row: Row, trigger: HTMLElement, parent: {dialog: HTMLDialogElement; suspend: () => void; resume: (restore: boolean) => void}) => void }>();
+  openReceipt?: (row: Row, trigger: HTMLElement, parent: BillModalParent) => void }>();
 const selectedAnchor = monthAnchor(month.value, timePrefs.value.monthStart);
 const date = ref(month.value === today().slice(0,7) && today() >= selectedAnchor ? today() : selectedAnchor),
   period = ref("month"),
@@ -213,19 +214,11 @@ const drill = ref<HTMLDialogElement>();
 const drillLabel = ref("");
 const currentMetric = computed(() => metricDetails.value.get(drillLabel.value));
 let metricTrigger: HTMLElement | undefined;
-let receiptSuspended = false;
 function openMetricReceipt(row: Row, target: HTMLElement) {
   const dialog = drill.value;
   if (!dialog?.open || !currentMetric.value?.rows.some(item => item.event === row)) return;
-  props.openReceipt?.(row, target, {
-    dialog,
-    suspend: () => { receiptSuspended = true; dialog.close(); },
-    resume: restore => {
-      receiptSuspended = false;
-      if (restore && dialog.isConnected && !dialog.open && canDrillMetric(drillLabel.value)) dialog.showModal();
-      else resetMetricDrill();
-    },
-  });
+  props.openReceipt?.(row, target, billModalParent(dialog, resetMetricDrill,
+    () => dialog.querySelector<HTMLElement>("[autofocus]")?.focus({preventScroll: true})));
 }
 function showRows(label: string, trigger: HTMLElement) {
   if (!canDrillMetric(label) || !drill.value || drill.value.open) return;
@@ -235,7 +228,7 @@ function showRows(label: string, trigger: HTMLElement) {
   drill.value.scrollTop = 0;
 }
 function resetMetricDrill() {
-  if (drill.value?.open || receiptSuspended) return;
+  if (billParentOpenOrSuspended(drill.value)) return;
   drillLabel.value = "";
   if (metricTrigger?.isConnected) metricTrigger.focus({ preventScroll: true });
   metricTrigger = undefined;
@@ -244,7 +237,6 @@ function closeMetricDrill() {
   drill.value?.close();
   resetMetricDrill();
 }
-watch(r, () => { if (drill.value?.open) closeMetricDrill(); });
 watch(currentMetric, () => { if (drill.value?.open && !canDrillMetric(drillLabel.value)) closeMetricDrill(); });
 const lineChart = ref(false);
 const annualMetric = ref("surplus"), annualLine = ref(false);

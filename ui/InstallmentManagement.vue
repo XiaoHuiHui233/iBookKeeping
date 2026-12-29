@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { billModalParent, billParentOpenOrSuspended, type BillModalParent } from "./surfaces/dialog";
 import { computed, nextTick, ref } from "vue";
 import { acct, book, fmt, names, profileId, s, write, type Row } from "./store";
 import { randomUUID } from "./uuid";
@@ -7,7 +8,7 @@ import Icon from "./Icon.vue";
 import Form from "./InstallmentForm.vue";
 import Swipe from "./RuleSwipe.vue";
 import HistoricalCard from "./HistoricalInstallmentCard.vue";
-const emit = defineEmits<{ back: []; transaction: [event: Row] }>();
+const emit = defineEmits<{ back: []; transaction: [event: Row, trigger: HTMLElement, parent: BillModalParent] }>();
 const owner = profileId.value,
   mode = ref("purchase"),
   archived = ref(false),
@@ -67,12 +68,15 @@ function amount(p: Row, value: number) {
     "CNY";
   return (code === "CNY" ? "¥" : code + " ") + fmt(value, code);
 }
-function openPosted(id: number) {
-  const event = s.events.find((row) => row.id === id);
-  if (event) {
-    panel.value?.close();
-    emit("transaction", event);
-  }
+function resetPanel() {
+  if (billParentOpenOrSuspended(panel.value)) return;
+  detail.value = undefined;
+  active.value = 0;
+}
+function openPosted(id: number, trigger: HTMLElement) {
+  const dialog = panel.value;
+  const event = s.events.find(row => row.id === id && row.book === detail.value?.params.book && row.book === book.value);
+  if (dialog?.open && event) emit("transaction", event, trigger, billModalParent(dialog, resetPanel));
 }
 async function archiveView(value: boolean) {
   archived.value = value;
@@ -102,7 +106,7 @@ function deletionBlocked(p: Row) {
     s.events.some((e) => e.plan === p.id)
   );
 }
-const eventIds = computed(() => new Set(s.events.map(event => event.id)));
+const eventIds = computed(() => new Set(s.events.filter(event => event.book === book.value).map(event => event.id)));
 function linkedRows(p: Row): Row[] {
   return p.continuationVersion
     ? p.rows.filter((row: Row) => row.posted && eventIds.value.has(row.posted))
@@ -292,7 +296,7 @@ async function change(action: string, p: Row) {
           :card="card"
           :active="active === 'history-' + card.key"
           @reveal="active = $event ? 'history-' + card.key : 0"
-          @transaction="$emit('transaction', $event)"
+          @transaction="(row, trigger, parent) => emit('transaction', row, trigger, parent)"
         />
       </div>
     </div>
@@ -306,7 +310,7 @@ async function change(action: string, p: Row) {
       v-if="detail"
       ref="panel"
       :aria-label="confirmation === '查看关联流水' ? confirmation : confirmation + '分期'"
-      @close="detail = undefined; active = 0"
+      @close="resetPanel"
     >
       <h2>{{ confirmation === '查看关联流水' ? detail.params.name : confirmation + '分期？' }}</h2>
       <p v-if="confirmation === '删除'">
@@ -318,8 +322,9 @@ async function change(action: string, p: Row) {
         期停止执行。不会发生资金变动或生成新账单，已有流水不会删除，已产生的欠款和已占用额度保持不变。
       </p>
       <template v-if="confirmation === '查看关联流水'">
-        <button v-for="r in linkedRows(detail)" :key="r.posted" @click="openPosted(r.posted)">
-          查看流水 #{{ r.posted }}
+        <button v-for="(r, index) in linkedRows(detail)" :key="r.posted" aria-haspopup="dialog"
+          @click="openPosted(r.posted, $event.currentTarget as HTMLElement)">
+          查看账单 {{ r.number ?? index + 1 }}
         </button>
       </template>
       <p v-if="message" role="alert">{{ message }}</p>

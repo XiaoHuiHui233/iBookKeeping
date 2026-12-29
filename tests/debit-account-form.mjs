@@ -824,7 +824,7 @@ try {
   await expect(displayUnit).toBeFocused();
   await page.evaluate(() => { location.hash = "books"; });
   await page.locator(`.swipe-row[data-event-id="${historic.id}"] .row`).first().click();
-  await button("更正流水").click();
+  await page.getByRole("dialog", {name: "账单详情"}).getByRole("button", {name: "编辑", exact: true}).click();
   await entryUnit.click();
   await expect(option(historicalCode)).toHaveAttribute("aria-pressed", "true");
   await expect(picker.locator(".currency-list button").last()).toContainText(historicalCode);

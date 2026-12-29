@@ -105,7 +105,10 @@ function node(tag, text = '') {
     setSelectionRange(start, end) { this.selectionStart = start; this.selectionEnd = end; },
     get isConnected() { return !!this.parent; },
     get parentElement() { return this.parent; },
-    showModal() { this.open = true; }, close() { this.open = false; },
+    showModal() {
+      this.open = true;
+      flatten(this).find(el => el.props.autofocus === true || el.props.autofocus === "")?.focus();
+    }, close() { this.open = false; },
     get offsetHeight() { return 218; },
     getBoundingClientRect() { return { left: 328, top: 118, bottom: 162 }; },
     getAttribute(name) { return this.props[name] == null ? null : String(this.props[name]); },
@@ -557,6 +560,8 @@ async function mountHiddenAssets(extraAccounts = [], loanFixture = {}) {
   const writes = [], fixture = {accounts,saved,events,writes,currencyPrefs:undefined};
   globalThis.fetch = async (url, options) => {
     const endpoint = url.split('?')[0].split('/').at(-1);
+    if (url.split("?")[0].endsWith(`/receipts/${endpoint}`) && events.some(e => e.id === Number(endpoint)) && !options?.body)
+      return {ok:true,json:async () => ({items:[]})};
     if (endpoint === 'write') {
       writes.push(JSON.parse(options.body));
       assert.ok(fixture.handleWrite, 'unexpected write');
@@ -595,6 +600,56 @@ async function mountHiddenAssets(extraAccounts = [], loanFixture = {}) {
     await settle();
   };
   return Object.assign(fixture,{all,root,app,settle,eye,open,dialog,inside,find,click});
+}
+
+for (const width of [600, 601, 1024, 1440]) {
+  test(`account automatic expense opens the same bill detail at ${width}px`, async () => {
+    const previous = [phone.value, tablet.value, window.innerWidth, window.innerHeight];
+    const layout = (w, h) => {
+      [window.innerWidth, window.innerHeight] = [w, h];
+      phone.value = w <= 600;
+      tablet.value = w >= 960 && w > h;
+      windowEvents.dispatchEvent(new Event('resize'));
+    };
+    layout(width, width === 1024 ? 1180 : 844);
+    const debit = a(107,'银行','合成扣费账户');
+    const automatic = {id:111, book:7, date:'2025-05-05', time:'00:00', timezone:'Asia/Shanghai',
+      executedAt:'2025-05-05T02:00:00Z', currency:'CNY', type:'expense', kind:'expense', gross:635, expense:635, income:0,
+      postings:[[107,-635]], note:'合成周期扣费', tags:[], rule:42, canEdit:false, canDelete:false, canRefund:true,
+      editBlockReason:'流水关联周期规则', deleteBlockReason:'流水关联周期规则'};
+    const v = await mountHiddenAssets([debit],{events:[automatic]});
+    try {
+      v.click('合成扣费账户详情');
+      await v.settle();
+      const posting = v.all().find(el => el.props['data-event-id'] === automatic.id);
+      assert.ok(posting, 'tap the actual account posting');
+      posting.props.onClick({currentTarget:posting});
+      await v.settle();
+      const receipts = v.all().filter(el => el.tag === 'dialog' && /^(账单|流水)详情$/.test(el.props['aria-label']));
+      assert.deepEqual(receipts.map(el => el.props['aria-label']), ['账单详情']);
+      const [receipt] = receipts, fields = flatten(receipt);
+      assert.ok(v.find('h2','账单详情',fields));
+      assert.deepEqual(fields.filter(el => el.props['data-bill-action']).map(el => text(el)), ['编辑','删除','退款','存为模板']);
+      assert.equal(fields.filter(el => el.props['data-bill-group']).length,6);
+      assert.equal(fields.filter(el => el.props.role === 'switch').length,3);
+      assert.match(text(receipt), /合成周期扣费/);
+      assert.doesNotMatch(text(receipt), /流水详情|服务器实际执行|凭证附件|流水关联周期规则|#111/);
+      assert.ok(document.activeElement === v.find('button','返回',fields));
+      for (const [w,h] of [[601,844], [1180,820], [820,1180], [600,844]]) {
+        layout(w,h);
+        await v.settle();
+        assert.ok(v.all().includes(receipt), 'resize and rotation must not remount the open receipt');
+      }
+      history.back();
+      await v.settle();
+      assert.equal(v.all().includes(receipt),false);
+      assert.ok(document.activeElement === posting);
+      assert.deepEqual(v.writes,[]);
+    } finally {
+      v.app.unmount();
+      [phone.value, tablet.value, window.innerWidth, window.innerHeight] = previous;
+    }
+  });
 }
 
 test('credit header and phone, hidden and wide rows display remaining loan principal plus interest once', async () => {

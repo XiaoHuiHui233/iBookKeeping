@@ -544,7 +544,6 @@
 !dist/account-logos/reference-preset-ea67a1b7c3f9067d.png
 !dist/account-logos/reference-preset-ef536bfde409d07b.png
 !dist/account-logos/reference-preset-fc97e90df18bcc95.png
-!dist/assets/BillMap-B_2XlUEk.css
 !dist/assets/maplibre-gl-csp-worker-IWcPH1Lr.js
 !dist/assets/world-land-D8MPixL-.svg
 !dist/category-art/color/三明治.png
@@ -7348,7 +7347,8 @@
 !ledger/transfer_endpoints.py
 !ui/transferProjection.ts
 !ui/AnnualReportChart.vue
-!ui/PhoneBillDetail.vue
-!dist/assets/BillMap-C0cmC_q6.js
-!dist/assets/index-5hqk32XB.css
-!dist/assets/index-CyLBjrtY.js
+!ui/BillDetail.vue
+!dist/assets/BillMap-BCSPORBa.css
+!dist/assets/BillMap-CXsdfIX1.js
+!dist/assets/index-DSFPDJ5X.css
+!dist/assets/index-WbkTSEJi.js

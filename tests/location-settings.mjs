@@ -309,7 +309,7 @@ try {
       );
       await expect(page.locator('[data-event-id="23"]')).toHaveCount(0);
       await row.click();
-      await button("更正流水").click();
+      await page.getByRole("dialog", {name: "账单详情"}).getByRole("button", {name: "编辑", exact: true}).click();
       assert.equal(await count(), 0);
       await save(state.events[0].location, "correct");
       await open("locationSettings");
@@ -319,7 +319,7 @@ try {
       await expect(row).not.toContainText("历史地点");
       await row.click();
       await expect(page.getByRole("dialog")).toContainText("历史地点");
-      await button("更正流水").click();
+      await page.getByRole("dialog", {name: "账单详情"}).getByRole("button", {name: "编辑", exact: true}).click();
       await expect(button("位置")).toHaveCount(0);
       await save(state.events[0].location, "correct");
       await entry();

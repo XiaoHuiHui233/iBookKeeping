@@ -4,7 +4,7 @@ import TransactionTags from "./TransactionTags.vue";
 import { computed, ref, watch } from "vue";
 import { api, s, type Row } from "./store";
 
-const emit = defineEmits<{ open: [event: Row] }>();
+const emit = defineEmits<{ open: [event: Row, trigger: HTMLElement] }>();
 const labels: Record<string, string> = {
   row: "原始记录",
   leg: "来源编号",
@@ -146,9 +146,9 @@ function display(v: unknown) {
       <button
         v-for="event in events"
         :key="event.id"
-        @click="emit('open', event)"
+        aria-haspopup="dialog" @click="emit('open', event, $event.currentTarget as HTMLElement)"
       >
-        <LedgerCategory :event="event"><TransactionTags :event="event" /></LedgerCategory> 查看账本记录 {{ event.id }}
+        <LedgerCategory :event="event"><TransactionTags :event="event" /></LedgerCategory> 查看账本记录
       </button>
     </article>
   </section>

@@ -15,7 +15,7 @@ import { multiBookEnabled, api, book, historicalCurrencies as currencies, curren
 import { matchesClaim } from "./reimbursement";
 import { randomUUID } from "./uuid";
 const props=defineProps<{owner:number}>();
-defineEmits<{detail:[number];back:[]}>();
+defineEmits<{detail:[number, HTMLElement];back:[]}>();
 const status=ref("pending"), query=ref(""), rows=ref<Row[]>([]), selected=ref<number[]>([]);
 const scopeOpen=ref(false), expanded=ref<number>();
 const loading=ref(false), busy=ref(false), error=ref("");
@@ -216,9 +216,9 @@ async function settle(){
       <button class="bill" :aria-expanded="expanded===r.id" @click="expanded=expanded===r.id?undefined:r.id"><b>{{ r.category }}</b><strong>{{ r.displayMinor==null?'金额未知':money(r.displayMinor) }}<template v-if="r.parenMinor!=null"> ({{ fmt(r.parenMinor,currency) }})</template></strong>
       <small>{{ r.date.slice(5) }}{{ r.note ? ' · '+r.note : '' }}</small><small>{{ accountRoute(r) }}</small>
       <TransactionTags v-if="originalBills[r.event]" :event="originalBills[r.event]" /></button></div>
-      <div class="detail" v-if="expanded===r.id"><button v-if="r.canSettle" @click="editOne(r)">报销</button><button @click="$emit('detail',r.event)">原账单</button><p>原金额 {{ money(r.original) }} · 支出 {{ money(r.expense) }}</p>
+      <div class="detail" v-if="expanded===r.id"><button v-if="r.canSettle" @click="editOne(r)">报销</button><button aria-haspopup="dialog" @click="$emit('detail',r.event,$event.currentTarget as HTMLElement)">原账单</button><p>原金额 {{ money(r.original) }} · 支出 {{ money(r.expense) }}</p>
       <p>实际到账 {{ r.receivedMinor==null?'未知':money(r.receivedMinor) }} · 已核销 {{ r.actual==null?'未知':money(r.actual) }} · 待核销 {{ money(r.remaining) }}</p>
-      <button v-for="id in r.receiptEvents" @click="$emit('detail',id)">到账流水 #{{ id }}</button></div>
+      <button v-for="(id, index) in r.receiptEvents" :key="id" aria-haspopup="dialog" :data-receipt-event="id" @click="$emit('detail',id,$event.currentTarget as HTMLElement)">到账账单{{ r.receiptEvents.length > 1 ? ` ${Number(index) + 1}` : '' }}</button></div>
     </article>
   </section>
   <footer v-if="eligible(visible).length"><label><input type="checkbox" aria-label="全选" :checked="checked(visible)" @change="toggle(visible)">全选</label>

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { billModalParent, billParentOpenOrSuspended, type BillModalParent } from "./surfaces/dialog";
 import { computed, ref } from "vue";
 import { paramsCategoryLabel } from "./categoryCatalog";
 import { book, acct, fmt, s, type Row } from "./store";
@@ -7,7 +8,7 @@ import Icon from "./Icon.vue";
 import Swipe from "./RuleSwipe.vue";
 
 const props = defineProps<{ card: Row; active: boolean }>();
-const emit = defineEmits<{ transaction: [event: Row]; reveal: [boolean] }>();
+const emit = defineEmits<{ transaction: [event: Row, trigger: HTMLElement, parent: BillModalParent]; reveal: [boolean] }>();
 const panel = ref<HTMLDialogElement>();
 const money = (value: number) =>
   (props.card.currency === "CNY" ? "¥" : props.card.currency + " ") + fmt(value, props.card.currency);
@@ -17,7 +18,7 @@ const roles: Record<string, string> = {
   interest: "利息",
 };
 const groups = computed(() => {
-  const events = new Map(s.events.map((event) => [event.id, event]));
+  const events = new Map(s.events.filter(event => event.book === book.value).map(event => [event.id, event]));
   const rows = new Map<string, Row[]>();
   for (const link of props.card.links) {
     const label =
@@ -82,7 +83,7 @@ const groups = computed(() => {
   <Teleport to="body">
     <dialog
       ref="panel"
-      @close="emit('reveal', false)"
+      @close="!billParentOpenOrSuspended(panel) && emit('reveal', false)"
       :aria-label="card.name + '历史流水'"
     >
       <h2>{{ card.name }}</h2>
@@ -93,12 +94,11 @@ const groups = computed(() => {
           v-for="row in rows"
           :key="row.event.id"
           class="transaction"
-          @click="
-            panel?.close();
-            emit('transaction', row.event);
-          "
+          aria-haspopup="dialog"
+          @click="panel?.open && emit('transaction', row.event, $event.currentTarget as HTMLElement,
+            billModalParent(panel, () => emit('reveal', false)))"
         >
-          #{{ row.event.id }} · {{ row.role }} · {{ row.event.date }}
+          {{ row.role }} · {{ row.event.date }}
           <template v-if="row.amount != null">
             · {{ money(row.amount) }}</template
           >

@@ -359,8 +359,8 @@ try {
     await go("calendar");
     const row = page.locator('.swipe-row[data-event-id="20"]');
     await row.locator(".row").click();
-    await expect(page.getByRole("dialog", { name: "流水详情" })).toBeVisible();
-    await button("登记退款").click();
+    await expect(page.getByRole("dialog", { name: "账单详情" })).toBeVisible();
+    await page.getByRole("dialog", {name: "账单详情"}).getByRole("button", {name: "退款", exact: true}).click();
     await button("金额计算器").click();
     await field.fill("4+6");
     await done();

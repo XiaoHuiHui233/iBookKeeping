@@ -612,7 +612,6 @@
 !/dist/account-logos/reference-preset-ea67a1b7c3f9067d.png
 !/dist/account-logos/reference-preset-ef536bfde409d07b.png
 !/dist/account-logos/reference-preset-fc97e90df18bcc95.png
-!/dist/assets/BillMap-B_2XlUEk.css
 !/dist/assets/maplibre-gl-csp-worker-IWcPH1Lr.js
 !/dist/assets/world-land-D8MPixL-.svg
 !/dist/category-art/color/三明治.png
@@ -7243,6 +7242,7 @@
 !/tests/appearance.mjs
 !/tests/asset-home-browser.mjs
 !/tests/asset-loan-management.mjs
+!/tests/bill-detail-surface.mjs
 !/tests/asset-loans.mjs
 !/tests/asset-row-gestures.mjs
 !/tests/credit-calendar.mjs
@@ -7498,8 +7498,9 @@
 !/ui/AnnualReportChart.vue
 !/tests/annual-report-charts.mjs
 !/tests/test_annual_chart_report_contract.py
-!/ui/PhoneBillDetail.vue
+!/ui/BillDetail.vue
 !/tests/test_bill_detail_flags.py
-!/dist/assets/BillMap-C0cmC_q6.js
-!/dist/assets/index-5hqk32XB.css
-!/dist/assets/index-CyLBjrtY.js
+!/dist/assets/BillMap-BCSPORBa.css
+!/dist/assets/BillMap-CXsdfIX1.js
+!/dist/assets/index-DSFPDJ5X.css
+!/dist/assets/index-WbkTSEJi.js

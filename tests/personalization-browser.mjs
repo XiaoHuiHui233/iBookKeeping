@@ -337,19 +337,20 @@ try {
     const whole = phone ? "-1,200" : "-1,200.00000";
     await expect(row(3)).toContainText(fractional);
     await row(3).click();
-    await expect(page.locator(".detail-sheet .bookkeeping-number").first()).toHaveText(fractional);
-    await btn("关闭").click();
+    const bill = page.getByRole("dialog", {name:"账单详情", exact:true});
+    await expect(bill.locator('[data-bill-field="金额"] .bill-value')).toHaveText(`¥${fractional.slice(1)}`);
+    await bill.getByRole("button", {name:"返回", exact:true}).click();
     const jpyAmount = row(2).locator(".amount > span");
     await expect(jpyAmount).toHaveText(new RegExp(`^${whole.replace(".", "\\.")}\\s*JPY$`));
     await row(1).click();
-    await btn("复制账单").click();
+    await bill.getByText("更多操作", {exact:true}).click();
+    await bill.getByRole("button", {name:"复制账单", exact:true}).click();
     await expect(page.getByLabel("金额", { exact: true })).toHaveValue(
       "1200.5",
     );
     await page.locator(".entry-close").click();
     assert.deepEqual(writes, []);
-    await row(1).click();
-    await btn("复制账单").click();
+    await bill.getByRole("button", {name:"复制账单", exact:true}).click();
     await btn("完成").click();
     await expect(page.locator(".entry-sheet")).toHaveCount(0);
     assert.equal(writes.length, 1);
@@ -364,6 +365,7 @@ try {
       excludeBudget: true,
     }))
       assert.equal(writes[0].data[key], v);
+    await bill.getByRole("button", {name:"返回", exact:true}).click();
     await go("assets");
     for (const [name, amount] of [
       ["CNY", fractional],

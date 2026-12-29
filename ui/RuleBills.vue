@@ -10,7 +10,7 @@ const props = defineProps<{
   tools?: HTMLElement;
 }>();
 defineEmits<{
-  details: [Row];
+  details: [Row, HTMLElement?];
   action: ["refund" | "correct" | "deleteEntry", Row];
 }>();
 const openId = ref<number>();
@@ -143,7 +143,7 @@ const closed = ref(new Set<string>());
         :active="openId === row.id"
         :show-currency="!!categoryEvents"
         :show-date-and-currency="!categoryEvents"
-        @details="$emit('details', row)"
+        @details="$emit('details', row, $event)"
         @reveal="openId = $event ? row.id : undefined"
         @action="$emit('action', $event, row)"
       />

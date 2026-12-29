@@ -27,7 +27,7 @@ export async function assertReportMetricTiles({ application, settle, contents, d
     postings:[[3,-500]], note:"合成原流水", ...attrs });
   const events = [row(6100), row(6101,{book:9}), row(6103,{postings:[[4,-500]]}),
     row(6104,{date:"2029-12-31"}), row(6105,{postings:[[80,-500]]}), row(6106,{excludeStats:true}), row(6107,{tags:["其他"]}), row(6108),
-    row(6110,{kind:"refund"}), row(6111,{kind:"transfer",currency:"USD",gross:300,postings:[[81,-300],[3,2145]]}),
+    row(6110,{kind:"refund"}), row(6111,{kind:"transfer",currency:"USD",gross:300,canEdit:true,postings:[[81,-300],[3,2145]]}),
     row(6112,{currency:"USD",gross:200,postings:[[81,-200]]}), row(6120,{expense:340,postings:[[3,-340]]}),
     row(6121,{expense:1200,postings:[[3,-1200]]}), row(6122,{kind:"receipt",isReimbursementReceipt:true,income:250,postings:[[3,1450]]}),
     row(6123,{expense:1100,postings:[[3,-1100]]}),
@@ -166,16 +166,30 @@ export async function assertReportMetricTiles({ application, settle, contents, d
     assert.deepEqual(drillIds(), [6111], "authorized CNY receiving leg may be on a USD movement without conversion");
     assert.match(contents(drill()), /¥21\.45/);
     assert.doesNotMatch(contents(drill()), /¥3\.00/);
-    phone.value = true;
-    await settle();
-    const metricRow = descendants(drill()).find(n => n.props["data-report-metric-event"] === 6111);
-    await click(metricRow);
-    const original = nodes().find(n => n.open && n.props["aria-label"] === "账单详情");
-    assert.match(contents(original), /金额\$3\.00.*转入金额¥21\.45/);
-    assert.equal(drill().open, true);
-    history.back();
-    await settle();
-    assert.ok(!original.open && drill().open && document.activeElement === metricRow);
+    for (const mobile of [false, true]) {
+      phone.value = mobile;
+      await settle();
+      const metricRow = descendants(drill()).find(n => n.props["data-report-metric-event"] === 6111);
+      await click(metricRow);
+      const original = nodes().find(n => n.open && n.props["aria-label"] === "账单详情");
+      assert.ok(original, "the metric's original bill opens at any width");
+      assert.match(contents(original), /金额\$3\.00.*转入金额¥21\.45/);
+      const parent = drill();
+      assert.equal(parent.open, true);
+      parent.scrollTop = 93;
+      const edit = descendants(original).find(n => n.props["data-bill-action"] === "correct");
+      await click(edit);
+      assert.ok(!parent.open && !original.open && nodes().some(n => n.props.id === "entry-title"));
+      parent.props.onClose(); // Simulate the native close delivery during suspension.
+      await settle();
+      history.back();
+      await settle();
+      assert.ok(parent.open && original.open && document.activeElement === edit);
+      assert.equal(parent.scrollTop, 93);
+      history.back();
+      await settle();
+      assert.ok(!original.open && parent.open && document.activeElement === metricRow);
+    }
     phone.value = false;
     await settle();
     await click(descendants(drill()).find(n => n.type === "button" && contents(n) === "返回"));

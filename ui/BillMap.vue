@@ -30,8 +30,8 @@ import {
   categoryOperation,
   eventCategoryLabel,
 } from "./categoryCatalog";
-const props = defineProps<{ rows: Row[] }>();
-const emit = defineEmits<{ back: [] }>();
+const props = defineProps<{ rows: Row[]; masked?: boolean }>();
+const emit = defineEmits<{ back: []; transaction: [event: Row, trigger: HTMLElement] }>();
 const labels = {
   week: "本周账单",
   month: "本月账单",
@@ -100,6 +100,10 @@ const fallback = computed(() => {
 });
 const visible = computed(() => (offline.value ? fallback.value : groups.value));
 const sheetRows = shallowRef<Row[]>([]);
+const authorizedRows = computed(() => new Map(props.rows.map(row => [row.id, row])));
+function openBill(row: Row, event: MouseEvent) {
+  if (authorizedRows.value.get(row.id) === row) emit("transaction", row, event.currentTarget as HTMLElement);
+}
 function openSheet(rows: Row[]) {
   map?.stop();
   sheetRows.value = [...rows];
@@ -107,7 +111,10 @@ function openSheet(rows: Row[]) {
 }
 const days = computed(() => {
   const grouped = new Map<string, Row[]>();
-  for (const r of [...sheetRows.value].sort(
+  for (const r of sheetRows.value.flatMap(row => {
+    const current = authorizedRows.value.get(row.id);
+    return current && current.book === row.book ? [current] : [];
+  }).sort(
     (a, b) =>
       b.date.localeCompare(a.date) ||
       (b.time || "").localeCompare(a.time || "") ||
@@ -291,6 +298,7 @@ onBeforeUnmount(() => {
   gl.removeProtocol("billtiles");
 });
 function money(n: number, code: string, signed = false) {
+  if (props.masked) return "••••";
   const sign = n < 0 ? "−" : signed && n > 0 ? "+" : "";
   return sign + describe(code).symbol + fmt(Math.abs(n), code);
 }
@@ -428,11 +436,11 @@ function accounts(r: Row) {
             >
           </div>
           <div class="bm-cards">
-            <div
+            <button
               v-for="r in d.rows"
               :key="r.id"
-              class="bm-bill"
-              :data-event-id="r.id"
+              type="button" class="bm-bill" aria-haspopup="dialog"
+              :data-event-id="r.id" @click="openBill(r, $event)"
             >
               <i v-if="isMovement(r)" class="bm-flow">{{
                 r.kind === "repayment" ? "↩" : "⇄"
@@ -446,7 +454,7 @@ function accounts(r: Row) {
                 "
                 :path="r.categoryPath ?? r.category ?? ''"
               />
-              <div class="bm-description">
+              <span class="bm-description">
                 {{
                   r.operationLabel ||
                   (isMovement(r)
@@ -457,12 +465,12 @@ function accounts(r: Row) {
                   [r.time, r.note].filter(Boolean).join(" · ")
                 }}</small>
                 <TransactionTags :event="r" />
-              </div>
-              <div class="bm-value">
+              </span>
+              <span class="bm-value">
                 <b>{{ money(billAmount(r), r.currency, !isMovement(r)) }}</b>
                 <small>{{ accounts(r) }}</small>
-              </div>
-            </div>
+              </span>
+            </button>
           </div>
         </article>
       </div>
@@ -674,6 +682,7 @@ function accounts(r: Row) {
   overflow: hidden;
 }
 .bm-bill {
+  width: 100%; text-align: start; color: inherit; background: transparent; border-radius: 0;
   padding: 13px 12px;
   display: flex;
   align-items: center;

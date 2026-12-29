@@ -54,7 +54,7 @@ const target = ref(""),
   color = ref(snapshot[props.source].color);
 const preview = ref<Row>();
 const tools = ref<HTMLElement>();
-const billDetails = inject<(row: Row) => void>("categoryBillDetails")!;
+const billDetails = inject<(row: Row, trigger?: HTMLElement) => void>("categoryBillDetails")!;
 const billAction =
   inject<(action: "refund" | "correct" | "deleteEntry", row: Row) => void>(
     "categoryBillAction",
