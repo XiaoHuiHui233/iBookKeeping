@@ -74,12 +74,15 @@ def posting_rows(state, rows, owner):
         if entry.get("original"):
             refunded[entry["original"]] += entry.get("refunded", 0)
 
+    from .transfer_benefits import eligible
+
     def action_flags(row):
         edit_reason = edit_block_reason(row, linked)
         delete_reason = delete_block_reason(row, edit_reason, protected, adjusted)
         if row.get("settlementBatch") in reversible:
             delete_reason = ""
         return {
+            **({"canSetTransferBenefit": True} if not edit_reason and eligible(state, row, adjusted) else {}),
             "canEdit": not edit_reason,
             "editBlockReason": edit_reason,
             "deleteBlockReason": delete_reason,

@@ -631,6 +631,7 @@ def child_preview(state, data, rows=None):
 
 
 def migrate_event_category(event, target):
+    require("benefitOf" not in event, "关联优惠收入不支持改分类")
     previous = {k: v for k, v in event.items() if k != "revisions"}
     event.setdefault("revisions", []).append(previous)
     event.pop("preservedCategoryPath", None)

@@ -522,6 +522,9 @@ def mutate(s, action, p, *, protected=(), native_opening=None, stamp=None, manua
     if action in ("deleteEntry", "refund") and "book" in p and not replaying.get():
         ident = p["event"] if action == "refund" else p["id"]
         require(lookup(s["events"], ident)["book"] == p["book"], "流水不属于当前账本")
+    if action == "setTransferBenefit":
+        from .transfer_benefits import change
+        return change(s, p)
     if action == "setBillFlag":
         from .entries import set_bill_flag
         return set_bill_flag(s, p, category_path=bill_flag_category_path)
@@ -660,6 +663,10 @@ def apply(user, action, p, key, *, executed_at=None, replay=False, calendar_vers
             and tag_color_version == COLOR_VERSION and uses_color_version(action, p)), "标签配色日志版本无效")
     require(bill_flag_category_path is None or (replay and action == "setBillFlag" and type(bill_flag_category_path) is str),
             "流水标记分类证据无效")
+    if action == "setTransferBenefit":
+        from .transfer_benefits import validate_request
+        validate_request(p, user.pk, replay)
+    require(not {"transferBenefit", "benefitOf", "canSetTransferBenefit"}.intersection(p), "优惠关联字段只读")
     if portable_tags:
         p = {k: v for k, v in p.items() if k != "tagVersion"}
     require("missingTransferSide" not in p, "缺失转账端点仅限历史修正")

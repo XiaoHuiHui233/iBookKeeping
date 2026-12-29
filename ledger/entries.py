@@ -74,6 +74,8 @@ def linked_events(s):
 
 
 def edit_block_reason(row, linked):
+    if "benefitOf" in row:
+        return "优惠收入仅可通过原账单的优惠修改或撤销"
     for field, reason in (
         ("rule", "流水关联周期规则"),
         ("plan", "流水关联分期"),
@@ -161,6 +163,10 @@ def delete_entry(s, p, protected=()):
         row, edit_block_reason(row, linked_events(s)), protected, latest_adjustments(s)
     )
     require(not reason, reason)
+    if "transferBenefit" in row:
+        from .transfer_benefits import linked_income, revoke
+        check_bill_version(s, row, p)
+        revoke(s, row, linked_income(s, row))
     for ident, delta in row["postings"]:
         lookup(s["accounts"], ident)["balance"] -= delta
     s["events"].remove(row)
@@ -198,6 +204,9 @@ def set_bill_flag(s, p, *, category_path=None):
         previous["billFlagRevision"] = True
         row.update(preserve_category_path(row, category_path))
     row.update({flag: value, "version": p["version"] + 1, "revisions": row.get("revisions", []) + [previous]})
+    if "transferBenefit" in row:
+        from .transfer_benefits import sync_metadata
+        sync_metadata(s, row)
     return row
 
 
@@ -212,13 +221,19 @@ def correct(s, p):
     require(not reason, reason)
     if old["kind"] == "transfer":
         require(type(p["book"]) is int and p["book"] == old["book"], "不能移动原流水")
+    base = old
+    if "transferBenefit" in old:
+        check_bill_version(s, old, p)
+        if old["transferBenefit"]["mode"] == "instant":
+            # Never preserve a previously netted debit and then apply the rebate twice.
+            base = {**old, "postings": [[old["postings"][0][0], -old["gross"] - old.get("fee", 0)], old["postings"][1]]}
     for ident, delta in old["postings"]:
         lookup(s["accounts"], ident)["balance"] -= delta
     replacement = ordinary(
         s,
         old["kind"],
         p,
-        previous=old,
+        previous=base,
         retained_category=(p["book"], p.get("category"))
         == (old["book"], event_path(s, old)),
     )
@@ -243,4 +258,7 @@ def correct(s, p):
         version=p["version"] + 1,
         revisions=old.get("revisions", []) + [previous],
     )
+    if "transferBenefit" in old:
+        from .transfer_benefits import correct_transfer
+        correct_transfer(s, old)
     return old

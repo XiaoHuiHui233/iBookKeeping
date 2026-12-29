@@ -57,6 +57,8 @@ def thumbnail(data):
 
 
 def insert(ledger, event, name, encoded, expected=None):
+    require(not any(e["id"] == event and "benefitOf" in e for e in ledger.state.get("events", [])),
+            "请在原账单添加附件")
     require(
         isinstance(name, str)
         and 0 < len(name) <= 120
