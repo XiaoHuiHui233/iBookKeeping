@@ -52,7 +52,8 @@ import type { AssetRowOperation, AssetRowOrders, AssetRowView } from "./useAsset
 import LoanManagement from "./LoanManagement.vue";
 import AssetAccountDetail from "./AssetAccountDetail.vue";
 import AssetCreditGroupDetail from "./AssetCreditGroupDetail.vue";
-import type { CreditGroupEntry, CreditGroupPosting, CreditGroupProjection, CreditGroupSurface } from "./creditGroupDetail";
+import { creditGroupRepaymentReceipt, isCreditGroupRepayment, sameCreditGroupMembers,
+  type CreditGroupEntry, type CreditGroupPosting, type CreditGroupProjection, type CreditGroupRepaymentFields, type CreditGroupSurface } from "./creditGroupDetail";
 import { detailMoney, type BillRepayment } from "./creditDetailSummary";
 import { isTopUpAccount } from "./topUpAccount";
 import AssetHeadline from "./AssetHeadline.vue";
@@ -584,7 +585,8 @@ watch([book,profileId,user],()=>{
   if(seed.value.copied || ["account","editAccount","editCreditGroup"].includes(editor.value)){editor.value="";seed.value={};editorGeneration.value++}
 },{flush:"sync"});
 function draftFor(row:Row){
-  if (!user.value || !profileId.value || !visibleReceipt(row) || (row.owner != null && row.owner !== profileId.value)) return;
+  if (!user.value || !profileId.value || !visibleReceipt(row) || isCreditGroupRepayment(row) ||
+      (row.owner != null && row.owner !== profileId.value)) return;
   return copyDraft(row,book.value,bookAccounts(book.value,true),personal.value);
 }
 function correctionSeed(row: Row) {
@@ -608,7 +610,7 @@ function refundSeed(row: Row) {
     date: today() < row.date ? row.date : today() };
 }
 function rowAction(action: "refund" | "correct" | "deleteEntry", row: Row) {
-  if (isTransferBenefitIncome(row)) return;
+  if (isTransferBenefitIncome(row) || (isCreditGroupRepayment(row) && action !== "deleteEntry")) return;
   if ((accountTransaction.value || categoryReceipt.value) && detail.value === row) {
     if (archiveTransactionReadOnly.value) return;
     dismissTransactionDetail(current => rowAction(action, current));
@@ -1769,8 +1771,7 @@ watch([() => creditGroupMembers.value ? activeAssetCreditGroup.value : undefined
     const data = await api("creditGroup", requested) as CreditGroupProjection;
     if (!valid || activeAssetCreditGroup.value !== group || !creditGroupMembers.value) return;
     if (data.book !== requested.book || data.asOf !== asOf || data.currency !== "CNY" ||
-        !Array.isArray(data.members) || data.members.length !== requested.members.length ||
-        !requested.members.every((id, i) => data.members[i] === id)) throw Error("整卡账单范围不符");
+        !sameCreditGroupMembers(data.members, requested.members)) throw Error("整卡账单范围不符");
     groupProjection.value = data;
     if (group.editOnOpen) {
       group.editOnOpen = false;
@@ -1782,30 +1783,31 @@ watch([() => creditGroupMembers.value ? activeAssetCreditGroup.value : undefined
   }
 });
 const creditGroupPostings = computed<CreditGroupPosting[]>(() => {
-  const members = creditGroupMembers.value;
-  if (!members) return [];
+  const members = creditGroupMembers.value, ids = creditGroup.value?.ids;
+  if (!members || !ids) return [];
   const archived = activeAssetCreditGroup.value?.surface === "archive";
   const byId = new Map<number, Row>(members.map(a => [a.id, a]));
-  const balances = new Map<number, number>(members.map(a => [a.id, a.balance]));
-  const rows: CreditGroupPosting[] = [], seen = new Set<number>();
-  const events = s.events.filter(e => e.book === book.value && e.postings.some(([id]:number[]) => byId.has(id)));
-  for (const event of accountPostingOrder(events)) {
-    if (seen.has(event.id)) continue;
-    seen.add(event.id);
+  const rows = new Map<number, CreditGroupPosting>();
+  for (const event of s.events) {
+    if (event.book !== book.value || rows.has(event.id) || (event.owner != null && event.owner !== profileId.value)) continue;
+    if (isCreditGroupRepayment(event)) {
+      const repayment = creditGroupRepaymentReceipt(event);
+      if (repayment && sameCreditGroupMembers(repayment.members, ids) && accountReceiptVisible(members[0], event, archived))
+        rows.set(event.id, {event, legs:[]});
+      continue;
+    }
     const amounts = new Map<number, number>();
     for (const [id, n] of event.postings) if (byId.has(id)) amounts.set(id, (amounts.get(id) ?? 0) + n);
-    const legs = [];
-    for (const [id, amount] of amounts) {
-      const account = byId.get(id)!, balance = balances.get(id)!;
-      balances.set(id, balance - amount);
-      if (accountReceiptVisible(account, event, archived)) legs.push({account, amount, balance});
-    }
-    if (legs.length) rows.push({event, legs});
+    const legs = [...amounts].flatMap(([id, amount]) => {
+      const account = byId.get(id)!;
+      return accountReceiptVisible(account, event, archived) ? [{account, amount}] : [];
+    });
+    if (legs.length) rows.set(event.id, {event, legs});
   }
-  return rows;
+  return [...rows.values()];
 });
 const creditGroupDebt = computed(() => {
-  const amount = cnyAssetBalance(creditGroupMembers.value ?? []);
+  const amount = cnyAssetBalance(creditGroupMembers.value ?? [], false, true);
   return typeof amount === "bigint" ? detailMoney(amount < 0n ? -amount : 0n, "CNY") : amount;
 });
 const creditGroupNames = computed(() => new Map(accounts.value.map(a => [a.id, a.name])));
@@ -1896,8 +1898,36 @@ const creditGroupChoices = computed(() => {
   const archived = activeAssetCreditGroup.value?.surface === "archive";
   return {entry:archived ? [] : codes(a => canPostToAccount(book.value, a)),
     adjust:archived ? [] : codes(() => true),
-    repayment:archived ? [] : codes(canRepayAsset), archive:archived ? codes(() => true) : []};
+    repayment:archived ? [] : codes(a => a.currency !== "CNY" && canRepayAsset(a)), archive:archived ? codes(() => true) : []};
 });
+const canRepayGroupCny = computed(() => !!creditGroup.value && activeAssetCreditGroup.value?.readSurface !== "archive" &&
+  prefs.value.enabled && prefs.value.repayment && !hidden.value);
+const creditGroupCnyPayers = computed(() => {
+  if (!canRepayGroupCny.value) return [];
+  const ids = creditGroup.value!.ids;
+  return bookAccounts(book.value, true).filter(a => a.currency === "CNY" && !ids.includes(a.id) &&
+    (a.owner == null || a.owner === profileId.value));
+});
+async function confirmCreditGroupRepayment(fields: CreditGroupRepaymentFields, key: string) {
+  const group = activeAssetCreditGroup.value, model = creditGroup.value;
+  const scope = hiddenScope.value, owner = profileId.value, ledger = book.value;
+  if (!group || !model || group.readSurface === "archive" || !canRepayGroupCny.value || !creditGroupDialog.value?.open ||
+      !creditGroupCnyPayers.value.some(a => a.id === fields.account) || editor.value || detail.value || balanceAdjustment.value)
+    throw Object.assign(Error("整卡或付款账户已不可用，请重新选择"), {status:400});
+  const members = model.ids;
+  const current = () => scope === hiddenScope.value && group === activeAssetCreditGroup.value && creditGroup.value?.key === model.key;
+  const {id} = await api("write", {action:"repayCreditGroup", key, data:{owner, book:ledger, members,
+    surface:group.readSurface, account:fields.account, amount:fields.amount, date:fields.date, time:fields.time, note:fields.note}});
+  if (!current()) return;
+  await reload(false, owner);
+  if (!current()) return;
+  const fresh = Number.isSafeInteger(id) ? s.events.find(e => e.id === id && e.book === ledger && (e.owner == null || e.owner === owner)) : undefined;
+  const readback = fresh && creditGroupRepaymentReceipt(fresh);
+  if (!readback || !sameCreditGroupMembers(readback.members, members) || readback.payer !== fields.account ||
+      readback.amount !== BigInt(fields.amount.replace(".", "")) || fresh?.date !== fields.date ||
+      fresh?.time?.slice(0, 5) !== fields.time || fresh?.note !== fields.note)
+    throw Error("尚未读回本次整卡还款，请使用原请求重试，勿另记一笔。");
+}
 function adjustCreditGroupMember(code: string, trigger?: HTMLElement) {
   if (!creditGroupDialog.value?.open || !creditGroupChoices.value.adjust.includes(code)) return;
   const account = creditGroupMembers.value?.find(a => a.currency === code);
@@ -1939,7 +1969,8 @@ function manageArchivedGroupMember(code: string, trigger?: HTMLElement) {
 }
 function openCreditGroupTransaction(id: number, button: HTMLButtonElement) {
   const row = creditGroupPostings.value.find(r => r.event.id === id);
-  if (row) openAccountTransaction(id, button, row.legs[0].account.id, "creditGroup");
+  const member = row?.legs[0]?.account ?? (row && creditGroupMembers.value?.[0]);
+  if (member) openAccountTransaction(id, button, member.id, "creditGroup");
 }
 const assetRowOrders = computed<Partial<Record<AssetRowView, AssetRowOrders>>>(() => prefs.value.rowOrder ?? {});
 const assetOrderPending = ref(false);
@@ -2090,9 +2121,9 @@ function assetLoanValuation(member: Row) {
 function assetValuedBalance(member: Row) {
   return assetLoanValuation(member)?.balance ?? nativeAssetBalance(member);
 }
-function cnyAssetBalance(members: Row[], debtsOnly = false) {
+function cnyAssetBalance(members: Row[], debtsOnly = false, wholeCard = false) {
   if (hidden.value) return "••••";
-  if (!valuation.value || !hasActiveBookState.value) return valuationFailed.value ? "不可用" : "读取中";
+  if (!valuation.value || !hasActiveBookState.value) return wholeCard ? "—" : valuationFailed.value ? "不可用" : "读取中";
   let cents = 0n;
   const seen = new Set<number>();
   for (const member of members) {
@@ -2100,8 +2131,8 @@ function cnyAssetBalance(members: Row[], debtsOnly = false) {
     seen.add(member.id);
     if (debtsOnly && assetValuedBalance(member) >= 0) continue;
     const value = valuation.value.balancesCny?.[member.id];
-    if (value === null) return "缺少汇率";
-    if (typeof value !== "string" || !/^-?\d+$/.test(value)) return "不可用";
+    if (value === null) return wholeCard ? "—" : "缺少汇率";
+    if (typeof value !== "string" || !/^-?\d+$/.test(value)) return wholeCard ? "—" : "不可用";
     const amount = BigInt(value);
     cents += debtsOnly ? (amount < 0n ? -amount : 0n) : amount;
   }
@@ -2117,8 +2148,22 @@ function creditGroupSubtotal(members: Row[], includedOnly = false) {
       : creditAssetMoney(debts.reduce((total, a) => total - Math.min(0, assetValuedBalance(a)), 0), code);
     return `欠款: ${text}`;
   }
-  const cents = cnyAssetBalance(debts, true);
-  return `欠款: ${typeof cents === "bigint" ? yuanSymbol.value + formatCnyCents(cents) : cents}`;
+  const grouped = new Set<number>();
+  let cardDebt = 0n;
+  for (const row of [...groupAssetRows(scoped, s.accountPresentationGroups ?? [], groupFor, groupScope).values()].flat()) {
+    if (!isMultiCurrencyCreditGroup(row.members)) continue;
+    const counted = row.members.filter(a => !includedOnly || a.included);
+    if (!counted.length) continue;
+    counted.forEach(a => grouped.add(a.id));
+    // A credited CNY contribution can reduce the total without changing any
+    // member's original-currency balance or its sign.
+    const value = cnyAssetBalance(counted, false, true);
+    if (typeof value !== "bigint") return `欠款: ${value}`;
+    if (value < 0n) cardDebt -= value;
+  }
+  const rest = debts.filter(a => !grouped.has(a.id));
+  const cents = rest.length || !grouped.size ? cnyAssetBalance(rest, true) : 0n;
+  return `欠款: ${typeof cents === "bigint" ? yuanSymbol.value + formatCnyCents(cardDebt + cents) : cents}`;
 }
 function formatCnyCents(cents: bigint) {
   // Apply the display preference to the exact sum of individually valued cents.
@@ -2143,7 +2188,7 @@ function assetRowBalance(members: Row[]) {
     if (creditRow) return creditAssetMoney(members.reduce((sum, member) => sum + assetValuedBalance(member), 0), first.currency);
     return assetMoney(members.reduce((sum, member) => sum + (assetLoanValuation(member)?.balance ?? member.balance), 0), first.currency);
   }
-  const balance = cnyAssetBalance(members);
+  const balance = cnyAssetBalance(members, false, isMultiCurrencyCreditGroup(members));
   if (typeof balance !== "bigint") return balance === "不可用" ? "余额不可用" : balance;
   return creditRow ? formatCnyMoney(balance) : `${yuanSymbol.value} ${formatCnyCents(balance)}`;
 }
@@ -2635,9 +2680,16 @@ function syncBillHistory(event: PopStateEvent) {
   }
   return false;
 }
-const billReadOnly = computed(() => !!billOrigin.value?.readOnly || archiveTransactionReadOnly.value || !!detail.value?.postings?.some(([id]: [number]) =>
-  preferences(detail.value!.book).archivedAccounts?.includes(id)));
-const canEditBill = computed(() => !!detail.value?.canEdit && !billReadOnly.value && !hidden.value && !isTransferBenefitIncome(detail.value));
+const billReadOnly = computed(() => {
+  if (billOrigin.value?.readOnly || archiveTransactionReadOnly.value) return true;
+  const row = detail.value;
+  if (!row) return false;
+  const archived: number[] = preferences(row.book).archivedAccounts ?? [];
+  return row.postings?.some(([id]: [number]) => archived.includes(id)) ||
+    creditGroupRepaymentReceipt(row)?.members.some(id => archived.includes(id)) || false;
+});
+const canEditBill = computed(() => !!detail.value?.canEdit && !billReadOnly.value && !hidden.value &&
+  !isTransferBenefitIncome(detail.value) && !isCreditGroupRepayment(detail.value));
 const billFieldEdits = computed(() => {
   const row = detail.value;
   if (!row || billFlagPending.value) return [];
@@ -2688,7 +2740,7 @@ function billAction(action: string, target: HTMLElement) {
     deleteError.value = "";
     void nextTick(() => deleteDialog.value?.showModal());
   } else if (action === "refund") {
-    if (row.canRefund) startBillEditor(action, refundSeed(row), target);
+    if (row.canRefund && !isCreditGroupRepayment(row)) startBillEditor(action, refundSeed(row), target);
     else billMessage.value = "这笔账单没有可登记的退款，或退款功能已关闭。";
   } else if (action === "copy") {
     if (billCopyDraft.value) startBillEditor("entry", billCopyDraft.value, target);
@@ -2706,7 +2758,7 @@ function editBillField(field: string, target: HTMLElement) {
 }
 async function setBillFlag(flag: "claim" | "excludeStats" | "excludeBudget") {
   const row = detail.value, owner = profileId.value, activeBook = book.value;
-  if (!row || !owner || isTransferBenefitIncome(row) || billReadOnly.value || billFlagPending.value || billEditor.value || deletion.value ||
+  if (!row || !owner || isTransferBenefitIncome(row) || isCreditGroupRepayment(row) || billReadOnly.value || billFlagPending.value || billEditor.value || deletion.value ||
       transferBenefitEditor.value || transferBenefitPending.value) return;
   billMessage.value = "";
   const epoch = billViewEpoch;
@@ -2965,7 +3017,8 @@ watch(() => {
   else { benefitAnchor.value = undefined; showBenefitReceipt(fresh.anchor); }
 });
 function accountTransactionEvent(id: number, accountId: number, view: AccountTransactionOrigin["view"] = "asset") {
-  if (view === "creditGroup") return creditGroupPostings.value.find(row => row.event.id === id && row.legs.some(leg => leg.account.id === accountId))?.event;
+  if (view === "creditGroup") return creditGroupPostings.value.find(row => row.event.id === id &&
+    (row.legs.some(leg => leg.account.id === accountId) || (!row.legs.length && creditGroupMembers.value?.some(a => a.id === accountId))))?.event;
   const event = currentBookTransaction(id);
   const account = accounts.value.find(a => a.id === accountId);
   if (!account || !event) return;
@@ -4076,7 +4129,8 @@ window.addEventListener("keydown", (e) => {
       :masked="hidden" :archived="activeAssetCreditGroup?.surface === 'archive'"
       :rows="creditGroupPostings" :projection="groupProjection" :load-failed="groupProjectionFailed"
       :debt="creditGroupDebt" :quota="creditGroup.quota" :fallback-schedule="creditGroup.schedule?.fields"
-      :choices="creditGroupChoices" :account-name="id => creditGroupNames.get(id)" :native-money="creditAssetMoney" :cny-money="formatCnyMoney"
+      :choices="creditGroupChoices" :repayment-payers="creditGroupCnyPayers"
+      :confirm-repayment="canRepayGroupCny ? confirmCreditGroupRepayment : undefined" :account-name="id => creditGroupNames.get(id)" :native-money="creditAssetMoney" :cny-money="formatCnyMoney"
       :transaction-error="accountTransactionError" @back="closeAssetCreditGroup" @transaction="openCreditGroupTransaction"
       @entry="openCreditGroupEntry" @adjust="adjustCreditGroupMember" @manage-archive="manageArchivedGroupMember" @edit="openCreditGroupEditor" />
   </dialog>

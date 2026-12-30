@@ -1,13 +1,12 @@
 """One read-only CNY statement projection for an explicitly grouped credit card."""
 from collections import defaultdict
-from decimal import Decimal, InvalidOperation
 from functools import lru_cache
 
-from .asset_preferences import archived_account_ids, book_state, settings_for, visible_events
+from .card_cny import converter, credit_partitions, repayment_amount, timeline
+from .asset_preferences import book_state, settings_for, visible_events
 from .credit import _activity, at_date, credit_display_schedule, installment_display
-from .credit_accounts import credit_profile, iso_date
+from .credit_accounts import iso_date
 from .credit_display import SCHEDULE_FIELDS, active, group_quota_accounts, repayment_benefits, verified_profile
-from .currency_catalog import converted_minor, resolve
 from .revolving_statements import current_bill, detail_calendar, period_at, statements
 from .service import apply_account_display, lookup, money, require
 from .valuation import converted_balances
@@ -79,27 +78,12 @@ def members_in_scope(state, book, ids: list[int], surface):
         raise ValueError("合并信用成员无效")
     require(ids == sorted(set(ids)), "合并信用成员无效")
     require(surface in ("visible", "hidden", "archive"), "合并信用入口无效")
-    archived = set(archived_account_ids(state, book))
-    folders = {ident: name for name, rows in settings_for(state, book).get("folders", {}).items() for ident in rows}
-    accounts = {a["id"]: a for a in state["accounts"] if a.get("assetBook") in (None, book) and not a.get("placeholder")}
     matches = [group for group in state.get("accountPresentationGroups", ()) if set(ids).intersection(group)]
-    require(len(matches) == 1 and ids[0] in accounts, "合并信用成员未获核实")
-
-    def partition(account):
-        ident = account["id"]
-        return (account["name"], account["kind"], account.get("assetBook"),
-                bool(account.get("visible")), ident in archived, folders.get(ident), credit_profile(account, state.get("mortgages", ())))
-
-    anchor = accounts[ids[0]]
-    scope = partition(anchor)
-    expected = sorted(i for i in matches[0] if i in accounts and partition(accounts[i]) == scope)
-    expected_surface = "archive" if scope[4] else "visible" if scope[3] else "hidden"
-    require(ids == expected and surface == expected_surface, "合并信用账户身份或入口已改变")
-    members = {i: accounts[i] for i in ids}
-    require(len({a["currency"] for a in members.values()}) > 1 and
-            all(credit_profile(a, state.get("mortgages", ())) == "revolving" for a in members.values()),
-            "该账户不是多币种循环信用账户")
-    return members
+    require(len(matches) == 1, "合并信用成员未获核实")
+    for members, current_surface in credit_partitions(state, book):
+        if ids == list(members) and surface == current_surface:
+            return members
+    raise ValueError("合并信用账户身份或入口已改变")
 
 
 def validate_group_entry(state, action, payload):
@@ -169,83 +153,6 @@ def configuration(state, book, members, as_of, schedule):
                 reminderTime=config.get("reminderTime", same_value(d.get("reminderTime") for d in displays)))
 
 
-def _signed_pair(event):
-    if not event or event["kind"] not in ("transfer", "repayment") or len(event["postings"]) != 2:
-        return None
-    out = [(i, n) for i, n in event["postings"] if n < 0]
-    inc = [(i, n) for i, n in event["postings"] if n > 0]
-    return (out[0], inc[0]) if len(out) == len(inc) == 1 and out[0][0] != inc[0][0] else None
-
-
-def _valuation(state, members):
-    accounts = {a["id"]: a for a in state["accounts"] if not a.get("placeholder")}
-    quotes = {}
-
-    def convert(day, ident, amount, event):
-        if not amount:
-            return 0
-        code = members[ident]["currency"]
-        offset = 0
-        pair = _signed_pair(event)
-        if pair:
-            (out, debit), (inc, receipt) = pair
-            fee = event.get("fee", 0)
-            fee = fee if type(fee) is int and 0 <= fee < -debit else 0
-            if out in members and inc in members:
-                # The two exchanged principals are internal. A real source fee
-                # still leaves this card and belongs to its native debit.
-                if ident == inc or (ident == out and amount == debit and not fee):
-                    return 0
-                if ident == out and amount == debit:
-                    amount = -fee
-            elif code != "CNY":
-                if ident == inc and amount == receipt and accounts.get(out, {}).get("currency") == "CNY":
-                    # The funding account's transfer fee isn't received by the card.
-                    return -debit - fee
-                if ident == out and amount == debit and accounts.get(inc, {}).get("currency") == "CNY":
-                    if not fee:
-                        return -receipt
-                    amount, offset = -fee, -receipt
-        if code == "CNY":
-            return amount
-        if event and event.get("currency") == code and event.get("rateTarget") == "CNY" and event.get("confirmedRate"):
-            try:
-                rate = Decimal(event["confirmedRate"])
-                if rate.is_finite() and rate > 0:
-                    return offset + converted_minor(amount, rate, "CNY")
-            except (InvalidOperation, TypeError, ValueError):
-                pass
-        key = code, day
-        if key not in quotes:
-            quotes[key] = resolve(state, code, "CNY", day)
-        quote = quotes[key]
-        return offset + converted_minor(amount, quote["rate"], "CNY") if quote else None
-
-    return convert
-
-
-def _running_balances_cny(rows, members, permitted, convert):
-    """Value the whole card after each original posting at its own dated quote.
-
-    The conversion of a transfer leg is not a quote for the existing balance.
-    Include all journal legs in the balances but emit only permitted row IDs.
-    """
-    def journal_key(row):
-        event, _ = row
-        clock = event.get("time") or "00:00"
-        return event["date"], clock + ":00" if len(clock) == 5 else clock, event["id"]
-
-    running = dict.fromkeys(members, 0)
-    values = {}
-    for event, legs in sorted(rows, key=journal_key):
-        for ident, amount in legs:
-            running[ident] += amount
-        if permitted is None or event["id"] in permitted:
-            amounts = [convert(event["date"], ident, amount, None) for ident, amount in running.items()]
-            values[event["id"]] = None if None in amounts else str(sum(amounts))
-    return values
-
-
 def group_detail(state, request):
     book, ids, surface, as_of = (request.get(k) for k in ("book", "members", "surface", "asOf"))
     require(2 <= iso_date(as_of).year <= 9997, "账单日期无效")
@@ -264,15 +171,14 @@ def group_detail(state, request):
         converted = converted_balances(dated, members.values(), amounts, "CNY", as_of)
         return None if None in converted.values() else str(sum(converted.values()))
 
-    net_debt = cny_sum({i: _activity(dated, i, signed_debt=True)[0]["debt"] for i in ids})
-    debt = None if net_debt is None else str(max(0, int(net_debt)))
+    permitted = {e["id"] for e in visible_events(scoped)} if surface == "visible" else None
+    closing, flows, balances, repayments, _ = timeline(scoped, members, as_of, permitted)
+    debt = None if closing is None else str(max(0, -closing))
     pending, progress = installment_display(dated, members)
     pending = {key: cny_sum({i: row[key] for i, row in pending.items()}) for key in ("total", "interest")} if pending else None
     benefits = repayment_benefits(dated, (verified_profile(dated, book, a) for a in members.values()), members)
     bonus_ids = {row["bonus"] for row in benefits.values()}
-    convert = _valuation(scoped, members)
-    flows = {}
-    journal_rows = []
+    convert = converter(scoped, members)
     payments = defaultdict(int)
     net = defaultdict(int)
     openings = defaultdict(int)
@@ -280,19 +186,16 @@ def group_detail(state, request):
     unknown_payments = set()
     unknown_credit = set()
     unknown_opening_debt = set()
-    permitted = {e["id"] for e in visible_events(scoped)} if surface == "visible" else None
-
     for event in scoped["events"]:
         day = event["date"]
-        legs = [(i, n) for i, n in event["postings"] if i in members]
-        if not legs:
+        payment = repayment_amount(event, members)
+        if payment is None and not any(i in members for i, _ in event["postings"]):
             continue
-        journal_rows.append((event, legs))
-        if permitted is None or event["id"] in permitted:
-            amounts = [convert(day, i, n, event) for i, n in legs]
-            flows[event["id"]] = None if None in amounts else str(sum(amounts))
         if active_cycle and period_for(day):
             dates.add(day)
+            if payment is not None and day <= as_of:
+                payments[day] += payment
+                net[day] -= payment
 
     def record(ident, day, amount, event, paid):
         if day > as_of or not (period := period_for(day)):
@@ -347,9 +250,10 @@ def group_detail(state, request):
         if any(issue <= as_of for issue in unknown_opening_debt) or (opening_due and unknown_payments):
             opening_due = None
         bill = current_bill(fields, periods, as_of, opening_due)
-        # Historical postings may use different FX rates. Do not cap a nonzero
-        # historical sum at a mark-to-market figure, but honor a proven zero.
-        if debt == "0":
+        # A missing older debit can absorb any amount of later cash.
+        if debt is None:
+            bill["remaining"] = None
+        elif debt == "0":
             bill["remaining"] = "0"
         elif bill["remaining"] is not None:
             bill["remaining"] = str(bill["remaining"])
@@ -359,5 +263,5 @@ def group_detail(state, request):
                 installmentProgress={i: row for i, row in progress.items() if i in flows},
                 repaymentBenefits={i: row for i, row in benefits.items() if i in flows and row["bonus"] in flows},
                 billingCycle=active_cycle, statements=periods, flowsCny=flows,
-                balancesCny=_running_balances_cny(journal_rows, members, permitted, convert),
+                balancesCny=balances, repaymentsCny=repayments,
                 **({"currentBill": bill} if bill is not None else {}))

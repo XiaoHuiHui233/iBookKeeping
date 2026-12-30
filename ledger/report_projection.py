@@ -189,6 +189,10 @@ class Contribution:
             rate = valid_rate(self.event.get("confirmedRate")) if self.event.get("rateTarget") == target else None
         except ValueError:
             rate = None
+        if target == "CNY" and self.event.get("cardCny"):
+            lock = next((v for v in self.event["cardCny"].values() if v["currency"] == self.event["currency"]), None)
+            if lock:
+                rate = lock["rate"]
         if rate is None:
             result.missing_currency = self.event["currency"]
             result.metrics = dict.fromkeys(self.metrics)
@@ -446,7 +450,8 @@ def report_projection(state, query, start, end, currency, history, *, today):
                                      if i in events and events[i]["book"] == source["book"])
 
     def in_scope(event):
-        return ((not accounts or any(i in accounts for i, _ in event["postings"]))
+        return ((not accounts or any(i in accounts for i, _ in event["postings"])
+                 or accounts.intersection(event.get("cardRepayment", {}).get("members", [])))
                 and (not tags or tags.intersection(event["tags"])))
 
     def in_dates(day, book):

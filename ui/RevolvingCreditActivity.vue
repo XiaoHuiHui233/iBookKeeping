@@ -8,14 +8,14 @@ import type { RevolvingStatement, CreditMinor } from "./revolvingCredit";
 const props = defineProps<{
   rows: CreditActivityRow[]; asOf: string; statements?: Record<string, RevolvingStatement>;
   money: (n: CreditMinor | bigint | undefined) => string;
-  blocked?: boolean;
+  blocked?: boolean; chronological?: boolean;
 }>();
 const emit = defineEmits<{ transaction: [id: number, trigger: HTMLButtonElement] }>();
-const groups = computed(() => groupPeriods(props.rows, props.statements));
+const groups = computed(() => groupPeriods(props.rows, props.statements, props.chronological));
 const expanded = ref(new Map<string, boolean>());
 
 function bill(statement?: RevolvingStatement) {
-  if (!statement) return {text: "未核对", issued: false};
+  if (!statement) return {text: props.chronological ? "—" : "未核对", issued: false};
   const issued = statement.statementDate <= props.asOf;
   return {text: issued ? props.money(statement.total) : "未出账", issued};
 }

@@ -169,7 +169,8 @@ def visible_events(s):
         if not prefs["enabled"] or prefs["hiddenBills"]:
             show.add(book["id"])
     return (e for e in s["events"] if e["book"] in show or
-            all(ident not in hidden for ident, _ in e["postings"]))
+            (all(ident not in hidden for ident, _ in e["postings"]) and
+             not hidden.intersection(e.get("cardRepayment", {}).get("members", ()))))
 
 
 def book_balances(s, book, accounts, cutoff=None):
@@ -185,7 +186,7 @@ def book_balances(s, book, accounts, cutoff=None):
 
 def summary(s, book, currency):
     from django.utils import timezone
-    from .valuation import converted_balances, summarize_balances, valuation_totals
+    from .valuation import converted_balances, valuation_totals
     from .historical_loan_plan import balance_projection
     lookup(s["books"], book)
     day = timezone.localdate().isoformat()
@@ -195,12 +196,17 @@ def summary(s, book, currency):
     balances = book_balances(s, book, accounts, None if include_future else day)
     display = balance_projection(s, {book})(balances, day, include_future=include_future)
     values = {**balances, **display}
-    cny = converted_balances(s, accounts, values, "CNY", day)
+    from .card_cny import stock_projection
+    cutoff = "9999-12-31" if include_future else day
+    credit_values = stock_projection(s, [book])(cutoff, {a["id"]: a for a in accounts}, split_inclusion=True)
+    cny = converted_balances(s, accounts, values, "CNY", day, fixed=credit_values)
     included = [a for a in accounts if a["included"]]
     converted = cny if currency == "CNY" else converted_balances(s, included, values, currency, day)
+    native_accounts = [a for a in included if a["currency"] == currency or currency == "CNY" and a["id"] in credit_values]
+    native_values = {**values, **credit_values} if currency == "CNY" else values
     return {
         **valuation_totals(included, converted, currency, day),
-        "native": summarize_balances(s, included, values, currency, day, convert=False),
+        "native": valuation_totals(native_accounts, native_values, currency, day),
         "balances": balances,
         # Decimal integer strings keep exact cents even for large FX results.
         # Nonzero amounts without a recorded quote are null, never zero.

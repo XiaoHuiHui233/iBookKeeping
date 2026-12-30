@@ -13,7 +13,7 @@ import LoanPlanView from "./LoanPlanView.vue";
 import Icon from "./Icon.vue";
 import { accountCreditProfile, accountInBook, assetLoanView } from "./assetPreferences";
 import { creditPostingBadge, creditRowDecorations, type CreditMinor, type RevolvingCredit } from "./revolvingCredit";
-import { creditBalance, creditRoute, creditTime, creditTone, type CreditActivityRow } from "./creditGroupDetail";
+import { creditBalance, creditGroupRepaymentLabel, creditRoute, creditTime, creditTone, isCreditGroupRepayment, type CreditActivityRow } from "./creditGroupDetail";
 import { describe } from "./currencyCatalog";
 import { bounds } from "./ledgerRange";
 import { billClock, book, month, profileId, s, timePrefs, today, type Row } from "./store";
@@ -182,7 +182,7 @@ function postingView({event, delta, balance}: Posting) {
   const discount = discounts.value.get(event.id);
   const nativeBenefit = transferBenefit(event);
   const parentId = benefitParentId(event);
-  const nativeTitle = transferBenefitTitle(event, id => currentAccounts.value.get(id),
+  const nativeTitle = isCreditGroupRepayment(event) ? creditGroupRepaymentLabel : transferBenefitTitle(event, id => currentAccounts.value.get(id),
     parentId === undefined ? undefined : shownEvents.value.get(parentId));
   const withSymbol = mobile || !!nativeTitle;
   const label = create ? "账户创建" : bonus ? "充值优惠" :

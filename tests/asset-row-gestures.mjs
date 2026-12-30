@@ -414,11 +414,11 @@ for (const Component of [Visible, Hidden]) {
   prefs.credit = {...props.credit, 52:{assetDisplay:display('CNY', {available:8800, schedule:{repaymentDay:15},
     groupQuota:{members:[52,53], availableCny:null, missingRate:true}})}};
   await nextTick();
-  assert.deepEqual(lines('.asset-row-secondary'), ['可用额度: 缺少汇率']);
+  assert.deepEqual(lines('.asset-row-secondary'), ['可用额度: —']);
   prefs.credit = {...props.credit, 52:{assetDisplay:display('CNY', {available:8800,
     groupQuota:{members:[52,999], availableCny:'99999'}})}};
   await nextTick();
-  assert.deepEqual(lines('.asset-row-secondary'), ['可用额度: 待核对'], 'an unrelated group must not expose any quota');
+  assert.deepEqual(lines('.asset-row-secondary'), ['可用额度: —'], 'an unrelated group must not expose any quota');
   prefs.masked = true;
   await nextTick();
   assert.doesNotMatch(text(root), /欠款:|总贷款:|可用额度:|[¥$]/);

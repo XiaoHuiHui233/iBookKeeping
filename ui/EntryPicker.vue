@@ -2,6 +2,7 @@
 import CurrencyField from "./CurrencyField.vue";
 import AccountBadge from "./AccountBadge.vue";
 import {bookAccounts} from "./assetPreferences";
+import { isForeignGroupPayer } from "./creditGroupDetail";
 import { appBase } from "./appBase";
 import { computed, nextTick, onMounted, onBeforeUnmount, ref } from "vue";
 import { api, s, fmt, reload, type Row, currencies } from "./store";
@@ -19,6 +20,7 @@ const p = defineProps<{
   existing?: number;
   other?: number | null;
   unassignedTransfer?: boolean;
+  foreignPayerMembers?: number[];
 }>();
 const emit = defineEmits<{ close: []; apply: [Row] }>();
 const query = ref(""),
@@ -86,6 +88,7 @@ const groups = computed(() => sections(current.value, tags.value).map(group => (
 })));
 const accounts = computed(() =>
   bookAccounts(p.draft.book,true).filter((a) =>
+    (!p.foreignPayerMembers || isForeignGroupPayer(a, p.foreignPayerMembers)) &&
     [a.name, a.kind, a.currency].join(" ").toLowerCase().includes(query.value.trim().toLowerCase()),
   ),
 );
@@ -216,7 +219,7 @@ function confirm() {
                   : tool
           }}
         </h2>
-        <button v-if="isAccount && !recurring && !adding" class="add-account" @click="beginAdd">添加账户</button>
+        <button v-if="isAccount && !recurring && !adding && !foreignPayerMembers" class="add-account" @click="beginAdd">添加账户</button>
         <button v-if="tool === '位置'" aria-label="清除位置并退出" @click="emit('apply', { location: null })">清除并退出</button>
         <button v-if="managingFavorites" @click="managingFavorites = false">返回</button>
         <button v-else-if="recurring && !adding" class="add-account" @click="beginAdd">添加账户</button>

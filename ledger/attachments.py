@@ -162,6 +162,8 @@ def backup(user):
     entries = []
     for cmd in Command.objects.filter(ledger=ledger).order_by("pk"):
         item = dict(action=cmd.action, key=cmd.key, payload=cmd.payload)
+        if "cardLocks" in cmd.result:
+            item["cardLocks"] = cmd.result["cardLocks"]
         if "calendarVersion" in cmd.result:
             item["calendarVersion"] = cmd.result["calendarVersion"]
         if "tagColorVersion" in cmd.result:
@@ -258,6 +260,7 @@ def restore(user, payload):
             executed_at=entry.get("executedAt"),
             replay=True,
             calendar_version=entry.get("calendarVersion"),
+            card_locks=entry.get("cardLocks"),
             tag_color_version=entry.get("tagColorVersion"),
             bill_flag_category_path=entry.get("billFlagCategoryPath"),
             history_proof=entry.get("historyProof"),

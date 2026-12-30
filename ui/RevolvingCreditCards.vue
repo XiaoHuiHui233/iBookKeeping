@@ -10,7 +10,7 @@ import type { Row } from "./store";
 const props = defineProps<{
   account: Row; members?: Row[]; view?: DetailCreditView; schedule?: Row; asOf: string; currency: string;
   debt: string; available: string; availableTitle?: string;
-  repay?: boolean; blocked?: boolean; adjustBlocked?: boolean; archived?: boolean; masked?: boolean;
+  repay?: boolean; repaymentLabel?: string; blocked?: boolean; adjustBlocked?: boolean; archived?: boolean; masked?: boolean;
 }>();
 const emit = defineEmits<{adjust: [event: MouseEvent]; repayment: [event: MouseEvent];
   billRepayment: [event: MouseEvent, cap: BillRepayment]}>();
@@ -28,7 +28,7 @@ const pending = computed(() => !!props.view?.pendingInstallments &&
   (props.view.pendingInstallments.total === null || positive(props.view.pendingInstallments.total)));
 function money(amount: CreditMinor | undefined, symbol = true) {
   if (props.masked) return "••••";
-  return detailMoney(amount, props.currency, symbol, amount === null && props.members ? "缺少汇率" : "—");
+  return detailMoney(amount, props.currency, symbol);
 }
 function closeOptions(restore = true) {
   choosing.value = false;
@@ -63,7 +63,7 @@ const payable = computed(() => {
 <template>
   <section class="revolving-card revolving-debt" :class="{'revolving-with-pending':pending}" aria-label="信用账户欠款">
     <CreditDetailIdentity :account="account" :members="members">
-      <button v-if="repay" type="button" :disabled="blocked" @click="!blocked && emit('repayment', $event)">还款</button>
+      <button v-if="repay" type="button" :disabled="blocked" @click="!blocked && emit('repayment', $event)">{{ repaymentLabel ?? '还款' }}</button>
       <slot name="more" />
     </CreditDetailIdentity>
     <p class="revolving-caption">{{ archived && !members ? '账户余额' : '当前欠款' }} ({{ currency }})</p>

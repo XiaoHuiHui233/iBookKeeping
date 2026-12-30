@@ -7,6 +7,7 @@ import { catalog as tagCatalog } from "./tagCatalog";
 import { converted, entryCurrency, useQuotes } from "./currencyCatalog";
 import { currencies, fractionDigits, fxPrefs } from "./store";
 import {bookAccounts,preferences,recommended,billVisible,postingAccount} from "./assetPreferences";
+import { isForeignGroupPayer, type CreditGroupEntry } from "./creditGroupDetail";
 import NumericKeypad from "./NumericKeypad.vue";
 import { prefs as appearance } from "./deviceAppearance";
 import { editExpression, numericKey } from "./numericInput";
@@ -47,7 +48,7 @@ const mode = ref<Mode>(prefilled
   : seed.repayTo ? "transfer" : seed.operation ?? defaultMode);
 const f = reactive({ ...seed, tags: [...seed.tags] } as Row);
 const assetEntry = seed.scopedAssetEntry === true;
-const groupEntry = seed.assetGroupEntry as import("./creditGroupDetail").CreditGroupEntry | undefined;
+const groupEntry = seed.assetGroupEntry as CreditGroupEntry | undefined;
 const groupRepayment = groupEntry?.side === "to";
 const billRepayment = seed.billRepayment as import("./creditDetailSummary").BillRepayment | undefined;
 const lockedRepayment = groupRepayment || !!billRepayment;
@@ -204,7 +205,9 @@ function clearAccount(event: MouseEvent) {
 async function closeTool(change?:Row) {
   if (change) {
     if ("files" in change) files.value = change.files;
-    else if (tool.value === "转出账户") source.value = change.account;
+    else if (tool.value === "转出账户") {
+      if (!groupRepayment || isForeignGroupPayer(postingAccount(f.book, change.account), groupEntry!.members)) source.value = change.account;
+    }
     else if (tool.value === "转入账户") target.value = change.account;
     else {
       if ("account" in change) accountManual.value=true;
@@ -326,8 +329,9 @@ function payload() {
   if(seed.copied && (owner!==profileId.value || activeBook.value!==seed.book || f.book!==seed.book)) throw Error("账本已切换，请重新复制");
   if (assetEntry && (owner !== profileId.value || activeBook.value !== seed.book || f.book !== seed.book))
     throw Error("账本已切换，请重新打开账户");
-  if (groupEntry && (groupRepayment ? (!transfer || target.value !== seed.repayTo || groupEntry.members.includes(source.value ?? -1))
-      : account !== seed.account)) throw Error("整卡记账端已改变，请重新选择金额币种");
+  if (groupEntry && (groupRepayment ? (!transfer || target.value !== seed.repayTo || groupEntry.currency === "CNY" ||
+      !isForeignGroupPayer(postingAccount(f.book, source.value), groupEntry.members))
+      : account !== seed.account)) throw Error(groupRepayment ? "请选择卡外外币付款账户；人民币扣款请使用人民币整卡还款" : "整卡记账端已改变，请重新选择金额币种");
   if (billRepayment && (!transfer || target.value !== seed.repayTo)) throw Error("还款账户已改变，请重新打开账单");
   if (!editing) {
     const selected = transfer ? [account, target.value] : [account];
@@ -517,7 +521,7 @@ async function save(again: boolean) {
 </script>
 <template>
   <div class="entry-backdrop" :class="{'template-editor':savingTemplate}">
-    <EntryPicker v-if="tool" :tool="tool" :draft="{...f, account:tool==='转出账户'?source:tool==='转入账户'?target:f.account}" :files="files" :owner="owner" :existing="committed || (editing?seed.id:undefined)" :other="tool==='转出账户'?target:tool==='转入账户'?source:undefined" :unassigned-transfer="optionalTransfer" @close="closeTool()" @apply="closeTool"/>
+    <EntryPicker v-if="tool" :tool="tool" :draft="{...f, account:tool==='转出账户'?source:tool==='转入账户'?target:f.account}" :files="files" :owner="owner" :existing="committed || (editing?seed.id:undefined)" :other="tool==='转出账户'?target:tool==='转入账户'?source:undefined" :unassigned-transfer="optionalTransfer" :foreign-payer-members="groupRepayment && tool === '转出账户' ? groupEntry?.members : undefined" @close="closeTool()" @apply="closeTool"/>
     <CategoryManager v-if="managing" :book="f.book" :owner="owner" :initial="mode" @close="managing=false"/>
     <section
       class="entry-sheet"

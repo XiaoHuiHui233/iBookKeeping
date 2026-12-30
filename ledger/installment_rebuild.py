@@ -132,7 +132,7 @@ def owned_events(ledger, state, plan):
     require(owned == actual and all(events[i]["kind"] in ("installment", "principal")
                                     and events[i]["book"] == plan["params"]["book"] for i in owned),
             "存在无法核实来源的计划流水")
-    automatic_fields = set("id book date time timezone kind postings expense income currency category note tags location excludeStats excludeBudget plan executedAt revision".split())
+    automatic_fields = set("id book date time timezone kind postings expense income currency category note tags location excludeStats excludeBudget plan executedAt revision cardCny".split())
     require(all(events[i].keys() <= automatic_fields for i in owned), "流水含迁入资料或手工补充字段，须保留")
     return owned, retained
 

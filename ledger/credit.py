@@ -202,6 +202,7 @@ def add_group_quotas(state, book, as_of, rows):
     from .credit_display import COLLECTION, group_quota_accounts
     from .asset_preferences import archived_account_ids
     from .credit_groups import CONFIGURATIONS, members_in_scope
+    from .card_cny import available_cny, repayment_amount
     from .valuation import converted_balances
 
     for profile in state.get(COLLECTION, ()):
@@ -218,18 +219,17 @@ def add_group_quotas(state, book, as_of, rows):
         display: dict[str, list[int] | str | bool | None] = dict(members=sorted(accounts), availableCny=None)
         native[anchor]["groupQuota"] = display
         observation = quota.get("observation")
-        if (observation and observation["date"] == as_of and
+        if (observation and observation["date"] == as_of and not any(repayment_amount(e, accounts) for e in state["events"]) and
                 all(observation["balances"][str(ident)] == a["balance"] for ident, a in accounts.items())):
             display.update(availableCny=str(observation["availableCny"]), observed=True)
             continue
         if quota.get("mode") == "shared" and "limitCny" in quota:
             if any(row["reserved"] is None for row in native.values()):
                 continue
-            # Net the dated balance and quota adjustment in each original
-            # currency before valuing it. A posted term moves between the two;
-            # excess credit in one currency cannot release another's usage.
-            amounts = {ident: max(0, native[ident]["reserved"] - a["balance"]) for ident, a in accounts.items()}
-            total, direction = quota["limitCny"], -1
+            display["availableCny"] = available_cny(state, accounts, native, quota["limitCny"], as_of)
+            if display["availableCny"] is None:
+                display["missingRate"] = True
+            continue
         elif quota.get("mode") == "independent":
             if any(row["available"] is None or row.get("observed") for row in native.values()):
                 continue
@@ -270,12 +270,9 @@ def add_group_quotas(state, book, as_of, rows):
             display.pop(field, None)
         if config["limitCny"] is None or any(row["reserved"] is None for row in native.values()):
             continue
-        amounts = {ident: max(0, native[ident]["reserved"] - a["balance"]) for ident, a in accounts.items()}
-        converted = converted_balances(state, accounts.values(), amounts, "CNY", as_of)
-        if None in converted.values():
+        display["availableCny"] = available_cny(state, accounts, native, int(config["limitCny"]), as_of)
+        if display["availableCny"] is None:
             display["missingRate"] = True
-        else:
-            display["availableCny"] = str(int(config["limitCny"]) - sum(converted.values()))
 
 
 def summary(state, ident, month, *, as_of=None):
