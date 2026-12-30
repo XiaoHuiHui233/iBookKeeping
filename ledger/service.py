@@ -522,6 +522,9 @@ def mutate(s, action, p, *, protected=(), native_opening=None, stamp=None, manua
     if action in ("deleteEntry", "refund") and "book" in p and not replaying.get():
         ident = p["event"] if action == "refund" else p["id"]
         require(lookup(s["events"], ident)["book"] == p["book"], "流水不属于当前账本")
+    if action == "repayCreditGroup":
+        from .card_cny import repay
+        return repay(s, p)
     if action == "setTransferBenefit":
         from .transfer_benefits import change
         return change(s, p)
@@ -655,7 +658,7 @@ def amendment_handlers():
 
 
 @transaction.atomic
-def apply(user, action, p, key, *, executed_at=None, replay=False, calendar_version=None, manual_claim=False, history_proof=None, strict_currency=False, internal_archived_savings=False, tag_color_version=None, portable_tags=False, bill_flag_category_path=None):
+def apply(user, action, p, key, *, executed_at=None, replay=False, calendar_version=None, manual_claim=False, history_proof=None, strict_currency=False, internal_archived_savings=False, tag_color_version=None, portable_tags=False, bill_flag_category_path=None, card_locks=None):
     from .installments import ACTIONS as installment_actions
     from .historical_installments import RESUME
     from .tags import COLOR_VERSION, color_version, uses_color_version
@@ -663,6 +666,11 @@ def apply(user, action, p, key, *, executed_at=None, replay=False, calendar_vers
             and tag_color_version == COLOR_VERSION and uses_color_version(action, p)), "标签配色日志版本无效")
     require(bill_flag_category_path is None or (replay and action == "setBillFlag" and type(bill_flag_category_path) is str),
             "流水标记分类证据无效")
+    from .card_cny import validate_repayment, before_write, freeze
+    require(card_locks is None or (replay and type(card_locks) is dict), "整卡金额只读")
+    require(not {"cardCny", "cardRepayment", "cardLocks"}.intersection(p), "整卡金额只读")
+    if action == "repayCreditGroup":
+        validate_repayment(p, user.pk, replay)
     if action == "setTransferBenefit":
         from .transfer_benefits import validate_request
         validate_request(p, user.pk, replay)
@@ -777,7 +785,14 @@ def apply(user, action, p, key, *, executed_at=None, replay=False, calendar_vers
         from .historical import digest
         require(prior.action == action and digest(prior.payload) == digest(p), "请求编号已用于不同操作")
         return prior.result
+    if prior and action == "repayCreditGroup":
+        # Owner is a live request guard, not the destination identity of an
+        # imported journal. Only the current user's own ledger was locked.
+        require(prior.action == action and {**prior.payload, "owner": p["owner"]} == p, "请求编号已用于不同操作")
+        return prior.result
     if prior and (prior.action, prior.payload) == (action, p):
+        if "cardLocks" in prior.result:
+            return {k: v for k, v in prior.result.items() if k != "cardLocks"}
         if action == "setBillFlag":
             require(not replay or prior.result.get("billFlagCategoryPath") == bill_flag_category_path, "流水标记分类证据冲突")
             return {"id": prior.result["id"]}
@@ -833,6 +848,7 @@ def apply(user, action, p, key, *, executed_at=None, replay=False, calendar_vers
         action == "tick" and p.get("group") == "rules")
     require(calendar_version is None or calendar_version == 2 and calendar_action, "周期日历版本无效")
     legacy = replay and calendar_version is None
+    seq, prior_basis = s["seq"], before_write(s, action, data)
     calendar_token = legacy_month_days.set(legacy)
     token = replaying.set(replay)
     tag_token = color_version.set((tag_color_version or 0) if replay else COLOR_VERSION)
@@ -856,6 +872,10 @@ def apply(user, action, p, key, *, executed_at=None, replay=False, calendar_vers
         replaying.reset(token)
         legacy_month_days.reset(calendar_token)
     result = {"id": obj.get("id", 0)}
+    if action in ("editAccount", "assetPreferences") and s.get("accountPresentationGroups"):
+        from .card_cny import validate_payment_targets
+        validate_payment_targets(s)
+    frozen = freeze(s, seq, prior_basis, replay, card_locks)
     if action == "editCreditGroup":
         result["revision"] = obj["revision"]
     if tag_color_version is not None or not replay and uses_color_version(action, data):
@@ -894,6 +914,8 @@ def apply(user, action, p, key, *, executed_at=None, replay=False, calendar_vers
     ledger.state = s
     ledger.save(update_fields=["state"])
     journal_result = result if bill_flag_category_path is None else {**result, "billFlagCategoryPath": bill_flag_category_path}
+    if frozen:
+        journal_result = {**journal_result, "cardLocks": frozen}
     Command.objects.create(
         ledger=ledger, key=key, action=action, payload=p if replay else data, result=journal_result
     )

@@ -83,7 +83,7 @@ def posting_rows(state, rows, owner):
             delete_reason = ""
         return {
             **({"canSetTransferBenefit": True} if not edit_reason and eligible(state, row, adjusted) else {}),
-            "canEdit": not edit_reason,
+            "canEdit": not edit_reason and "cardRepayment" not in row,
             "editBlockReason": edit_reason,
             "deleteBlockReason": delete_reason,
             "canDelete": not delete_reason,

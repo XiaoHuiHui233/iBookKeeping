@@ -32,7 +32,7 @@ def fixture(ledger, entry):
         dict(id=4, name="Imported", kind="借入", subtype="贷记卡", balance=0, source_id="card-b", currency="CNY", included=True),
         dict(id=5, name="Funding", kind="钱包", balance=0, currency="USD", included=True),
     ], events=[dict(id=6, book=1, kind="opening", date="2026-12-01", time="00:00", currency="USD",
-                   expense=0, income=0, postings=[[3, -2000]], tags=[], note="")])
+                   expense=0, income=0, postings=[[3, -2000]], tags=[], note="", rateTarget="CNY", confirmedRate="7.125")])
     params = dict(book=1, account=3, currency="USD", mode="purchase", date="2027-01-05", count=3,
                   startOrdinal=1, name="Fixture plan", amount="120", interest="0", releaseAmount="0",
                   rounding="half", digits=2, upfront=False, roundFirst=False, interestFirst=False, interestQuotaFirst=False)
@@ -192,8 +192,8 @@ class CreditDisplay(TestCase):
         self.ledger.save(update_fields=["state"])
         status, missing = self.api("creditGroup", params)
         self.assertEqual(status, 200)
-        self.assertIsNone(missing["statements"]["2026-11-20"]["total"])
-        self.assertEqual(missing.get("currentBill"), dict(month="2026-12", remaining=None))
+        self.assertEqual(missing["statements"]["2026-11-20"]["total"], "13000")
+        self.assertEqual(missing.get("currentBill"), dict(month="2026-12", remaining="13000"))
 
     def test_group_uses_one_calendar_and_dated_rates_or_actual_settlement(self):
         state = self.ledger.state
@@ -211,13 +211,13 @@ class CreditDisplay(TestCase):
             return dict(id=ident, book=1, kind=kind, date=day, time="12:00", currency=currency,
                         expense=0, income=0, postings=postings, tags=[], note="", **values)
         state["events"] += [
-            row(20, "2026-12-23", "USD", "expense", [[3, -1000]]),
+            row(20, "2026-12-23", "USD", "expense", [[3, -1000]], rateTarget="CNY", confirmedRate="7.125"),
             row(21, "2026-12-24", "USD", "expense", [[3, -500]], confirmedRate="8.2", rateTarget="CNY"),
             row(22, "2026-12-25", "USD", "transfer", [[3, -500], [8, 3700]]),
             row(23, "2027-01-02", "CNY", "repayment", [[4, -7400], [3, 1000]], gross=7100, fee=300),
-            row(24, "2027-01-03", "HKD", "expense", [[8, -200]]),
+            row(24, "2027-01-03", "HKD", "expense", [[8, -200]], rateTarget="CNY", confirmedRate="0.9"),
             {**row(25, "2027-01-03", "USD", "expense", [[3, -1000]]), "book": 2},
-            row(26, "2027-01-15", "USD", "expense", [[3, -300]]),
+            row(26, "2027-01-15", "USD", "expense", [[3, -300]], rateTarget="CNY", confirmedRate="9"),
         ]
         self.ledger.save(update_fields=["state"])
         params = dict(book=1, members=[3, 8], asOf="2027-01-05", surface="visible")
@@ -226,16 +226,16 @@ class CreditDisplay(TestCase):
         self.assertEqual(result["members"], [3, 8])
         self.assertEqual(result["billingCycle"]["statementDate"], "2027-01-24")
         self.assertEqual(result["flowsCny"], {"6": "-14250", "20": "-7125", "21": "-4100", "22": "0", "23": "7100", "24": "-180", "26": "-2700"})
-        # The USD confirmed settlement rate prices that transaction, not all USD
-        # already on the card. HKD before its first dated quote remains unknown.
-        self.assertEqual(result["balancesCny"], {"6": "-14250", "20": "-21375", "21": "-24938", "22": None,
-                                               "23": "-18045", "24": "-18225", "26": "-26550"})
+        # Exact internal exchanges do not revalue the previous USD balance.
+        self.assertEqual(result["balancesCny"], {"6": "-14250", "20": "-21375", "21": "-25475", "22": "-25475",
+                                               "23": "-18375", "24": "-18555", "26": "-21255"})
         dec, jan = (result["statements"][issue] for issue in ["2026-12-24", "2027-01-24"])
         self.assertEqual((dec["total"], dec["remaining"], dec["repaymentDate"]), ("7125", "25", "2027-01-11"))
         self.assertEqual((jan["start"], jan["total"], jan["remaining"]), ("2026-12-24", "4280", "4280"))
         for change in [dict(members=[3, 4, 8]), dict(members=[3]), dict(surface="archive"), dict(book=999), dict(owner=-1)]:
             self.assertEqual(self.api("creditGroup", {**params, **change})[0], 400, change)
         state["settings"]["rates"].pop("HKD/CNY")
+        state["events"][5].pop("confirmedRate")  # deliberately unpriced legacy entry
         self.ledger.save(update_fields=["state"])
         _, missing = self.api("creditGroup", params)
         self.assertIsNone(missing["flowsCny"]["24"])
@@ -299,7 +299,7 @@ class CreditDisplay(TestCase):
                 a.update(visible=True, accountDisplay=dict(statementDay=24, repaymentDay=12))
             def row(i, day, kind, postings, source, income=0):
                 return dict(id=i, book=1, kind=kind, date=day, time="12:00", currency="USD", expense=0,
-                            income=income, postings=postings, tags=[], note="not a matching key",
+                            income=income, postings=postings, tags=[], note="not a matching key", rateTarget="CNY", confirmedRate="7.125",
                             historical=dict(source_ids=[source]))
             state["events"] += [row(20, "2026-12-20", "expense", [[3, -1500]], "sample-charge"),
                                 row(21, "2027-01-02", "transfer", [[5, -1000], [3, 1000]], "sample-payment"),
@@ -356,7 +356,7 @@ class CreditDisplay(TestCase):
 
         def event(i, day, kind, legs, sid, **details):
             return dict(id=i, book=1, kind=kind, date=day, time="12:00", currency="USD",
-                        postings=legs, tags=[], note="", historical=dict(source_ids=[sid]),
+                        postings=legs, tags=[], note="", historical=dict(source_ids=[sid]), rateTarget="CNY", confirmedRate="5",
                         **(dict(expense=0, income=0) | details))
 
         state["events"] = [event(20, "2026-12-01", "expense", [[3, -10000]], "sample-bill", expense=10000),
@@ -440,7 +440,7 @@ class CreditDisplay(TestCase):
         state["settings"]["rates"].clear()
         self.ledger.state = state
         self.ledger.save(update_fields=["state"])
-        self.assertEqual(read("2027-01-06"), (None, dict(total=None, interest=None), None))
+        self.assertEqual(read("2027-01-06"), ("14250", dict(total=None, interest=None), None))
 
     def test_observation_stays_an_observation_and_unknown_holds_never_imply_zero(self):
         payload = {**self.payload, "holds":[], "observation":dict(date="2026-12-29", balance=-2000, available=999)}
@@ -576,7 +576,8 @@ class CreditDisplay(TestCase):
         state["accounts"].extend([{**usd, "id": 8, "source_id": "card-hkd", "currency": "HKD"},
                                   {**usd, "id": 9, "source_id": "card-gbp", "currency": "GBP"}])
         state["accountPresentationGroups"] = [[4, 9, 3, 8]]
-        state["events"][0]["postings"].extend([[4, -50000], [8, -1000], [9, -1000]])
+        for i, amount, code, rate in [(4,-50000,"CNY",None), (8,-1000,"HKD","0.9"), (9,-1000,"GBP","9")]:
+            state["events"].append(dict(state["events"][0], id=30+i, currency=code, postings=[[i,amount]], confirmedRate=rate))
         state["settings"]["rates"].update({"HKD/CNY": {"2026-12-01": "0.9"}, "GBP/CNY": {"2026-12-01": "9"}})
         self.ledger.save(update_fields=["state"])
         payload = self.group_payload(mode="shared", limitCny=200000)

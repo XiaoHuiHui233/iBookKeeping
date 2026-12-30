@@ -107,6 +107,8 @@ def operation_label(state, event):
         return "确认欠款" if event.get("mortgage") else None
     if kind not in ("transfer", "repayment", "principal"):
         return None
+    if kind == "repayment" and event.get("cardRepayment"):
+        return "还款"
     if kind == "repayment" and event.get("mortgage"):
         for mortgage in state.get("mortgages", []):
             if mortgage["id"] == event["mortgage"] and any(

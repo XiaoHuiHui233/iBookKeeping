@@ -161,12 +161,16 @@ def report(s, p, compare=True, *, owner=None, definitions=None, history=None):
                 ranks[path] = ranks.get(path, 0) + amount
                 root = row["root"]
                 root_ranks[root] = root_ranks.get(root, 0) + amount
+    cards = None
+    if currency == "CNY" and p.get("convert") and s.get("accountPresentationGroups"):
+        from .card_cny import stock_projection
+        cards = stock_projection(s, books, cutoffs={b: today for b in capped})
     for dt, row in days.items():
         for ident, delta in changes.get(dt, []):
             accounts[ident] += delta
         row["surplus"] = row["income"] - row["expense"]
         values = {**accounts, **loan_balances(accounts, dt)}
-        totals = summarize_balances(s, valued_accounts, values, currency, dt, convert=bool(p.get("convert")))
+        totals = summarize_balances(s, valued_accounts, values, currency, dt, convert=bool(p.get("convert")), cards=cards)
         if p.get("convert"):
             row.update(totals)
         else:

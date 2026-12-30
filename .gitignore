@@ -7510,3 +7510,6 @@
 !/tests/transfer-benefit-detail.mjs
 !/ui/TransferBenefitSheet.vue
 !/ui/transferBenefitPosting.ts
+!/ledger/card_cny.py
+!/ledger/management/commands/audit_credit_cny.py
+!/tests/test_card_cny.py

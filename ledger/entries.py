@@ -163,6 +163,10 @@ def delete_entry(s, p, protected=()):
         row, edit_block_reason(row, linked_events(s)), protected, latest_adjustments(s)
     )
     require(not reason, reason)
+    if "cardRepayment" in row:
+        check_bill_version(s, row, p)
+        from .asset_preferences import archived_account_ids
+        require(not set(row["cardRepayment"]["members"]).intersection(archived_account_ids(s, row["book"])), "归档整卡只读")
     if "transferBenefit" in row:
         from .transfer_benefits import linked_income, revoke
         check_bill_version(s, row, p)
@@ -221,6 +225,7 @@ def correct(s, p):
     require(not reason, reason)
     if old["kind"] == "transfer":
         require(type(p["book"]) is int and p["book"] == old["book"], "不能移动原流水")
+    require("cardRepayment" not in old, "整卡还款请撤销后重新入账")
     base = old
     if "transferBenefit" in old:
         check_bill_version(s, old, p)

@@ -38,7 +38,7 @@ def set_rate(s, p):
     return {}
 
 
-def converted_balances(s, accounts, balances, target, day):
+def converted_balances(s, accounts, balances, target, day, *, fixed=None):
     """Value each account at the same recorded quote and cutoff as asset totals."""
     supported_currency(target)
     date.fromisoformat(day)
@@ -46,6 +46,9 @@ def converted_balances(s, accounts, balances, target, day):
     result = {}
     for account in accounts:
         ident, source = account["id"], account["currency"]
+        if fixed is not None and ident in fixed:
+            result[ident] = fixed[ident]
+            continue
         amount = balances.get(ident, 0)
         if amount and source != target:
             if source not in quotes:
@@ -72,14 +75,18 @@ def value_accounts(s, target, day, ids=None, balances=None):
                     if ident in accounts:
                         balances[ident] += delta
     values = {**balances, **balance_projection(s)(balances, day)}
-    return summarize_balances(s, accounts.values(), values, target, day)
+    from .card_cny import stock_projection
+    cards = stock_projection(s, [b["id"] for b in s.get("books", ())]) if target == "CNY" else None
+    return summarize_balances(s, accounts.values(), values, target, day, cards=cards)
 
 
-def summarize_balances(s, accounts, balances, target, day, *, convert=True):
+def summarize_balances(s, accounts, balances, target, day, *, convert=True, cards=None):
     if not convert:
         accounts = [account for account in accounts if account["currency"] == target]
         return valuation_totals(accounts, {a["id"]: balances.get(a["id"], 0) for a in accounts}, target, day)
-    return valuation_totals(accounts, converted_balances(s, accounts, balances, target, day), target, day)
+    fixed = cards(day, {a["id"]: a for a in accounts}) if cards and target == "CNY" else None
+    amounts = converted_balances(s, accounts, balances, target, day, fixed=fixed)
+    return valuation_totals(accounts, amounts, target, day)
 
 
 def valuation_totals(accounts, converted, target, day):
