@@ -218,7 +218,7 @@ globalThis.fetch = async (url, opts) => {
         pendingInstallments:march ? {total:'2345', interest:'120'} : null,
         repaymentBenefits:march ? {7815:{bonus:7816, amount:120, currency:'HKD'}} : {},
         installmentProgress:march ? {7810:{ordinal:2, count:5}} : {},
-        flowsCny:{7810:'-3600', 7811:'0', 7812:null, 7815:'840', 7816:'109'},
+        flowsCny:{7810:'-3600', 7811:'0', 7812:null, 7815:'840', 7816:'109'}, repaymentsCny:{7815:'990'},
         balancesCny:{7810:'-7200', 7811:'-3600', 7812:null, 7815:'0', 7816:'-840'}};
       if (groupProjectionDelay) await groupProjectionDelay;
       break;
@@ -2010,7 +2010,8 @@ for (const [name, expected, rowAmount, exclusions] of [
   const name = '宽屏合成外币卡', standalone = '更名后独立人民币卡';
   const common = {...account, name, kind:'信贷', subtype:'信用卡', included:true};
   s.accounts.push({...common, id:75, currency:'GBP'}, {...common, id:73, currency:'USD'},
-    {...common, id:74, currency:'HKD'}, {...common, id:76, currency:'CNY', name:standalone});
+    {...common, id:74, currency:'HKD'}, {...common, id:76, currency:'CNY', name:standalone},
+    {...account,id:7901,name:'合成外币付款端',currency:'USD',kind:'钱包',included:false});
   s.accountPresentationGroups = [[76,74,73,75]];
   await settle();
   const nameButton = find(e => e.props['aria-label'] === `${name}详情`);
@@ -2036,7 +2037,7 @@ for (const [name, expected, rowAmount, exclusions] of [
     {...source, id:7812, book:8, date:'2024-03-02', kind:'income', currency:'HKD', postings:[[74,738]], note:'外币收入'},
     {...source, id:7813, book:8, date:'2024-03-05', kind:'expense', currency:'CNY', postings:[[76,-600]], note:'独立卡不进入'},
     {...source, id:7814, book:9, date:'2024-03-06', kind:'expense', currency:'GBP', postings:[[75,-600]], note:'另一本账不进入'},
-    {...source, id:7815, book:8, date:'2024-03-01', time:'12:00:02', kind:'repayment', currency:'HKD', postings:[[5,-990],[74,930]], note:'合成还款备注'},
+    {...source, id:7815, book:8, date:'2024-03-01', time:'12:00:02', kind:'repayment', currency:'CNY', postings:[[3,-990],[74,930]], note:'合成还款备注'},
     {...source, id:7816, book:8, date:'2024-03-01', time:'12:00:01', kind:'income', currency:'HKD', postings:[[74,120]], note:'合成原始优惠'},
   ];
   s.events.push(...mixed);
@@ -2044,23 +2045,23 @@ for (const [name, expected, rowAmount, exclusions] of [
   await clickAssetTarget(quota);
   const grouped = find(e => e.type === 'dialog' && e.props['data-credit-group'] === '8/73,74,75');
   const groupPostings = descendants(grouped).filter(e => e.type === 'button' && e.props['data-event-id']);
-  assert.deepEqual(groupPostings.map(e => e.props['data-event-id']), [7810, 7811, 7812, 7816, 7815], 'one row per original event; verified benefit immediately precedes the related repayment');
+  assert.deepEqual(groupPostings.map(e => e.props['data-event-id']), [7810, 7811, 7812, 7815, 7816], 'one row per event, ordered by date, seconds and ID');
   assert.match(contents(groupPostings[1]), /USD.*HKD/);
   const periods = descendants(grouped).filter(e => e.type === 'details' && e.props['data-statement-date']);
   assert.deepEqual(periods.map(e => e.props['data-statement-date']), ['2024-03-24']);
   assert.equal(periods[0].children[0].props[creditPeriodScope], true);
   assert.equal(groupPostings[0].props[creditPostingScope], true);
-  assert.match(contents(periods[0].children[0]), /2024年03月\s*02月24日 - 03月23日\s*账单金额: ¥21\.30000.*流出: ¥36\.00000.*流入: 缺少汇率/);
-  assert.match(contents(groupPostings[0]), /-¥36\.00000.*欠款：¥72\.00000/);
+  assert.match(contents(periods[0].children[0]), /2024年03月\s*02月24日 - 03月23日\s*账单金额: ¥21\.30000.*流出: ¥36\.00000.*流入: —/);
+  assert.match(contents(groupPostings[0]), /−£4\.00000.*欠款：¥72\.00000/);
   assert.match(contents(groupPostings[0]), /分期 2\/5/);
   assert.equal(descendants(groupPostings[0]).filter(e => e.type === 'small' && contents(e) === '分期 2/5').length, 1);
   assert.ok(descendants(groupPostings[0]).some(e => e.props['data-category-path'] === '示例' && e.props.style?.backgroundColor === '#eb6755'));
   assert.doesNotMatch(contents(groupPostings[0]), /不计收支/);
-  assert.match(contents(groupPostings[2]), /HK\$7\.38000.*待核对/);
-  assert.match(contents(groupPostings[3]), /还款优惠.*03-01 12:00 · 还款.*\+¥1\.09000/);
-  assert.match(contents(groupPostings[4]), /还款.*合成还款备注.*测试账户 ➜ .*优惠 ¥1\.09000.*\+¥8\.40000.*余额：¥0\.00000/);
-  assert.equal(groupPostings[3].props['data-credit-tone'], 'benefit');
-  assert.equal(groupPostings[4].props['data-credit-tone'], 'payment');
+  assert.match(contents(groupPostings[2]), /HK\$7\.38000—/);
+  assert.match(contents(groupPostings[3]), /还款.*合成还款备注.*测试账户 ➜ .*优惠 ¥1\.09000.*\+¥9\.90000.*余额：¥0\.00000/);
+  assert.match(contents(groupPostings[4]), /还款优惠.*03-01 12:00 · 还款.*\+HK\$1\.20000/);
+  assert.equal(groupPostings[3].props['data-credit-tone'], 'payment');
+  assert.equal(groupPostings[4].props['data-credit-tone'], 'benefit');
   const creditNav = descendants(grouped).find(e => e.type === 'header' && e.children.some(child => child.type === 'h1' && child.text === '账户详情'));
   assert.equal(creditNav?.props.class, 'credit-detail-nav', 'the real multi-currency detail uses the shared credit navigation');
   assert.ok('data-v-creditdetailnav-fixture' in creditNav.props);
@@ -2088,10 +2089,10 @@ for (const [name, expected, rowAmount, exclusions] of [
   history.back();
   await settle();
   assert.ok(document.activeElement === groupPostings[1]);
-  assert.match(contents(await openPosting(groupPostings[3], 7816)), /合成原始优惠/);
+  assert.match(contents(await openPosting(groupPostings[4], 7816)), /合成原始优惠/);
   history.back();
   await settle();
-  assert.ok(document.activeElement === groupPostings[3]);
+  assert.ok(document.activeElement === groupPostings[4]);
   const pencil = descendants(grouped).find(e => e.props['aria-label'] === '调整余额');
   pencil.props.onClick({currentTarget:pencil});
   await settle();
@@ -2138,8 +2139,8 @@ for (const [name, expected, rowAmount, exclusions] of [
   assert.ok(document.activeElement === entry, `returning from entry restores focus; got ${document.activeElement?.props['aria-label']} (${document.activeElement?.props.class})`);
   const capped = find(groupButton('本期还款'));
   assert.equal(capped.props.disabled, true, 'the CNY aggregate never becomes a guessed native repayment cap');
-  const repay = find(groupButton('还款'));
-  assert.equal(repay.props.disabled, false, 'ordinary repayment retains the native currency chooser');
+  const repay = find(groupButton('原币还款'));
+  assert.equal(repay.props.disabled, false, 'foreign repayment retains the native currency chooser');
   repay.props.onClick({currentTarget:repay});
   await settle();
   await click(groupButton('HKD'));
@@ -2151,7 +2152,10 @@ for (const [name, expected, rowAmount, exclusions] of [
   assert.equal(find(acctButton('交换账户')).props.disabled, true);
   await click(acctButton('转出账户'));
   const accountPicker = find(e => e.type === 'dialog' && e.props['data-tool'] === 'account' && e.open);
-  await click(e => descendants(accountPicker).includes(e) && e.props.class === 'account-row' && contents(e).includes('测试账户'));
+  const payerRows = descendants(accountPicker).filter(e => e.props.class === 'account-row');
+  assert.ok(!payerRows.some(e => /测试账户.*CNY/.test(contents(e))), 'CNY cannot fund the old per-currency group route');
+  assert.ok(!payerRows.some(e => contents(e).includes(name)), 'other members cannot fund the same card');
+  await click(e => payerRows.includes(e) && contents(e).includes('合成外币付款端'));
   await click(e => descendants(accountPicker).includes(e) && e.props.class === 'confirm');
   const actual = find(e => e.type === 'input' && e.parent?.props.class === 'entry-received');
   assert.equal(actual.props.value ?? '', '', 'a received amount is not auto-converted');
@@ -2161,6 +2165,26 @@ for (const [name, expected, rowAmount, exclusions] of [
 
   await click(e => e.props.class === 'entry-close');
   assert.ok(groupNode().open && document.activeElement === repay, 'returning from repayment restores focus');
+  {
+    const originalState = {accounts:state.accounts, events:state.events, accountPresentationGroups:state.accountPresentationGroups};
+    Object.assign(state, {accounts:s.accounts, events:s.events, accountPresentationGroups:s.accountPresentationGroups});
+    repay.props.onClick({currentTarget:repay});
+    await settle();
+    await click(groupButton('USD'));
+    await click(acctButton('转出账户'));
+    const picker = find(e => e.type === 'dialog' && e.props['data-tool'] === 'account' && e.open);
+    await click(e => descendants(picker).includes(e) && e.props.class === 'account-row' && contents(e).includes('合成外币付款端'));
+    await click(e => descendants(picker).includes(e) && e.props.class === 'confirm');
+    await click(acctButton('7'));
+    await click(acctButton('完成'));
+    assert.equal(writes.length, before + 1);
+    const {action,data} = writes.pop();
+    assert.equal(action,'transfer');
+    assert.deepEqual([data.account,data.to,data.currency,data.amount,data.received],[7901,73,'USD','7.00',undefined]);
+    assert.deepEqual(data.assetGroupEntry,{members:[73,74,75],surface:'visible',currency:'USD',side:'to'});
+    assert.ok(groupNode().open && document.activeElement === repay, 'foreign repayment returns to the same group');
+    Object.assign(state, originalState);
+  }
   {
     const originalState = {accounts:state.accounts, events:state.events, accountPresentationGroups:state.accountPresentationGroups};
     Object.assign(state, {accounts:s.accounts, events:s.events, accountPresentationGroups:s.accountPresentationGroups});
@@ -2222,7 +2246,7 @@ for (const [name, expected, rowAmount, exclusions] of [
   mod.exports.book.value = 8;
   mod.exports.currency.value = prev;
   s.events.splice(s.events.findIndex(e => e.id === 7810), mixed.length);
-  s.accounts.splice(index, 4);
+  s.accounts.splice(index, 5);
   s.accountPresentationGroups = presentation;
   await settle();
 }

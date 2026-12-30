@@ -11,6 +11,7 @@ import { categoryOperation, eventCategoryLabel } from "./categoryCatalog";
 import { eventSystemIcon } from "./eventSystemIcon";
 import { unassignedEndpoints } from "./transferProjection";
 import { isTopUpAccount } from "./topUpAccount";
+import { creditGroupRepaymentLabel, isCreditGroupRepayment } from "./creditGroupDetail";
 import logos from "./accountLogoSources.json";
 import { cycleFocus } from "./surfaces/dialog";
 
@@ -47,6 +48,7 @@ function accountName(id: number | null | undefined) {
   return id == null ? "未指定账户" : accountLabel(billAccount(id, p.event.book), generated.value || !!p.event.canSetTransferBenefit || !!p.event.transferBenefit);
 }
 const generated = computed(() => p.event.kind === "income" && Number.isSafeInteger(p.event.benefitOf) && p.event.benefitOf > 0);
+const cardRepayment = computed(() => isCreditGroupRepayment(p.event));
 function transferLabel(e: Row) {
   const missing = unassignedEndpoints(e);
   const into = missing ? missing.in : e.postings?.[1];
@@ -65,13 +67,14 @@ const originalFields = computed(() => {
   return e ? [row("类型", transferLabel(e)), row("金额", money(principalAmount(e), e.currency)),
     row("时间", billTime(e, true)), row("备注", e.note?.trim())] : [];
 });
-const billActions = computed(() => generated.value ? actions.slice(0, 2) : actions);
+const billActions = computed(() => generated.value || cardRepayment.value ? actions.slice(0, 2) : actions);
 const imageCount = ref<number | null>();
 const imageLabel = computed(() => imageCount.value === undefined ? "…" : imageCount.value === null ? "无法读取" : imageCount.value ? `${imageCount.value} 张` : none);
 const groups = computed(() => {
   const e = p.event, legs = e.postings ?? [], endpoints = unassignedEndpoints(e);
   const transferKind = e.kind === "transfer" ? transferLabel(e) : undefined;
-  const kind = generated.value ? `${p.benefitParent ? transferLabel(p.benefitParent) : "转账"}优惠`
+  const groupRepayment = cardRepayment.value;
+  const kind = groupRepayment ? creditGroupRepaymentLabel : generated.value ? `${p.benefitParent ? transferLabel(p.benefitParent) : "转账"}优惠`
     : transferKind && (transferKind === "充值" || e.transferBenefit || e.canSetTransferBenefit) ? transferKind
     : e.operationLabel || (e.kind === "opening" ? eventSystemIcon(e) : "") || names[e.kind] || e.kind;
   const category = !generated.value && categoryOperation(e.kind) && eventCategoryLabel(e);
@@ -84,7 +87,7 @@ const groups = computed(() => {
   const amounts = [row("时间", time), row("金额", money(amount, e.currency)), row("货币", currencyName(e.currency), "货币", true)];
   if (transfer) {
     amounts.push(row("转出账户", accountName(endpoints ? endpoints.out?.[0] : legs[0]?.[0])),
-      row("转入账户", accountName(endpoints ? endpoints.in?.[0] : legs[1]?.[0])));
+      row("转入账户", groupRepayment ? creditGroupRepaymentLabel : accountName(endpoints ? endpoints.in?.[0] : legs[1]?.[0])));
     const incoming = endpoints ? endpoints.in : legs[1];
     if (incoming) {
       const code = s.accounts.find(a => a.id === incoming[0])?.currency || e.rateTarget || e.currency;
@@ -173,7 +176,7 @@ defineExpose({ scrollBody, fieldOpen, syncFieldHistory, focusBack: () => backBut
       <h2>账单详情</h2>
     </header>
     <div class="bill-content">
-      <nav v-if="generated || !readOnly" class="bill-actions" :class="{'bill-benefit-actions': generated}" aria-label="账单操作">
+      <nav v-if="generated || !readOnly" class="bill-actions" :class="{'bill-benefit-actions': generated || cardRepayment}" aria-label="账单操作">
         <button v-for="[key, label, path] in billActions" :key="key" :data-bill-action="key" type="button"
           @click="emit('action', key, $event.currentTarget as HTMLElement)">
           <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path :d="path" fill="currentColor" fill-rule="evenodd" /></svg>
@@ -203,11 +206,11 @@ defineExpose({ scrollBody, fieldOpen, syncFieldHistory, focusBack: () => backBut
           </span>
         </span>
       </button>
-      <div v-if="!generated" class="bill-card" data-bill-group="5">
+      <div v-if="!generated && !cardRepayment" class="bill-card" data-bill-group="5">
         <button type="button" class="bill-row bill-switch-row" data-bill-field="是否报销" role="switch" :aria-checked="claimed"
           :disabled="readOnly || pending" @click="emit('flag', 'claim')"><span>是否报销</span><i class="bill-switch" aria-hidden="true" /></button>
       </div>
-      <div v-if="!generated" class="bill-card" data-bill-group="6">
+      <div v-if="!generated && !cardRepayment" class="bill-card" data-bill-group="6">
         <button v-for="[flag, label] in ([['excludeStats', '不计收支'], ['excludeBudget', '不计预算']] as const)" :key="flag"
           type="button" class="bill-row bill-switch-row" :data-bill-field="label" role="switch" :aria-checked="event[flag] === true"
           :disabled="readOnly || pending" @click="emit('flag', flag)"><span>{{ label }}</span><i class="bill-switch" aria-hidden="true" /></button>
@@ -225,7 +228,7 @@ defineExpose({ scrollBody, fieldOpen, syncFieldHistory, focusBack: () => backBut
   <dialog v-if="!generated" ref="sheet" class="bill-field-sheet" :aria-label="viewing?.label"
     @cancel.stop.prevent="closeField" @keydown.stop="cycleFocus($event, sheet)">
     <header><h2>{{ viewing?.label }}</h2><button autofocus type="button" @click="closeField">关闭</button></header>
-    <Attachments v-if="!generated" :key="event.id" :event="event.id" :read-only="readOnly" @count="imageCount = $event" :visible="viewing?.label === '图片'" />
+    <Attachments v-if="!generated" :key="event.id" :event="event.id" :read-only="readOnly || cardRepayment" @count="imageCount = $event" :visible="viewing?.label === '图片'" />
     <TransactionTags v-if="viewing?.label === '标签' && event.tags?.length" :event="event" />
     <p v-else-if="viewing && viewing.label !== '图片'" class="bill-full-value">{{ viewing.value }}</p>
   </dialog>

@@ -17,6 +17,7 @@ import { transferBenefitTitle, transferLegs } from "./topUpAccount";
 import { benefitParentId, transferBenefit } from "./transferBenefitPosting";
 import {usePersonalization} from "./personalization";
 import {useRowSwipe} from "./useRowSwipe";
+import { creditGroupRepaymentLabel, isCreditGroupRepayment } from "./creditGroupDetail";
 const {prefs}=usePersonalization(()=>profileId.value);
 const props = defineProps<{
   event: Row;
@@ -33,6 +34,8 @@ const emit = defineEmits<{
 const benefit = computed(() => transferBenefit(props.event));
 const parentId = computed(() => benefitParentId(props.event));
 const readOnlyBenefit = computed(() => parentId.value !== undefined);
+const cardRepayment = computed(() => isCreditGroupRepayment(props.event));
+const deleteOnly = computed(() => cardRepayment.value || props.event.isReimbursementReceipt || props.event.kind === "receipt");
 const mayResolveNames = computed(() => props.event.book === book.value && billVisible(props.event));
 const scopedAccount = (id: number) => mayResolveNames.value
   ? s.accounts.find(account => account.id === id && accountInBook(book.value, account)) : undefined;
@@ -40,7 +43,7 @@ const shownEvent = computed(() => {
   const event = props.event;
   const parent = !readOnlyBenefit.value || !mayResolveNames.value ? undefined
     : s.events.find(candidate => candidate.id === parentId.value && candidate.book === event.book && billVisible(candidate));
-  const title = transferBenefitTitle(event, scopedAccount, parent);
+  const title = cardRepayment.value ? creditGroupRepaymentLabel : transferBenefitTitle(event, scopedAccount, parent);
   return title ? {...event, operationLabel: title} : event;
 });
 const nativeContext = computed(() => {
@@ -57,7 +60,7 @@ const benefitText = computed(() => {
   const value = benefit.value;
   return value && describe(value.currency).symbol + fmt(value.amount, value.currency);
 });
-const width = computed(() => props.event.isReimbursementReceipt || props.event.kind === "receipt" ? 60 : tablet.value ? 156 : 180);
+const width = computed(() => deleteOnly.value ? 60 : tablet.value ? 156 : 180);
 const swipe = useRowSwipe(() => width.value, (_, open) => emit("reveal", open));
 const drag = computed(() => swipe.drag.value?.offset);
 const offset = computed(() => readOnlyBenefit.value ? 0 : drag.value ?? (props.active ? -width.value : 0));
@@ -144,9 +147,9 @@ const actions = [
         <small v-if="accountLabel">{{ accountLabel }}</small>
       </span>
     </button>
-    <div v-if="!readOnlyBenefit" class="swipe-actions" :class="{'receipt-actions':event.isReimbursementReceipt || event.kind==='receipt'}" :style="{width:width+'px'}" :inert="!active || drag !== undefined">
+    <div v-if="!readOnlyBenefit" class="swipe-actions" :class="{'receipt-actions':deleteOnly}" :style="{width:width+'px'}" :inert="!active || drag !== undefined">
       <button
-        v-for="a in (event.isReimbursementReceipt || event.kind === 'receipt' ? [actions[2]] : actions)"
+        v-for="a in (deleteOnly ? [actions[2]] : actions)"
         :key="a.key"
         type="button"
         :class="a.key"

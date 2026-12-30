@@ -2,6 +2,7 @@ import { computed } from "vue";
 import { accountClassification, accountGroups, creditProfile, creditRowType, isPersonalLoanType } from "./accountTemplates";
 import { monthlyDayCountdown, nextRevolvingCalendar, repaymentHint, revolvingCalendarKey } from "./creditSchedule";
 import { iconForAccount } from "./iconTokens";
+import { creditGroupRepaymentReceipt, isCreditGroupRepayment } from "./creditGroupDetail";
 import { book, s, type Row } from "./store";
 import { loanCalendarDay, loanRepaymentCalendar, loanView, mortgageRepaymentCalendar, nativeMortgageTotal } from "./loanPlan";
 
@@ -108,8 +109,7 @@ export function assetGroupQuotaAmounts(quota: Row | undefined, asOf: string, mon
     return {availableText:money(BigInt(quota.availableCny)), availableObserved:quota.observed === true,
       availableTitle:quota.observed ? `${asOf} 的整卡核对值，非银行实时额度` : "按账本已核实的授信、余额及占额折合人民币"};
   }
-  if (quota?.missingRate) return {availableText:"缺少汇率"};
-  return {availableText:"待核对", availableTitle:"未取得适用于全部币种的已核实额度资料"};
+  return {availableText:"—"};
 }
 // The monthly loan calendar is separate from the actual due dates in loanPlan.
 export function assetRowSchedule(account: Row, asOf: string, summary?: Row) {
@@ -207,14 +207,13 @@ export function bookAccounts(book: number, choose = false) {
 const hiddenAccountIds = computed(() => new Set(s.accounts.filter(account => account.visible === false).map(account => account.id)));
 export function billVisible(e: Row) {
   const prefs = preferences(e.book);
-  return (
-    !prefs.enabled ||
-    prefs.hiddenBills ||
-    e.postings.every(
-      ([id]: number[]) =>
-        !hiddenAccountIds.value.has(id),
-    )
-  );
+  if (!prefs.enabled || prefs.hiddenBills) return true;
+  const hidden = hiddenAccountIds.value;
+  // Repaying a hidden card does not expose its receipt in regular lists just
+  // because the destination is represented by members rather than postings.
+  if (!e.postings.every(([id]: number[]) => !hidden.has(id))) return false;
+  if (!isCreditGroupRepayment(e)) return true;
+  return creditGroupRepaymentReceipt(e)?.members.every(id => !hidden.has(id)) === true;
 }
 
 export function recommended(book: number, mode: string, category: string) {

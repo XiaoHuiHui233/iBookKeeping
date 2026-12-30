@@ -7,15 +7,48 @@ export type CreditGroupProjection = RevolvingView<string | null> & {
   configuration: CreditGroupConfiguration;
   billingCycle: Period | null; statements: Record<string, RevolvingStatement<string | null>>; flowsCny: Record<number, string | null>;
   balancesCny?: Record<number, string | null>;
+  repaymentsCny?: Record<number, string>;
 };
 export type CreditGroupConfiguration = {
   book: number; members: number[]; currency: "CNY"; revision: number; name: string; note: string;
   included: boolean | null; limitCny: string | null; schedule: Row;
   repaymentReminderMode: "off" | "threeAndDue" | "sevenAndDue" | null; reminderTime: string | null;
 };
-export type CreditGroupPosting = { event: Row; legs: {account: Row; amount: number; balance: number}[] };
+export type CreditGroupPosting = { event: Row; legs: {account: Row; amount: number}[] };
+export function projectedCny(value: unknown) {
+  return typeof value === "string" && /^-?\d+$/.test(value) ? BigInt(value) : null;
+}
+const postingClock = (event: Row) => String(event.time || "00:00:00").replace(/^(\d{2}:\d{2})$/, "$1:00");
+export function compareCreditGroupPostings(a: CreditGroupPosting, b: CreditGroupPosting) {
+  return b.event.date.localeCompare(a.event.date) || postingClock(b.event).localeCompare(postingClock(a.event)) || b.event.id - a.event.id;
+}
 export type CreditGroupSurface = "visible" | "hidden" | "archive";
 export type CreditGroupEntry = {members: number[]; surface: Exclude<CreditGroupSurface, "archive">; currency: string; side: "from" | "to"};
+export type CreditGroupRepaymentFields = {account: number; amount: string; date: string; time: string; note: string};
+export const creditGroupRepaymentLabel = "人民币整卡还款";
+export function isForeignGroupPayer(account: Row | undefined, members: readonly number[]) {
+  return !!account?.currency && account.currency !== "CNY" && !members.includes(account.id);
+}
+
+export function isCreditGroupRepayment(event?: Row) {
+  return event?.kind === "repayment" && event.cardRepayment != null;
+}
+export function sameCreditGroupMembers(actual: unknown, expected: readonly number[]) {
+  return Array.isArray(actual) && expected.length === actual.length && expected.every((id, i) => id === actual[i]);
+}
+function repaymentMinor(value: unknown) {
+  return typeof value === "number" && Number.isSafeInteger(value) ? BigInt(value) : projectedCny(value);
+}
+export function creditGroupRepaymentReceipt(event: Row) {
+  if (!isCreditGroupRepayment(event) || event.currency !== "CNY" || !Array.isArray(event.postings) || event.postings.length !== 1) return;
+  const members: unknown = event.cardRepayment.members;
+  if (!Array.isArray(members) || members.length < 2 || !members.every((id, i) => Number.isSafeInteger(id) && id > (members[i - 1] ?? 0))) return;
+  const amount = repaymentMinor(event.cardRepayment.amount), payment = event.postings[0];
+  if (amount === null || amount <= 0n || repaymentMinor(event.gross) !== amount || !Array.isArray(payment) || payment.length !== 2) return;
+  const [payer, debit] = payment;
+  if (!Number.isSafeInteger(payer) || payer <= 0 || members.includes(payer) || typeof debit !== "number" || repaymentMinor(debit) !== -amount) return;
+  return {members:members as number[], amount, payer:payer as number};
+}
 
 export type CreditFlowMinor = bigint | number | null;
 export type Flow = { incoming: bigint | null; outgoing: bigint | null };
@@ -70,7 +103,7 @@ function addFlow(totals: Flow, row: CreditActivityRow) {
   }
 }
 
-export function groupPeriods(rows: CreditActivityRow[], statements?: Record<string, RevolvingStatement>) {
+export function groupPeriods(rows: CreditActivityRow[], statements?: Record<string, RevolvingStatement>, chronological = false) {
   const periods = Object.values(statements ?? {}).sort((a, b) => a.start.localeCompare(b.start));
   const groups = new Map<string, Flow & {
     statement?: RevolvingStatement; date: string; days: Map<string, Flow & {rows: CreditActivityRow[]}>;
@@ -95,7 +128,7 @@ export function groupPeriods(rows: CreditActivityRow[], statements?: Record<stri
   }
   return [...groups].sort(([a], [b]) => b.localeCompare(a)).map(([key, group]) => ({
     key, ...group, days: [...group.days].sort(([a], [b]) => b.localeCompare(a))
-      .map(([date, day]) => ({date, ...day, rows: pairBenefits(day.rows)})),
+      .map(([date, day]) => ({date, ...day, rows: chronological ? day.rows : pairBenefits(day.rows)})),
   }));
 }
 

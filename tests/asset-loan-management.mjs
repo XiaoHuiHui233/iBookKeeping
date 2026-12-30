@@ -568,11 +568,15 @@ async function mountHiddenAssets(extraAccounts = [], loanFixture = {}) {
       assert.ok(fixture.handleWrite, 'unexpected write');
       return fixture.handleWrite(writes.at(-1));
     }
+    if (endpoint === 'creditGroup' && loanFixture.creditGroup) {
+      const request = JSON.parse(options.body);
+      return {ok:true,json:async () => loanFixture.creditGroup(request, events)};
+    }
     const responses = {
       session:{user:'fixture',profileId:19}, 'state-version':{version:String(writes.length+1)},
       state:{books:[{id:7,name:'样本账本'},{id:8,name:'其他账本'}],accounts,events, historicalLoanPlans:loanFixture.plans,
         catalogs:{7:{expense:{其他:{name:'其他',parent:'',hidden:false}}}},
-        accountPresentationGroups:[[101,102,103]],currencyPrefs:fixture.currencyPrefs,settings:{multiBookEnabled:true,assetBooks:{7:saved},
+        accountPresentationGroups:[[101,102,103],...(loanFixture.presentationGroups ?? [])],currencyPrefs:fixture.currencyPrefs,settings:{multiBookEnabled:true,assetBooks:{7:saved},
           timePreferences:loanFixture.timePreferences}},
       assetSummary:{balances:{101:700,102:250,103:100},balancesCny:{101:'700',102:'1800',103:'90'},...loanFixture.assetSummary},credit:loanFixture.credit ?? {},
       'fx-quotes':{rows:[]},
@@ -662,20 +666,20 @@ test('credit header and phone, hidden and wide rows display remaining loan princ
     installments:[{status:'remaining',date:'2099-01-10'}], totals:{remainingPrincipal:9000,remainingInterest:1000,total:17500}}));
   const events = [201,202,205,206].map((id,i) => ({id:id+100,book:7,date:past,kind:'opening',time:'00:00', tags:[],
     currency:id===206 ? 'USD' : 'CNY', expense:0, income:0, postings:[[id,i<2 ? -9000 : -1000]]}));
-  const v = await mountHiddenAssets(accounts,{events,plans,assetSummary:{date,
-    balances:{201:-9000,202:-9000,205:-1000,206:-1000}, balancesCny:{201:'-10000',202:'-10000',205:'-1000',206:'-7000'},
-    native:{assets:0, debt:11000, net:-11000}, assets:0, debt:18000, net:-18000,
-    loanDisplay:{201:{balance:-10000,cny:'-10000'},202:{balance:-10000,cny:'-10000'}}}});
+  const assetSummary = {date,balances:{201:-9000,202:-9000,205:-1000,206:-1000},
+    balancesCny:{201:'-10000',202:'-10000',205:'2000',206:'-7000'},
+    native:{assets:0, debt:11000, net:-11000}, assets:0, debt:15000, net:-15000,
+    loanDisplay:{201:{balance:-10000,cny:'-10000'},202:{balance:-10000,cny:'-10000'}}};
+  const v = await mountHiddenAssets(accounts,{events,plans,assetSummary,presentationGroups:[[205,206]]});
   const classes = (key, scope=v.all()) => scope.filter(el => String(el.props.class).split(' ').includes(key));
   const row = name => classes('asset-row-content').find(el => text(el).includes(name));
   const header = () => classes('asset-group-toggle').find(el => /^信用账户/.test(text(el)));
   try {
-    s.accountPresentationGroups = [...s.accountPresentationGroups,[205,206]];
     await v.settle();
-    assert.match(text(header()), /信用账户\s*\(2\).*欠款: ¥180(?:\.00)?$/);
+    assert.match(text(header()), /信用账户\s*\(2\).*欠款: ¥150(?:\.00)?$/);
     assert.match(text(row('在贷合成甲')), /-¥100(?:\.00)?总贷款: ¥175(?:\.00)?/);
     const merged = row('合成双币');
-    assert.match(text(merged), /-¥80(?:\.00)?可用额度: 待核对$/);
+    assert.match(text(merged), /-¥50(?:\.00)?可用额度: —$/);
     assert.doesNotMatch(text(merged), /-\$|USD|CNY/);
     await v.open();
     const hiddenHeader = classes('asset-group-toggle', v.inside()).find(el => /^信用账户/.test(text(el)));
@@ -686,8 +690,25 @@ test('credit header and phone, hidden and wide rows display remaining loan princ
     phone.value = false;
     await v.settle();
     assert.match(text(row('在贷合成甲')), /-¥100(?:\.00)?总贷款: ¥175(?:\.00)?/);
-    assert.match(text(header()), /欠款: ¥180(?:\.00)?$/);
-    assert.match(text(row('合成双币')), /-¥80(?:\.00)?可用额度: 待核对$/);
+    assert.match(text(header()), /欠款: ¥150(?:\.00)?$/);
+    assert.match(text(row('合成双币')), /-¥50(?:\.00)?可用额度: —$/);
+    // The projector may assign the entire debt to one member with a native
+    // balance of zero; the other member has the actual foreign-currency debit.
+    assetSummary.balances[205] = 0;
+    assetSummary.balancesCny[205] = '-5000';
+    assetSummary.balancesCny[206] = '0';
+    await reload();
+    await v.settle();
+    assert.match(text(header()), /欠款: ¥150(?:\.00)?$/);
+    assert.match(text(row('合成双币')), /-¥50(?:\.00)?可用额度: —$/);
+    for (const missing of [null, undefined]) {
+      assetSummary.balancesCny[206] = missing;
+      await reload();
+      await v.settle();
+      assert.match(text(row('合成双币')), /—可用额度: —$/);
+      assert.doesNotMatch(text(row('合成双币')), /[¥$]|待核对|缺少汇率/);
+      assert.match(text(header()), /欠款: —$/);
+    }
     assert.equal(v.writes.length, 0);
   } finally { v.app.unmount(); phone.value = true; }
 });
@@ -1806,6 +1827,37 @@ test('payer-side credit stays in its native account across hidden, archive and l
   } finally { v.app.unmount(); }
 });
 
+
+// Optional cross-layer check: feed the synthetic API + logical restore result
+// produced by tests/test_card_cny.py; do not recalculate CNY in this fixture.
+if (process.env.CARD_CNY_FIXTURE) test('render restored PostgreSQL card projection without client revaluation', async () => {
+  const {members, payer, projection, rows} = JSON.parse(readFileSync(process.env.CARD_CNY_FIXTURE, 'utf8'));
+  const previous = [s.accounts, book.value];
+  const {AssetCreditGroupDetail} = bundle.exports;
+  const root = node('root');
+  const postings = rows.map(event => ({event, legs:event.postings.flatMap(([id, amount]) => {
+    const account = members.find(a => a.id === id);
+    return account ? [{account, amount}] : [];
+  })}));
+  const money = (n, code) => (code === 'USD' ? '$' : '¥') + (Number(n) / 100).toFixed(2);
+  const app = renderer.createApp({render: () => h(AssetCreditGroupDetail, {
+    members, asOf:projection.asOf, debt:'—', rows:postings, projection, masked:false, archived:false, loadFailed:false,
+    choices:{entry:[],repayment:[],archive:[],adjust:[]}, accountName:id=>s.accounts.find(a=>a.id===id)?.name,
+    nativeMoney:money, cnyMoney:n=>money(n,'CNY')})});
+  try {
+    [s.accounts,book.value] = [[...members,payer],projection.book];
+    app.mount(root); await nextTick();
+    const lines = flatten(root).filter(el => el.tag === 'button' && el.props['data-event-id']);
+    assert.deepEqual(lines.map(e => e.props['data-event-id']), rows.map(r=>r.id).reverse());
+    assert.match(text(lines[0]), /\+¥200\.00欠款：¥339\.18/);
+    assert.match(text(lines[1]), /−\$65\.42欠款：¥539\.18/);
+    assert.match(text(root), /流出: ¥439\.18/);
+    assert.match(text(root), /流入: ¥200\.00/);
+    assert.doesNotMatch(text(root), /待核对|欠款：(?:GBP|HK|\$|£)/);
+    console.log('Restored PostgreSQL → Vue:', lines.map(text).join(' | '));
+  } finally { app.unmount(); [s.accounts,book.value] = previous; }
+});
+
 test('merged credit account retains native benefit amounts while its subtotals stay in the group currency', async () => {
   const {AssetCreditGroupDetail} = bundle.exports;
   const usd = a(107,'信贷','合成整卡',{currency:'USD'}), cny = a(108,'信贷','合成整卡');
@@ -1815,30 +1867,182 @@ test('merged credit account retains native benefit amounts while its subtotals s
     transferBenefit:{mode:'credit',account:107,currency:'USD',amount:500,incomeId:430}};
   const benefit = {...base,id:430,kind:'income',benefitOf:429,category:'转账优惠',income:500,postings:[[107,500]]};
   const historical = {...base,id:428,kind:'repayment',operationLabel:'还款',postings:[[109,-14000],[107,2000]]};
-  const postings = [benefit,principal,historical].map((event,i)=>({event,legs:[{account:usd,amount:event.postings.at(-1)[1],balance:[52000,51500,2000][i]}]}));
+  const spending = {...base,id:427,time:'08:13',kind:'expense',category:'合成消费',postings:[[107,-6542]]};
+  const cnyWithoutEvidence = {...base,id:426,time:'08:12:59',kind:'expense',currency:'CNY',postings:[[108,-10000]]};
+  const postings = [benefit,principal,historical,spending,cnyWithoutEvidence].map((event,i)=>({event,legs:[{
+    account:event.id === 426 ? cny : usd,amount:event.postings.at(-1)[1],balance:[52000,51500,2000,-6542,-10000][i]}]}));
   const state = reactive({masked:false}), root = node('root'), opened = [];
   const previous = [s.accounts,book.value];
   const fmt = (n,code) => (code === 'USD' ? '$' : '¥') + (Number(n)/100).toFixed(2);
   const app=renderer.createApp({render:()=>h(AssetCreditGroupDetail,{members:[usd,cny],asOf:'2025-08-06',debt:'¥0.00',rows:postings,
-    projection:{flowsCny:{430:'3500',429:'350000',428:'14000'}},masked:state.masked,archived:false,loadFailed:false,
+    projection:{flowsCny:{430:'3500',429:'350000',428:'14000',427:'-43918'},
+      balancesCny:{430:'15000',429:'-5000',428:'0',427:'-53918',426:null},repaymentsCny:{428:'14000'}},
+    masked:state.masked,archived:false,loadFailed:false,
     choices:{entry:[],repayment:[],archive:[],adjust:[]},accountName:id=>[usd,cny,payer].find(account=>account.id===id)?.name,
     nativeMoney:fmt,cnyMoney:n=>fmt(n,'CNY'),onTransaction:id=>opened.push(id)})});
   try {
     [s.accounts,book.value] = [[usd,cny,payer],7];
     app.mount(root);
     const row = id=>flatten(root).find(el=>el.tag==='button' && el.props['data-event-id']===id);
-    assert.match(text(row(430)),/^转账优惠.*08:12 · 转账.*\+\$5\.00余额：\$520\.00/);
-    assert.match(text(row(429)),/^转账.*合成整卡付款端 ➜ 合成整卡.*优惠 \$5\.00\+\$495\.00余额：\$515\.00/);
-    assert.match(text(row(428)),/^还款.*\+¥140\.00/);
-    assert.match(text(root),/流入: ¥3675\.00/);
+    assert.match(text(row(427)),/−\$65\.42欠款：¥539\.18$/);
+    assert.match(text(row(426)),/−¥100\.00—$/);
+    assert.match(text(row(430)),/^转账优惠.*08:12 · 转账.*\+\$5\.00余额：¥150\.00$/);
+    assert.match(text(row(429)),/^转账.*合成整卡付款端 ➜ 合成整卡.*优惠 \$5\.00\+\$495\.00欠款：¥50\.00$/);
+    assert.match(text(row(428)),/^还款.*\+¥140\.00余额：¥0\.00$/);
+    assert.match(text(root),/流出: —流入: ¥3675\.00/);
+    assert.doesNotMatch(text(root),/待核对|未核对|缺少汇率/);
     row(430).props.onClick({currentTarget:row(430)});
     assert.deepEqual(opened,[430]);
     state.masked=true;
     await nextTick();
-    assert.match(text(row(429)),/优惠 ••••••••余额：••••/);
+    assert.match(text(row(429)),/优惠 ••••••••(?:欠款：)?••••/);
     assert.doesNotMatch(text(row(430))+text(row(429)),/\$|¥/);
   } finally { app.unmount(); [s.accounts,book.value] = previous; }
 });
+
+for (const surface of ['visible','hidden']) {
+  test(`RMB card repayment writes one real payer leg and reopens the receipt (${surface})`, async () => {
+    const visible = surface === 'visible';
+    const usd = a(208,'信贷','合成外币整卡',{subtype:'信用卡',currency:'USD',visible,included:true});
+    const hkd = {...usd,id:209,currency:'HKD'};
+    const payer = a(210,'银行','合成人民币借记卡',{assetBook:7,subtype:'储蓄卡'});
+    const wrongBook = a(211,'银行','合成其他账本付款账户',{assetBook:8});
+    const locked = a(212,'银行','合成不可记账付款账户',{subtype:'储蓄卡',accountDisplay:{selectable:false}});
+    const fromForeign = a(213,'银行','合成外币付款账户',{currency:'USD'});
+    const base = {book:7,date:'2025-08-05',time:'13:00:00',currency:'USD',tags:[], expense:0, income:0};
+    const spending = {...base,id:502,kind:'expense',gross:6542,expense:6542,postings:[[208,-6542]],note:'合成美元消费'};
+    const prior = {...base,id:507,time:'12:59:59',kind:'opening',currency:'HKD',gross:11000,postings:[[209,-11000]]};
+    const repayment = {...base,id:503,time:'13:01',kind:'repayment',currency:'CNY',gross:20000,version:1,
+      postings:[[210,-20000]],cardRepayment:{members:[208,209],amount:20000},canEdit:true,canDelete:true,note:'合成实扣'};
+    const wrongGroup = {...repayment,id:504,cardRepayment:{members:[208,209,213],amount:20000}};
+    const wrongLedger = {...repayment,id:505,book:8};
+    const sameSecond = {...base,id:501,kind:'transfer',currency:'HKD',postings:[[209,-100],[208,100]],note:'合成整卡内换币'};
+    const events = [wrongGroup, wrongLedger, sameSecond, prior, spending];
+    const requests = [];
+    const v = await mountHiddenAssets([usd,hkd,payer,wrongBook,locked,fromForeign],{events,presentationGroups:[[209,208]],
+      assetSummary:{balances:{208:-6542,209:-150},balancesCny:{208:'-43918',209:'-10000'}},
+      creditGroup(request,fresh) {
+        requests.push(request);
+        const posted = fresh.some(e => e.id === 503);
+        return {...request,currency:'CNY',billingCycle:null,statements:{},debt:posted ? '33918' : '53918',
+          flowsCny:{501:'0',502:'-43918',...(posted ? {503:'20000'} : {})},
+          balancesCny:{507:'-10000',501:'-10000',502:'-53918',...(posted ? {503:'-33918'} : {})},
+          repaymentsCny:posted ? {503:'20000'} : {}};
+      }});
+    const group = () => v.all().find(e => e.props['data-credit-group'] === '7/208,209');
+    const rows = () => flatten(group()).filter(e => e.tag === 'button' && e.props['data-event-id']);
+    const receipt = () => v.all().find(e => e.tag === 'dialog' && e.props['aria-label'] === '账单详情');
+    const put = (field,value) => field.props[field.tag === 'select' ? 'onChange' : 'onInput']({target:{value}});
+    let respond;
+    v.handleWrite = ({action,data,key}) => {
+      assert.equal(action,'repayCreditGroup');
+      assert.deepEqual(data,{owner:19,book:7,members:[208,209],surface,account:210,amount:'200.00',date:'2025-08-05',time:'13:01',note:'合成实扣'});
+      assert.match(key,/^[0-9a-f-]{36}$/);
+      return new Promise(resolve => { respond = resolve; });
+    };
+    try {
+      if (!visible) await v.open();
+      v.click('合成外币整卡详情', visible ? v.all() : v.inside());
+      await v.settle();
+      assert.deepEqual(rows().map(e => e.props['data-event-id']),[502,501,507]);
+      assert.match(text(rows()[0]),/−\$65\.42欠款：¥539\.18/);
+      assert.match(text(group()),/流出: ¥439\.18/);
+      const trigger = v.click('人民币整卡还款', flatten(group()));
+      await v.settle();
+      const form = v.find('form','人民币整卡还款',flatten(group()));
+      assert.ok(form);
+      const fields = flatten(form);
+      const select = v.find('select','付款账户',fields);
+      assert.ok(fields.some(e => e.tag === 'option' && String(e.props.value) === '210'));
+      for (const id of [208,209,211,212,213]) assert.ok(!fields.some(e => e.tag === 'option' && String(e.props.value) === String(id)));
+      put(select,'210');
+      const amount = v.find('input','银行实际扣款',fields);
+      put(amount,'200.001');
+      put(v.find('input','日期',fields),'2025-08-05');
+      put(v.find('input','时间',fields),'13:01');
+      put(v.find('textarea','备注',fields),'合成实扣');
+      await v.settle();
+      form.props.onSubmit({preventDefault(){}});
+      await v.settle();
+      assert.equal(v.writes.length,0);
+      assert.match(text(form),/精确到分/);
+      put(amount,'200');
+      await v.settle();
+      form.props.onSubmit({preventDefault(){}});
+      form.props.onSubmit({preventDefault(){}});
+      assert.equal(v.writes.length,1);
+      // A successful write response without the exact state event does not
+      // pretend read-back succeeded. Retry uses the same operation key.
+      respond({ok:true,json:async()=>({id:503})});
+      await v.settle();
+      assert.match(text(form),/尚未读回/);
+      assert.ok(v.all().includes(form));
+      form.props.onSubmit({preventDefault(){}});
+      assert.equal(v.writes.length,2);
+      assert.equal(v.writes[0].key,v.writes[1].key);
+      v.events.push(repayment);
+      respond({ok:true,json:async()=>({id:503})});
+      await v.settle();
+      assert.ok(!v.all().includes(form));
+      assert.ok(document.activeElement === trigger);
+      assert.equal(requests.at(-1).surface,surface);
+      assert.deepEqual(rows().map(e => e.props['data-event-id']),[503,502,501,507]);
+      const paid = rows()[0];
+      assert.match(text(paid),/\+¥200\.00欠款：¥339\.18/);
+      assert.match(text(group()),/流入: ¥200\.00/);
+      assert.doesNotMatch(text(group()),/待核对|未核对/);
+      paid.props.onClick({currentTarget:paid});
+      await v.settle();
+      const currentReceipt = receipt();
+      assert.ok(currentReceipt);
+      const target = flatten(currentReceipt).find(e => e.props['data-transfer-account'] === 'in');
+      assert.equal(text(target),'人民币整卡还款');
+      assert.doesNotMatch(text(currentReceipt),/未指定账户|转入金额/);
+      v.click('编辑',flatten(currentReceipt));
+      await v.settle();
+      assert.match(text(currentReceipt),/不支持编辑/);
+      v.click('删除',flatten(currentReceipt));
+      await v.settle();
+      const deletion = v.all().find(e => e.props.role === 'alertdialog');
+      assert.ok(deletion, 'use the existing permitted deletion confirmation');
+      v.click('取消',flatten(deletion));
+      await v.settle();
+      history.back();
+      await v.settle();
+      assert.ok(!receipt());
+      assert.ok(document.activeElement === paid);
+      history.back(); // whole-card origin
+      await v.settle();
+      if (!visible) { history.back(); await v.settle(); } // hidden account list
+      v.click('合成人民币借记卡详情');
+      await v.settle();
+      const payerPosting = () => v.all().find(e => e.tag === 'button' && e.props['data-event-id'] === 503);
+      if (!visible) {
+        assert.ok(!payerPosting(),'ordinary surfaces obey the hidden-bill setting');
+        s.settings.assetBooks[7].hiddenBills = true;
+        v.saved.hiddenBills = true;
+        await v.settle();
+      }
+      const debitRow = payerPosting();
+      assert.ok(debitRow,'payer sees its real historical debit');
+      assert.match(text(debitRow),/人民币整卡还款.*-¥200\.00/);
+      debitRow.props.onClick({currentTarget:debitRow});
+      await v.settle();
+      assert.match(text(receipt()),/转出账户合成人民币借记卡转入账户人民币整卡还款/);
+      const index = s.events.findIndex(e => e.id === 503);
+      s.events.splice(index,1,{...repayment,canDelete:false});
+      await v.settle();
+      v.click('删除',flatten(receipt()));
+      await v.settle();
+      assert.match(text(receipt()),/不支持删除/);
+      assert.ok(!v.all().some(e => e.props.role === 'alertdialog'));
+      history.back();
+      await v.settle();
+      assert.ok(document.activeElement === debitRow);
+      assert.equal(v.writes.length,2);
+    } finally { v.app.unmount(); }
+  });
+}
 
 test('full instant discount keeps the zero payer leg, route and balance without inventing income', async () => {
   const source = a(107,'银行','合成立减付款端');
